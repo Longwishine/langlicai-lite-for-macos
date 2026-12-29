@@ -5,6 +5,8 @@ public struct ToolchainStatus: Sendable {
     public var adbPath: String?
     public var emulatorPath: String?
     public var scrcpyPath: String?
+    public var scrcpyServerPath: String?
+    public var scrcpyVersion: String?
     public var isArm64Host: Bool
     public var hasHypervisorSupport: Bool
     public var existingAVDs: [String]
@@ -61,6 +63,27 @@ public enum ToolchainLocator {
         ].compactMap { $0 }
         let scrcpyPath = scrcpyCandidates.first { fileManager.isExecutableFile(atPath: $0) }
 
+        // 探测 scrcpy-server（用于原生 VideoToolbox 直连渲染）
+        var serverCandidates: [String] = []
+        if let envServer = ProcessInfo.processInfo.environment["SCRCPY_SERVER_PATH"] {
+            serverCandidates.append(envServer)
+        }
+        if let scrcpyPath {
+            let resolvedDir = URL(fileURLWithPath: scrcpyPath).resolvingSymlinksInPath().deletingLastPathComponent()
+            serverCandidates.append(resolvedDir.appendingPathComponent("scrcpy-server").path)
+            serverCandidates.append(
+                resolvedDir.deletingLastPathComponent()
+                    .appendingPathComponent("share/scrcpy/scrcpy-server").path
+            )
+        }
+        serverCandidates.append(contentsOf: [
+            "/opt/homebrew/share/scrcpy/scrcpy-server",
+            "/usr/local/share/scrcpy/scrcpy-server",
+            Bundle.main.resourcePath.map { "\($0)/scrcpy-server" }
+        ].compactMap { $0 })
+        let scrcpyServerPath = serverCandidates.first { fileManager.fileExists(atPath: $0) }
+        let scrcpyVersion = scrcpyPath.flatMap { detectScrcpyVersion(scrcpyPath: $0) }
+
         // 探测 CPU 架构
         var sysinfo = utsname()
         uname(&sysinfo)
@@ -79,10 +102,37 @@ public enum ToolchainLocator {
             adbPath: adbPath,
             emulatorPath: emulatorPath,
             scrcpyPath: scrcpyPath,
+            scrcpyServerPath: scrcpyServerPath,
+            scrcpyVersion: scrcpyVersion,
             isArm64Host: isArm64,
             hasHypervisorSupport: isArm64, // Apple Silicon 原生支持 Hypervisor.framework
             existingAVDs: avds
         )
+    }
+
+    private static func detectScrcpyVersion(scrcpyPath: String) -> String? {
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: scrcpyPath)
+        process.arguments = ["--version"]
+        let pipe = Pipe()
+        process.standardOutput = pipe
+        process.standardError = Pipe()
+        do {
+            try process.run()
+            process.waitUntilExit()
+            let data = pipe.fileHandleForReading.readDataToEndOfFile()
+            if let output = String(data: data, encoding: .utf8),
+               let firstLine = output.components(separatedBy: .newlines).first {
+                // "scrcpy 5.2 <https://github.com/Genymobile/scrcpy>" -> "5.2"
+                let parts = firstLine.split(separator: " ")
+                if parts.count >= 2 {
+                    return String(parts[1])
+                }
+            }
+        } catch {
+            return nil
+        }
+        return nil
     }
 
     private static func listAVDs(emulatorPath: String) -> [String] {

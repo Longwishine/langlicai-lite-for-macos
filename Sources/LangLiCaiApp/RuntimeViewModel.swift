@@ -52,13 +52,15 @@ final class RuntimeViewModel: ObservableObject {
     @Published var aiDiagnosisError: String?
     @Published var showAISettingsSheet: Bool = false
     @Published var showAIDiagnosisSheet: Bool = false
+    @Published var isLiveResizingSandbox: Bool = false
 
     private let emulatorController = EmulatorController()
     private let scrcpyController = ScrcpyController()
+    private let nativeClient = ScrcpyNativeClient()
     private let navHUDController = SandboxNavHUDController()
     private var hasAppeared = false
 
-    private static let configDefaultsKey = "com.longwishine.langlicai.runtime.config.v2"
+    private static let configDefaultsKey = "com.longwishine.langlicai.runtime.config.v3"
     private static let deepSeekKeyDefaultsKey = "com.longwishine.langlicai.runtime.deepseek.apikey.v1"
     private static let deepSeekModelDefaultsKey = "com.longwishine.langlicai.runtime.deepseek.model.v1"
 
@@ -168,8 +170,48 @@ final class RuntimeViewModel: ObservableObject {
                 appendLog("[HotUpdate] 沙箱内应用版本: \(installedVersion.versionName) (\(installedVersion.versionCode))")
             }
 
-            // 启动原生 macOS 边框 scrcpy 投屏（保留原生关闭/最小化/全屏与窗口缩放，顶部集成返回键与 Fold6 预设）
+            // 启动原生单窗口渲染（仅一个原生 macOS 窗口 + 顶部 Toolbar，VideoToolbox 硬解）
             statusMessage = "正在连接画面…"
+            try await launchNativeDisplayWindow(adbPath: adbPath, scrcpyPath: scrcpyPath)
+
+            lifecycleState = .running
+            statusMessage = "运行中 · \(config.network.description)"
+            appendLog("[Runtime] 浪理财Lite 运行时已就绪")
+        } catch {
+            navHUDController.close()
+            nativeClient.stop()
+            let msg = error.localizedDescription
+            lifecycleState = .error(msg)
+            statusMessage = "启动失败"
+            appendLog("[Error] \(msg)")
+        }
+    }
+
+    private func launchNativeDisplayWindow(adbPath: String, scrcpyPath: String) async throws {
+        if let serverPath = toolchainStatus.scrcpyServerPath {
+            let serverVersion = toolchainStatus.scrcpyVersion ?? "5.2"
+            nativeClient.onDisconnected = { [weak self] reason in
+                Task { @MainActor [weak self] in
+                    guard let self, self.lifecycleState == .running, !self.isLiveResizingSandbox else { return }
+                    let msg = reason ?? "视频流连接已断开"
+                    self.lifecycleState = .error(msg)
+                    self.statusMessage = "投屏连接断开"
+                    self.appendLog("[Error] \(msg)")
+                }
+            }
+            try await nativeClient.start(
+                adbPath: adbPath,
+                scrcpyServerPath: serverPath,
+                serverVersion: serverVersion,
+                config: config,
+                onLog: { [weak self] line in
+                    Task { @MainActor [weak self] in
+                        self?.appendLog("[scrcpy-server] \(line)")
+                    }
+                }
+            )
+            navHUDController.show(client: nativeClient, viewModel: self)
+        } else {
             try await scrcpyController.start(
                 scrcpyPath: scrcpyPath,
                 adbPath: adbPath,
@@ -182,44 +224,30 @@ final class RuntimeViewModel: ObservableObject {
                     }
                 }
             )
-
             try? await Task.sleep(for: .milliseconds(1200))
             guard await scrcpyController.isRunning else {
-                navHUDController.detach()
                 throw ScrcpyError.launchFailed("投屏窗口启动后意外退出，请检查控制台日志或点击「重连画面」")
             }
-
-            if let scrcpyPID = await scrcpyController.processIdentifier {
-                navHUDController.attach(toScrcpyPID: scrcpyPID, viewModel: self)
-            }
-
-            lifecycleState = .running
-            statusMessage = "运行中 · \(config.network.description)"
-            appendLog("[Runtime] 浪理财Lite 运行时已就绪")
-        } catch {
-            navHUDController.detach()
-            let msg = error.localizedDescription
-            lifecycleState = .error(msg)
-            statusMessage = "启动失败"
-            appendLog("[Error] \(msg)")
         }
     }
 
     func stopRuntime() async {
         statusMessage = "正在停止沙箱…"
-        navHUDController.detach()
+        navHUDController.close()
+        nativeClient.stop()
         await scrcpyController.stop()
         await emulatorController.stop(adbPath: toolchainStatus.adbPath)
         lifecycleState = .idle
         statusMessage = "已停止"
-        appendLog("[Runtime] 沙箱与 scrcpy 已停止")
+        appendLog("[Runtime] 沙箱与投屏已停止")
     }
 
     func closeSandboxWindowOnly() async {
-        navHUDController.detach()
+        navHUDController.close()
+        nativeClient.stop()
         await scrcpyController.stop()
         if lifecycleState == .running {
-            statusMessage = "投屏窗口已关闭（沙箱后台运行中）"
+            statusMessage = "独立窗口已关闭（沙箱后台运行中）"
         }
         appendLog("[scrcpy] 已关闭独立沙盒窗口")
     }
@@ -249,40 +277,54 @@ final class RuntimeViewModel: ObservableObject {
     }
 
     func relaunchScrcpyWindow() async {
-        guard let scrcpyPath = toolchainStatus.scrcpyPath else { return }
+        guard let adbPath = toolchainStatus.adbPath,
+              let scrcpyPath = toolchainStatus.scrcpyPath else { return }
         do {
             statusMessage = "正在重连画面…"
-            navHUDController.detach()
-            config = try await scrcpyController.updateWindowGeometry(
-                windowGeometry,
-                scaleMode: scaleMode,
-                scrcpyPath: scrcpyPath,
-                adbPath: toolchainStatus.adbPath,
-                config: config,
-                borderless: false,
-                adaptiveResolution: false,
-                onOutput: { [weak self] line in
-                    Task { @MainActor [weak self] in
-                        self?.appendLog("[scrcpy] \(line)")
-                    }
-                }
-            )
-            persistConfig()
-            try? await Task.sleep(for: .milliseconds(1000))
-            if await scrcpyController.isRunning {
-                if let scrcpyPID = await scrcpyController.processIdentifier {
-                    navHUDController.attach(toScrcpyPID: scrcpyPID, viewModel: self)
-                }
-                lifecycleState = .running
-                statusMessage = "运行中 · \(config.network.description)"
-                appendLog("[scrcpy] 已按 \(Int(windowGeometry.width))×\(Int(windowGeometry.height)) (\(config.display.width)×\(config.display.height)/\(config.display.dpi)dpi) 热重连视窗")
-            } else {
-                throw ScrcpyError.launchFailed("重连投屏窗口后意外退出")
-            }
+            nativeClient.stop()
+            await scrcpyController.stop()
+            try await launchNativeDisplayWindow(adbPath: adbPath, scrcpyPath: scrcpyPath)
+            lifecycleState = .running
+            statusMessage = "运行中 · \(config.network.description)"
+            appendLog("[scrcpy] 已按 \(Int(windowGeometry.width))×\(Int(windowGeometry.height)) (\(config.display.width)×\(config.display.height)/\(config.display.dpi)dpi) 热重绘视窗")
         } catch {
             lifecycleState = .error(error.localizedDescription)
             statusMessage = "投屏连接失败"
-            appendLog("[Error] 重连 scrcpy 失败: \(error.localizedDescription)")
+            appendLog("[Error] 重连画面失败: \(error.localizedDescription)")
+        }
+    }
+
+    func beginLiveResize() {
+        guard !isLiveResizingSandbox else { return }
+        isLiveResizingSandbox = true
+        nativeClient.stop()
+        appendLog("[Window] 开始调整窗口尺寸，已冻结画面…")
+    }
+
+    func endLiveResize(windowSize: CGSize, windowOrigin: CGPoint, backingScale: CGFloat) {
+        isLiveResizingSandbox = false
+        let w = max(WindowGeometry.minimumWidth, Double(windowSize.width.rounded()))
+        let h = max(WindowGeometry.minimumHeight, Double(windowSize.height.rounded()))
+        let scale = max(1.0, Double(backingScale))
+        let rawPxW = Int((w * scale).rounded())
+        let rawPxH = Int((h * scale).rounded())
+        let pxW = max(640, rawPxW % 2 == 0 ? rawPxW : rawPxW + 1)
+        let pxH = max(640, rawPxH % 2 == 0 ? rawPxH : rawPxH + 1)
+
+        var updated = config
+        updated.display.windowGeometry = WindowGeometry(
+            width: w,
+            height: h,
+            x: Double(windowOrigin.x),
+            y: Double(windowOrigin.y)
+        )
+        updated.display.width = pxW
+        updated.display.height = pxH
+        config = updated
+        persistConfig()
+        appendLog("[Window] 调整完成，按新像素 \(pxW)×\(pxH)/\(updated.display.dpi)dpi 热重绘…")
+        if lifecycleState.isActive {
+            Task { await relaunchScrcpyWindow() }
         }
     }
 
@@ -294,9 +336,11 @@ final class RuntimeViewModel: ObservableObject {
         dpi: Int
     ) async {
         var updated = config
+        let clampedW = max(WindowGeometry.minimumWidth, windowWidth)
+        let clampedH = max(WindowGeometry.minimumHeight, windowHeight)
         updated.display.windowGeometry = WindowGeometry(
-            width: max(WindowGeometry.minimumWidth, windowWidth),
-            height: max(WindowGeometry.minimumHeight, windowHeight),
+            width: clampedW,
+            height: clampedH,
             x: config.display.windowGeometry.x,
             y: config.display.windowGeometry.y
         )
@@ -305,7 +349,8 @@ final class RuntimeViewModel: ObservableObject {
         updated.display.dpi = max(120, min(640, dpi))
         config = updated
         persistConfig()
-        appendLog("[Window] 更新独立窗口参数: \(Int(updated.display.windowGeometry.width))×\(Int(updated.display.windowGeometry.height)) · \(updated.display.width)×\(updated.display.height)/\(updated.display.dpi)dpi")
+        navHUDController.resizeWindow(to: NSSize(width: clampedW, height: clampedH))
+        appendLog("[Window] 更新独立窗口参数: \(Int(clampedW))×\(Int(clampedH)) · \(updated.display.width)×\(updated.display.height)/\(updated.display.dpi)dpi")
         if lifecycleState.isActive {
             await relaunchScrcpyWindow()
         }
@@ -368,8 +413,9 @@ final class RuntimeViewModel: ObservableObject {
     func toggleAlwaysOnTop() async {
         config.display.alwaysOnTop.toggle()
         persistConfig()
+        navHUDController.updateAlwaysOnTop(config.display.alwaysOnTop)
         appendLog("[Window] 独立沙盒窗口置顶: \(config.display.alwaysOnTop ? "已开启" : "已关闭")")
-        if lifecycleState == .running {
+        if lifecycleState == .running && toolchainStatus.scrcpyServerPath == nil {
             await relaunchScrcpyWindow()
         }
     }
