@@ -124,7 +124,7 @@ struct HeatmapView: View {
                 }
                 Spacer()
                 if let reference = weekendReference, showsWeekendReference {
-                    Text("Trade.xyz 永续参考 · \(reference.prices.count) 只 · 非现货")
+                    Text("\(reference.sources) 永续参考 · \(reference.marks.count) 只 · 非现货")
                 } else {
                     Text(status ?? "腾讯盘中 · 灰色代表缺少行情")
                 }
@@ -210,11 +210,12 @@ struct HeatmapView: View {
             }
         }
         .task(id: weekendReference?.receivedAt) {
-            guard let reference = weekendReference else { return }
-            let expires = min(reference.window.end, reference.receivedAt.addingTimeInterval(60))
-            do { try await Task.sleep(for: .seconds(max(0, expires.timeIntervalSinceNow))) }
-            catch { return }
-            if weekendReference?.receivedAt == reference.receivedAt { weekendReference = nil }
+            while let reference = weekendReference {
+                do { try await Task.sleep(for: .seconds(max(0, reference.nextExpiry.timeIntervalSinceNow))) }
+                catch { return }
+                guard weekendReference?.receivedAt == reference.receivedAt else { return }
+                weekendReference = reference.retainingFresh(at: .now)
+            }
         }
     }
 

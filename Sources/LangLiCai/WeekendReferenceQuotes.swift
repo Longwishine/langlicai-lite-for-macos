@@ -1,18 +1,41 @@
 import Foundation
 import LedgerCore
 
-/// Trade.xyz equity perpetual indications for heatmap display. Spot prices remain separate.
+/// Equity perpetual indications for heatmap display. Spot prices remain separate.
 enum WeekendReferenceQuotes {
+    struct Mark: Sendable {
+        let price: Decimal
+        let time: Date
+        let source: String
+    }
+
     struct Snapshot: Sendable {
         let receivedAt: Date
         let window: MarketCalendar.USMarketClosure
-        let prices: [String: Decimal]
+        let marks: [String: Mark]
         let spotCloses: [String: Decimal]
 
+        var sources: String { Set(marks.values.map(\.source)).sorted().joined(separator: " / ") }
+
+        var nextExpiry: Date {
+            min(window.end, marks.values.map { $0.time.addingTimeInterval(60) }.min() ?? window.end)
+        }
+
+        func retainingFresh(at now: Date) -> Snapshot? {
+            let active = marks.filter { fresh($0.value, at: now) }
+            guard !active.isEmpty else { return nil }
+            return Snapshot(receivedAt: receivedAt, window: window, marks: active, spotCloses: spotCloses)
+        }
+
         func change(for symbol: String, at now: Date) -> Decimal? {
-            guard window.contains(now), now >= receivedAt, now.timeIntervalSince(receivedAt) < 60,
-                  let price = prices[symbol], let close = spotCloses[symbol], close > 0 else { return nil }
-            return (price - close) / close
+            guard let mark = marks[symbol], fresh(mark, at: now),
+                  let close = spotCloses[symbol], close > 0 else { return nil }
+            return (mark.price - close) / close
+        }
+
+        private func fresh(_ mark: Mark, at now: Date) -> Bool {
+            let age = now.timeIntervalSince(mark.time)
+            return window.contains(now) && window.contains(mark.time) && age >= -5 && age < 60
         }
     }
 
@@ -24,24 +47,135 @@ enum WeekendReferenceQuotes {
                 && quote.timestamp >= window.spotClose && quote.timestamp <= window.start
                 && quote.price > 0 && !quote.price.isNaN
         }
-        guard !eligible.isEmpty, let url = URL(string: "https://api.hyperliquid.xyz/info") else { return nil }
+        let closes = eligible.mapValues(\.price)
+        guard !closes.isEmpty else { return nil }
+        let primary = (try? await tradeXYZ()) ?? [:]
+        try Task.checkCancellation()
+        var marks = filtered(primary, closes: closes, excluding: [:], window: window, now: .now)
+        if marks.count < closes.count {
+            let binance = (try? await binance()) ?? [:]
+            try Task.checkCancellation()
+            marks.merge(filtered(binance, closes: closes, excluding: marks, window: window, now: .now)) { old, _ in old }
+        }
+        if marks.count < closes.count {
+            let polymarket = (try? await polymarket()) ?? [:]
+            try Task.checkCancellation()
+            marks.merge(filtered(polymarket, closes: closes, excluding: marks, window: window, now: .now)) { old, _ in old }
+        }
+        let receivedAt = Date.now
+        return Snapshot(receivedAt: receivedAt, window: window, marks: marks,
+                        spotCloses: closes).retainingFresh(at: receivedAt)
+    }
+
+    private static func filtered(_ marks: [String: Mark], closes: [String: Decimal],
+                                 excluding existing: [String: Mark], window: MarketCalendar.USMarketClosure,
+                                 now: Date) -> [String: Mark] {
+        marks.filter { symbol, mark in
+            guard existing[symbol] == nil, let close = closes[symbol], window.contains(mark.time),
+                  (-5..<60).contains(now.timeIntervalSince(mark.time)) else { return false }
+            return mark.price >= close * 0.65 && mark.price <= close * 1.45
+        }
+    }
+
+    private static func tradeXYZ() async throws -> [String: Mark] {
+        guard let url = URL(string: "https://api.hyperliquid.xyz/info") else { return [:] }
         var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 5)
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.httpBody = Data(#"{"type":"metaAndAssetCtxs","dex":"xyz"}"#.utf8)
+        let response = try await download(request, limit: 2_000_000)
+        let receivedAt = Date.now
+        return try parse(response).mapValues { Mark(price: $0, time: receivedAt, source: "Trade.xyz") }
+    }
+
+    private static func download(_ request: URLRequest, limit: Int) async throws -> Data {
         let (stream, response) = try await URLSession.shared.bytes(for: request)
         guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw URLError(.badServerResponse) }
         var data = Data()
         for try await byte in stream {
-            guard data.count < 2_000_000 else { throw URLError(.dataLengthExceedsMaximum) }
+            guard data.count < limit else { throw URLError(.dataLengthExceedsMaximum) }
             data.append(byte)
         }
-        let receivedAt = Date.now
-        guard window.contains(receivedAt) else { return nil }
-        let prices = try parse(data, eligible: eligible.mapValues(\.price))
-        guard !prices.isEmpty else { return nil }
-        return Snapshot(receivedAt: receivedAt, window: window, prices: prices,
-                        spotCloses: eligible.mapValues(\.price))
+        return data
+    }
+
+    private static func download(_ address: String, limit: Int = 2_000_000) async throws -> Data {
+        guard let url = URL(string: address) else { throw URLError(.badURL) }
+        return try await download(URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData,
+                                             timeoutInterval: 5), limit: limit)
+    }
+
+    private struct BinanceInstrument: Decodable {
+        let symbol: String
+        let baseAsset: String
+        let quoteAsset: String
+        let status: String
+        let underlyingType: String?
+        let contractType: String
+    }
+    private struct BinanceCatalog: Decodable { let symbols: [BinanceInstrument] }
+    private struct BinanceTicker: Decodable { let symbol: String; let time: Int64; let markPrice: String? }
+
+    private static func binance() async throws -> [String: Mark] {
+        let json = try await download("https://fapi.binance.com/fapi/v1/exchangeInfo", limit: 5_000_000)
+        let instruments = try JSONDecoder().decode(BinanceCatalog.self, from: json).symbols
+        let catalog = instruments.reduce(into: [String: String]()) { result, entry in
+            guard entry.status == "TRADING", entry.quoteAsset == "USDT", entry.underlyingType == "EQUITY",
+                  ["TRADIFI_PERPETUAL", "PERPETUAL"].contains(entry.contractType) else { return }
+            result[entry.symbol] = aliases[entry.baseAsset] ?? entry.baseAsset
+        }
+        guard !catalog.isEmpty else { return [:] }
+        let data = try await download("https://fapi.binance.com/fapi/v1/premiumIndex")
+        return try JSONDecoder().decode([BinanceTicker].self, from: data).reduce(into: [:]) { result, tick in
+            guard let symbol = catalog[tick.symbol], let price = positive(tick.markPrice) else { return }
+            add(Mark(price: price, time: Date(timeIntervalSince1970: Double(tick.time) / 1000),
+                     source: "Binance TradFi"), symbol: symbol, to: &result)
+        }
+    }
+
+    private struct PolyInstrument: Decodable {
+        let instrumentId: Int
+        let category: String
+        let instrumentType: String
+        let closeOnly: Bool?
+        let uiLiveTime: Int64?
+        let symbol: String
+        let displaySymbol: String?
+    }
+    private struct PolyTicker: Decodable {
+        let instrumentId: Int
+        let symbol: String
+        let timestamp: Int64
+        let markPrice: String?
+    }
+
+    private static func polymarket() async throws -> [String: Mark] {
+        let data = try await download("https://api.perpetuals.polymarket.com/v1/info/instruments?category=equity")
+        let decoder = JSONDecoder()
+        decoder.keyDecodingStrategy = .convertFromSnakeCase
+        let now = Date.now.timeIntervalSince1970 * 1000
+        let catalog = try decoder.decode([PolyInstrument].self, from: data)
+            .reduce(into: [Int: (vendor: String, equity: String)]()) { result, entry in
+                let display = entry.displaySymbol.flatMap { $0.isEmpty ? nil : $0 } ?? entry.symbol
+                guard entry.instrumentId >= 0, entry.category == "equity", entry.instrumentType == "perpetual",
+                      entry.closeOnly != true, Double(entry.uiLiveTime ?? 0) <= now,
+                      display.hasSuffix("-USD") else { return }
+                let code = String(display.dropLast(4)).uppercased()
+                result[entry.instrumentId] = (entry.symbol, aliases[code] ?? code)
+            }
+        guard !catalog.isEmpty else { return [:] }
+        let ticks = try await download("https://api.perpetuals.polymarket.com/v1/info/tickers")
+        return try decoder.decode([PolyTicker].self, from: ticks).reduce(into: [:]) { result, tick in
+            guard let entry = catalog[tick.instrumentId], entry.vendor == tick.symbol,
+                  let price = positive(tick.markPrice) else { return }
+            add(Mark(price: price, time: Date(timeIntervalSince1970: Double(tick.timestamp) / 1000),
+                     source: "Polymarket"), symbol: entry.equity, to: &result)
+        }
+    }
+
+    private static func add(_ mark: Mark, symbol: String, to marks: inout [String: Mark]) {
+        guard marks[symbol].map({ $0.time < mark.time }) ?? true else { return }
+        marks[symbol] = mark
     }
 
     private struct Instrument: Decodable {
@@ -60,7 +194,7 @@ enum WeekendReferenceQuotes {
         }
     }
 
-    private static func parse(_ data: Data, eligible: [String: Decimal]) throws -> [String: Decimal] {
+    private static func parse(_ data: Data) throws -> [String: Decimal] {
         let payload = try JSONDecoder().decode(Payload.self, from: data)
         var result: [String: Decimal] = [:]
         for (instrument, context) in zip(payload.metadata.universe, payload.contexts) {
@@ -68,8 +202,8 @@ enum WeekendReferenceQuotes {
             let ticker = String(instrument.name.dropFirst(4)).uppercased()
             guard !nonEquity.contains(ticker) else { continue }
             let symbol = aliases[ticker] ?? ticker
-            guard let close = eligible[symbol], result[symbol] == nil, positive(context.midPx) != nil,
-                  let mark = positive(context.markPx), mark >= close * 0.65, mark <= close * 1.45 else { continue }
+            guard result[symbol] == nil, positive(context.midPx) != nil,
+                  let mark = positive(context.markPx) else { continue }
             result[symbol] = mark
         }
         return result
