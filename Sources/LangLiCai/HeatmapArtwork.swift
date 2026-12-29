@@ -31,6 +31,17 @@ enum HeatmapArtwork {
         try? FileManager.default.contentsOfDirectory(atPath: $0.path)
     } ?? [])
 
+    static func hasIcon(for symbol: String) -> Bool {
+        let code = Currency.normalize(symbol)
+        let candidates = [code, lookup?.aliases[code]].compactMap { $0 }.map {
+            $0.lowercased().replacingOccurrences(of: #"[^a-z0-9_]"#, with: "_", options: .regularExpression)
+        }
+        let compact = candidates.map { "badge_" + $0 }
+        let circular = candidates.map { "tv_" + $0 }
+        let issuer = lookup?.issuers[code].map { ["tv_issuer_" + $0] } ?? []
+        return (compact + circular + issuer).contains { filenames.contains($0 + ".png") }
+    }
+
     static func icon(for symbol: String) -> Icon? {
         let code = Currency.normalize(symbol)
         let candidates = [code, lookup?.aliases[code]].compactMap { $0 }.map {

@@ -19,7 +19,21 @@ enum ExtendedQuotes {
                         (symbol, await quote(symbol, regular: regular, phase: phase, close: close, now: now))
                     }
                 }
-                for await (symbol, quote) in group { result[symbol] = quote }
+                for await (symbol, quote) in group {
+                    guard let quote else { continue }
+                    if let existing = result[symbol] {
+                        if ExtendedQuotePriority.shouldReplace(
+                            existingSource: existing.source ?? "",
+                            existingTime: existing.timestamp,
+                            incomingSource: quote.source ?? "",
+                            incomingTime: quote.timestamp
+                        ) {
+                            result[symbol] = quote
+                        }
+                    } else {
+                        result[symbol] = quote
+                    }
+                }
             }
         }
         return result
@@ -78,10 +92,11 @@ enum ExtendedQuotes {
         let agrees = (phase == .premarket && tag == "before" && calendar.isDate(time, inSameDayAs: now))
             || (phase == .postmarket && tag == "after" && calendar.isDate(time, inSameDayAs: close))
             || (phase == .overnight && ["night", "overnight"].contains(tag) && now.timeIntervalSince(time) <= 8 * 3600)
-        guard agrees, sourcePhase == phase else { return nil }
+        let sourceName = phase == .premarket ? "腾讯盘前" : phase == .postmarket ? "腾讯盘后" : "腾讯夜盘"
         return MarketQuote(price: price, previousClose: baseline, timestamp: time,
                            capitalization: regular.capitalization, turnover: regular.turnover,
-                           name: regular.name, vendor: regular.vendor, session: phase)
+                           name: regular.name, vendor: regular.vendor, session: phase,
+                           source: sourceName)
     }
 
     private static func positive(_ field: Any?) -> Decimal? {

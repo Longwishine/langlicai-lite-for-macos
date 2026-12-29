@@ -27,10 +27,38 @@ struct MarketQuote: Sendable {
     var vendor: String?
     var session: MarketCalendar.Session?
     var details: QuoteDetails?
+    var periods: TencentPeriodMetrics?
+    var source: String?
 
     var sessionLabel: String { session?.rawValue ?? "盘中" }
 
     var change: Decimal? { previousClose.map { (price - $0) / $0 } }
+
+    init(
+        price: Decimal,
+        previousClose: Decimal?,
+        timestamp: Date,
+        capitalization: Decimal? = nil,
+        turnover: Decimal? = nil,
+        name: String? = nil,
+        vendor: String? = nil,
+        session: MarketCalendar.Session? = nil,
+        details: QuoteDetails? = nil,
+        periods: TencentPeriodMetrics? = nil,
+        source: String? = nil
+    ) {
+        self.price = price
+        self.previousClose = previousClose
+        self.timestamp = timestamp
+        self.capitalization = capitalization
+        self.turnover = turnover
+        self.name = name
+        self.vendor = vendor
+        self.session = session
+        self.details = details
+        self.periods = periods
+        self.source = source
+    }
 }
 
 enum TencentQuotes {
@@ -143,11 +171,14 @@ enum TencentQuotes {
             let details = QuoteDetails(open: positiveField(5), high: positiveField(33),
                                        low: positiveField(34), volume: positiveField(36).map { $0 * volumeScale },
                                        bids: depth(from: 9), asks: depth(from: 19))
+            let stringFields = fields.map(String.init)
+            let periodMetrics = TencentPeriodMetrics.parse(currency: currency, fields: stringFields)
             quotes[symbol] = MarketQuote(price: price, previousClose: previous, timestamp: timestamp,
                                          capitalization: positiveField(45).map { $0 * 100_000_000 },
                                          turnover: positiveField(37).map { currency == .CNY ? $0 * 10_000 : $0 },
                                          name: String(fields[1]),
-                                         vendor: currency == .USD ? String(fields[2]) : nil, details: details)
+                                         vendor: currency == .USD ? String(fields[2]) : nil, details: details,
+                                         periods: periodMetrics, source: "腾讯自选股")
         }
         return quotes
     }

@@ -38,7 +38,18 @@ struct HeatmapView: View {
         case holdings = "持仓"
     }
 
+    private enum Period: String, CaseIterable {
+        case day = "当天"
+        case minutes = "5分钟"
+        case fiveDays = "5日"
+        case tenDays = "10日"
+        case year = "年初至今"
+    }
+
+    static let liveRefreshDelay: TimeInterval = 4.0
+
     @State private var scope = Scope.us
+    @State private var period = Period.day
     @State private var requestID = UUID()
     @State private var holdingsCurrency = Currency.USD
     @State private var catalog: [HeatmapStock] = []
@@ -111,6 +122,9 @@ struct HeatmapView: View {
                         ForEach(Grouping.allCases, id: \.self) { Text($0.rawValue).tag($0) }
                     }.fixedSize()
                 }
+                Picker("周期", selection: $period) {
+                    ForEach(Period.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                }.fixedSize()
                 Toggle("高亮自选", isOn: $highlight)
                 if scope == .holdings {
                     Picker("币种", selection: $holdingsCurrency) {
@@ -217,7 +231,7 @@ struct HeatmapView: View {
         )) {
             Button("好", role: .cancel) { }
         } message: { Text(shareError ?? "") }
-        .task(id: scope) {
+        .task(id: "\(scope.rawValue)-\(period.rawValue)") {
             status = nil
             weekendReference = nil
             quotes = [:]
@@ -233,7 +247,16 @@ struct HeatmapView: View {
                                  groupName: "其他", subGroup: "", subGroupName: "")
                 }
             }
-            await refresh()
+            await refresh(isBackground: false)
+            while !Task.isCancelled {
+                do {
+                    try await Task.sleep(for: .seconds(Self.liveRefreshDelay))
+                } catch {
+                    break
+                }
+                guard !Task.isCancelled else { break }
+                await refresh(isBackground: true)
+            }
         }
         .onChange(of: showsWeekendReference) { _, enabled in
             weekendReference = nil
@@ -260,7 +283,8 @@ struct HeatmapView: View {
         let market = scope == .holdings ? "持仓 · " + holdingsCurrency.rawValue : scope.rawValue
         let filter = scope == .holdings ? "持仓市值" : turnover ? "成交额" : "总市值"
         let location = route.isEmpty ? grouping.rawValue : route.map(\.title).joined(separator: " / ")
-        let subtitle = [market, filter, location, source].joined(separator: " · ")
+        let periodText = period == .day ? "" : period.rawValue
+        let subtitle = [market, filter, location, periodText, source].filter { !$0.isEmpty }.joined(separator: " · ")
         share = Self.renderShare(tiles: tiles, subtitle: subtitle, scheme: scheme,
                                  individuals: showsIndividuals, highlight: highlight)
         if share == nil { shareError = "请刷新行情后再试。" }
@@ -427,56 +451,114 @@ struct HeatmapView: View {
         let cell = item.rect.insetBy(dx: 0.7, dy: 0.7)
         guard cell.width > 0, cell.height > 0 else { return }
         context.fill(Path(cell), with: .color(tileColor(tile.change, scheme: scheme)))
-        if highlight && tile.highlighted {
-            context.stroke(Path(cell.insetBy(dx: 1, dy: 1)), with: .color(.white.opacity(0.85)), lineWidth: 1.5)
+
+        let symbol = tile.stock?.id
+        let percentText = formatPercent(tile.change)
+        let hasLogo = symbol != nil && cell.width >= 13 && cell.height >= 11 && HeatmapArtwork.hasIcon(for: symbol!)
+
+        let spec = HeatmapTileLayout.resolve(
+            w: cell.width,
+            h: cell.height,
+            tileTitle: tile.title,
+            symbol: symbol,
+            percentText: percentText,
+            hasLogo: hasLogo
+        )
+
+        if !spec.showLogo && spec.title.isEmpty && !spec.showPct {
+            if highlight && !tile.highlighted {
+                let dim = scheme == .dark ? Color(white: 0.04).opacity(0.60) : Color(white: 0.96).opacity(0.53)
+                context.fill(Path(cell), with: .color(dim))
+            }
+            return
         }
-        let iconSize = min(27, min(cell.width * 0.46, cell.height * 0.42))
-        let icon = iconSize >= 12 ? tile.stock.flatMap { HeatmapArtwork.icon(for: $0.id) } : nil
-        let hasTitle = cell.width > 36 && cell.height > 22 && (icon == nil || cell.height > 39)
-        let hasChange = cell.width > 53 && cell.height > (icon == nil ? 42 : 60)
+
         var content = context
         content.clip(to: Path(cell))
-        if let icon {
-            let lift: CGFloat = hasChange ? 14 : hasTitle ? 7 : 0
-            let logo = CGRect(x: cell.midX - iconSize / 2, y: cell.midY - iconSize / 2 - lift,
-                              width: iconSize, height: iconSize)
-            HeatmapArtwork.draw(icon, in: logo, context: content)
+
+        let icon = spec.showLogo ? symbol.flatMap { HeatmapArtwork.icon(for: $0) } : nil
+        let logoH = (icon != nil && spec.showLogo) ? (spec.logoSide + spec.logoGap) : 0
+        let textH = (spec.title.isEmpty ? 0 : spec.titleSize + 2) + (spec.showPct ? spec.pctSize + 2 : 0)
+        var top = cell.midY - (textH + logoH) / 2
+
+        if let icon, spec.showLogo {
+            let logoRect = CGRect(x: cell.midX - spec.logoSide / 2, y: top, width: spec.logoSide, height: spec.logoSide)
+            HeatmapArtwork.draw(icon, in: logoRect, context: content)
+            top += logoH
         }
-        if hasTitle {
-            let offset: CGFloat = icon == nil ? (hasChange ? -7 : 0) : (hasChange ? 7 : 11)
-            content.draw(Text(tile.title).font(.system(size: min(16, cell.width / 7), weight: .semibold))
-                .foregroundColor(.white), at: CGPoint(x: cell.midX, y: cell.midY + offset))
+
+        if !spec.title.isEmpty {
+            content.draw(
+                Text(spec.title)
+                    .font(.system(size: spec.titleSize, weight: .semibold))
+                    .foregroundColor(.white),
+                at: CGPoint(x: cell.midX, y: top + spec.titleSize * 0.86)
+            )
+            top += spec.titleSize + 2
         }
-        if hasChange {
-            let change = tile.change?.formatted(.percent.precision(.fractionLength(2))) ?? "—"
-            content.draw(Text(change).font(.caption.monospacedDigit()).foregroundColor(.white),
-                         at: CGPoint(x: cell.midX, y: cell.midY + (icon == nil ? 10 : 22)))
+
+        if spec.showPct {
+            content.draw(
+                Text(percentText)
+                    .font(.system(size: spec.pctSize, weight: .bold).monospacedDigit())
+                    .foregroundColor(.white),
+                at: CGPoint(x: cell.midX, y: top + spec.pctSize * 0.88)
+            )
         }
+
         if highlight && !tile.highlighted {
             let dim = scheme == .dark ? Color(white: 0.04).opacity(0.60) : Color(white: 0.96).opacity(0.53)
             content.fill(Path(cell), with: .color(dim))
         }
+
+        if highlight && tile.highlighted {
+            context.stroke(Path(cell.insetBy(dx: 1, dy: 1)), with: .color(.white.opacity(0.85)), lineWidth: 1.5)
+        }
     }
 
-    private func refresh() async {
+    private static func formatPercent(_ change: Double?) -> String {
+        guard let change, change.isFinite else { return "—" }
+        let value = change * 100.0
+        if abs(value) < 0.005 { return "0.00%" }
+        return String(format: Locale(identifier: "en_US_POSIX"), "%+.2f%%", value)
+    }
+
+    private func refresh(isBackground: Bool = false) async {
         let id = UUID()
         requestID = id
-        guard !catalog.isEmpty else { loading = false; return }
-        loading = true
-        defer { if requestID == id { loading = false } }
+        guard !catalog.isEmpty else {
+            if !isBackground { loading = false }
+            return
+        }
+        if !isBackground { loading = true }
+        defer {
+            if !isBackground && requestID == id { loading = false }
+        }
         do {
             let received = try await TencentQuotes.fetch(catalog.map(\.id))
             try Task.checkCancellation()
             guard requestID == id else { return }
-            quotes.merge(received, uniquingKeysWith: { old, new in new.timestamp >= old.timestamp ? new : old })
-            status = "腾讯盘中 · 本次 \(received.count)/\(catalog.count) · " + Date.now.formatted(.dateTime.hour().minute())
+            quotes.merge(received, uniquingKeysWith: { old, new in
+                if let oldSource = old.source, let newSource = new.source {
+                    return ExtendedQuotePriority.shouldReplace(
+                        existingSource: oldSource,
+                        existingTime: old.timestamp,
+                        incomingSource: newSource,
+                        incomingTime: new.timestamp
+                    ) ? new : old
+                }
+                return new.timestamp >= old.timestamp ? new : old
+            })
+            status = "腾讯盘中 · 本次 \(received.count)/\(catalog.count) · " + Date.now.formatted(.dateTime.hour().minute().second())
             if scope == .us && showsWeekendReference {
                 let reference = try? await WeekendReferenceQuotes.fetch(spot: quotes)
                 guard !Task.isCancelled, requestID == id, scope == .us, showsWeekendReference else { return }
                 weekendReference = reference
             }
         } catch {
-            if !Task.isCancelled && requestID == id { status = "刷新失败 · 保留已有报价" }
+            if !Task.isCancelled && requestID == id && !isBackground {
+                status = "刷新失败 · 保留已有报价"
+            }
         }
     }
 
@@ -526,10 +608,22 @@ struct HeatmapView: View {
     }
 
     private func displayChange(_ symbol: String) -> Decimal? {
-        if scope == .us, showsWeekendReference, let change = weekendReference?.change(for: symbol, at: .now) {
+        if period == .day, scope == .us, showsWeekendReference, let change = weekendReference?.change(for: symbol, at: .now) {
             return change
         }
-        return quotes[symbol]?.change
+        guard let quote = quotes[symbol] else { return nil }
+        switch period {
+        case .day:
+            return quote.change
+        case .minutes:
+            return quote.periods?.fiveMinPercent.map { $0 / 100 }
+        case .fiveDays:
+            return quote.periods?.fiveDayPercent.map { $0 / 100 }
+        case .tenDays:
+            return quote.periods?.tenDayPercent.map { $0 / 100 }
+        case .year:
+            return quote.periods?.annualPercent.map { $0 / 100 }
+        }
     }
 
     private func stockTiles(_ stocks: [HeatmapStock], unknown: Double) -> [Tile] {

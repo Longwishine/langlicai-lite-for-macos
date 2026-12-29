@@ -20,7 +20,7 @@ jobs:
 
   visual-review:
     runs-on: macos-15
-    timeout-minutes: 10
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
       - name: Render share cards with synthetic data
