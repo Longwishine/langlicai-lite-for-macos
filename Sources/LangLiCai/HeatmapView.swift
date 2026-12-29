@@ -37,6 +37,10 @@ struct HeatmapView: View {
     @State private var turnover = false
     @State private var showsIndividuals = true
     @State private var grouping = Grouping.secondary
+    @State private var zoom: CGFloat = 1
+    @State private var zoomBase: CGFloat?
+    @State private var pan: CGSize = .zero
+    @State private var dragOrigin: CGSize?
 
     private enum Grouping: String, CaseIterable {
         case primary = "一级行业"
@@ -64,6 +68,7 @@ struct HeatmapView: View {
     private struct Placement {
         let tile: Tile
         let rect: CGRect
+        var header = false
     }
 
     var body: some View {
@@ -84,7 +89,7 @@ struct HeatmapView: View {
             }
             HStack {
                 if !route.isEmpty {
-                    Button("返回", systemImage: "chevron.left") { route.removeLast() }
+                    Button("返回", systemImage: "chevron.left") { route.removeLast(); resetZoom() }
                     Text(route.map(\.title).joined(separator: " / "))
                 } else {
                     Text("美国市场 · 行业")
@@ -97,11 +102,15 @@ struct HeatmapView: View {
             } else {
                 GeometryReader { proxy in
                     let rect = CGRect(origin: .zero, size: proxy.size)
-                    let placements = layout(tiles[...], in: rect)
-                    Canvas { context, _ in
+                    let placements = layout(tiles[...], in: rect).flatMap(visiblePlacements)
+                    let offset = clamped(pan, scale: zoom, size: proxy.size)
+                    Canvas { original, _ in
+                        var context = original
+                        context.translateBy(x: offset.width, y: offset.height)
+                        context.scaleBy(x: zoom, y: zoom)
                         for item in placements {
-                            if showsIndividuals, !item.tile.children.isEmpty, item.rect.width >= 40, item.rect.height >= 34 {
-                                drawGroup(item, context: context)
+                            if item.header {
+                                drawHeader(item, context: context)
                             } else {
                                 drawCell(item, context: context)
                             }
@@ -111,12 +120,33 @@ struct HeatmapView: View {
                     .clipShape(RoundedRectangle(cornerRadius: 8))
                     .contentShape(Rectangle())
                     .onTapGesture { location in
-                        if let tile = placements.first(where: { $0.rect.contains(location) })?.tile { open(tile) }
+                        let point = CGPoint(x: (location.x - offset.width) / zoom,
+                                            y: (location.y - offset.height) / zoom)
+                        if let tile = placements.first(where: { $0.rect.contains(point) })?.tile {
+                            open(tile)
+                            resetZoom()
+                        }
                     }
+                    .simultaneousGesture(MagnificationGesture().onChanged { magnification in
+                        if zoomBase == nil { zoomBase = zoom }
+                        setZoom((zoomBase ?? 1) * magnification, size: proxy.size)
+                    }.onEnded { _ in zoomBase = nil })
+                    .simultaneousGesture(DragGesture(minimumDistance: 6).onChanged { event in
+                        guard zoom > 1 else { return }
+                        if dragOrigin == nil { dragOrigin = offset }
+                        let origin = dragOrigin ?? .zero
+                        pan = clamped(CGSize(width: origin.width + event.translation.width,
+                                             height: origin.height + event.translation.height),
+                                      scale: zoom, size: proxy.size)
+                    }.onEnded { _ in dragOrigin = nil })
                     .accessibilityHidden(true)
                 }
-                Menu("选择行业或证券", systemImage: "list.bullet") {
-                    ForEach(tiles, id: \.id) { tile in Button(tile.title) { open(tile) } }
+                HStack {
+                    Menu("选择行业或证券", systemImage: "list.bullet") {
+                        ForEach(tiles, id: \.id) { tile in Button(tile.title) { open(tile); resetZoom() } }
+                    }
+                    Spacer()
+                    if zoom > 1 { Button("重置缩放", systemImage: "arrow.uturn.backward") { resetZoom() } }
                 }
             }
         }
@@ -127,17 +157,43 @@ struct HeatmapView: View {
         }
     }
 
-    private func drawGroup(_ item: Placement, context: GraphicsContext) {
-        let cell = item.rect.insetBy(dx: 1, dy: 1)
-        context.fill(Path(cell), with: .color(.white.opacity(0.075)))
-        let trim = cell.divided(atDistance: 15, from: .minYEdge)
-        var header = context
-        header.clip(to: Path(trim.slice))
-        header.draw(Text(item.tile.title).font(.system(size: 10, weight: .semibold)).foregroundColor(.white),
-                    at: CGPoint(x: trim.slice.minX + 4, y: trim.slice.midY), anchor: .leading)
-        for child in layout(item.tile.children[...], in: trim.remainder) {
-            drawCell(child, context: context)
+    private func visiblePlacements(_ item: Placement) -> [Placement] {
+        guard showsIndividuals, !item.tile.children.isEmpty, item.rect.width >= 15, item.rect.height >= 12 else {
+            return [item]
         }
+        let (header, body) = item.rect.divided(atDistance: min(19, item.rect.height * 0.27), from: .minYEdge)
+        return [Placement(tile: item.tile, rect: header, header: true)] + layout(item.tile.children[...], in: body)
+    }
+
+    private func drawHeader(_ item: Placement, context: GraphicsContext) {
+        let cell = item.rect.insetBy(dx: 0.7, dy: 0.7)
+        guard cell.width > 0, cell.height > 0 else { return }
+        context.fill(Path(cell), with: .color(.white.opacity(0.075)))
+        var header = context
+        header.clip(to: Path(cell))
+        if cell.width >= 24, cell.height >= 9 {
+            header.draw(Text(item.tile.title).font(.system(size: 10, weight: .semibold)).foregroundColor(.white),
+                        at: CGPoint(x: cell.minX + 4, y: cell.midY), anchor: .leading)
+        }
+    }
+
+    private func resetZoom() {
+        zoom = 1
+        pan = .zero
+    }
+
+    private func setZoom(_ requested: CGFloat, size: CGSize) {
+        let next = min(10, max(1, requested))
+        let factor = next / zoom
+        let center = CGSize(width: size.width / 2, height: size.height / 2)
+        pan = clamped(CGSize(width: center.width - (center.width - pan.width) * factor,
+                             height: center.height - (center.height - pan.height) * factor), scale: next, size: size)
+        zoom = next
+    }
+
+    private func clamped(_ offset: CGSize, scale: CGFloat, size: CGSize) -> CGSize {
+        CGSize(width: min(0, max(size.width * (1 - scale), offset.width)),
+               height: min(0, max(size.height * (1 - scale), offset.height)))
     }
 
     private func drawCell(_ item: Placement, context: GraphicsContext) {
