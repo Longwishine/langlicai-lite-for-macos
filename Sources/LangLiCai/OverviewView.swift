@@ -4,6 +4,7 @@ import SwiftUI
 struct OverviewView: View {
     let ledger: Ledger
     let quotes: [String: MarketQuote]
+    let trend: PortfolioTrend
     @AppStorage("overview.hideAmounts") private var hidesAmounts = true
 
     private struct Summary {
@@ -70,6 +71,7 @@ struct OverviewView: View {
                         .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 18))
                     }
                 }
+                PortfolioTrendView(trend: trend, hidden: hidesAmounts)
                 if ledger.cash.isEmpty && ledger.positions.isEmpty {
                     ContentUnavailableView("暂无账户数据", systemImage: "wallet.pass",
                                            description: Text("录入或导入流水后，按币种显示账户资产。"))

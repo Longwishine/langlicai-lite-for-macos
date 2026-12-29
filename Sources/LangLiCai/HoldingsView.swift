@@ -36,7 +36,7 @@ struct HoldingsView: View {
                 }
                 TableColumn("报价时间") { row in
                     if let quote = quotes[row.position.symbol] {
-                        Text(quote.timestamp, format: .dateTime.month().day().hour().minute())
+                        Text(quote.sessionLabel + " · " + quote.timestamp.formatted(.dateTime.month().day().hour().minute()))
                     } else {
                         Text("—")
                     }

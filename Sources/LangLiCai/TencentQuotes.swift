@@ -8,6 +8,10 @@ struct MarketQuote: Sendable {
     let timestamp: Date
     let capitalization: Decimal?
     let turnover: Decimal?
+    var vendor: String?
+    var session: MarketCalendar.Session?
+
+    var sessionLabel: String { session?.rawValue ?? "盘中" }
 
     var change: Decimal? { previousClose.map { (price - $0) / $0 } }
 }
@@ -108,7 +112,8 @@ enum TencentQuotes {
             }
             quotes[symbol] = MarketQuote(price: price, previousClose: previous, timestamp: timestamp,
                                          capitalization: positiveField(45).map { $0 * 100_000_000 },
-                                         turnover: positiveField(37).map { currency == .CNY ? $0 * 10_000 : $0 })
+                                         turnover: positiveField(37).map { currency == .CNY ? $0 * 10_000 : $0 },
+                                         vendor: currency == .USD ? String(fields[2]) : nil)
         }
         return quotes
     }

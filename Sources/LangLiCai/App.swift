@@ -50,7 +50,23 @@ struct PortfolioView: View {
     @State private var editing: Security?
     @State private var selection: String?
     @State private var storageError: String?
+    @AppStorage("portfolio.trend.v1") private var trendData = Data()
     @State private var quotes: [String: MarketQuote] = [:]
+    @State private var extended: [String: MarketQuote] = [:]
+    @AppStorage("quote.smartSession") private var smartSession = false
+
+    private var displayedQuotes: [String: MarketQuote] {
+        guard smartSession else { return quotes }
+        let now = Date.now
+        let exchange = MarketCalendar(currency: .USD)
+        let phase = exchange.session(at: now)
+        let eligible = extended.filter {
+            $0.value.session == phase && exchange.latestRegularClose(asOf: $0.value.timestamp)
+                == exchange.latestRegularClose(asOf: now)
+                && now.timeIntervalSince($0.value.timestamp) <= 8 * 3600
+        }
+        return quotes.merging(eligible) { _, extended in extended }
+    }
     @State private var quoteStatus: String?
     @State private var loadingQuotes = false
     @State private var history: HistorySelection?
@@ -99,6 +115,28 @@ struct PortfolioView: View {
         Array(Set(portfolio.map(\.symbol) + positions.map(\.symbol))).sorted()
     }
 
+    private var trend: PortfolioTrend {
+        (try? JSONDecoder().decode(PortfolioTrend.self, from: trendData)) ?? PortfolioTrend()
+    }
+
+    private func recordPortfolio(_ fetched: [String: MarketQuote]) {
+        guard let ledger = ledgerStore.ledger else { return }
+        var updated = trend
+        for currency in Currency.allCases {
+            let positions = ledger.positions.values.filter { $0.currency == currency }
+            guard !positions.isEmpty else { continue }
+            let marks = positions.compactMap { position in
+                fetched[position.symbol].map { (quote: $0, value: $0.price * position.shares) }
+            }
+            guard marks.count == positions.count, let newest = marks.map({ $0.quote.timestamp }).max(),
+                  let oldest = marks.map({ $0.quote.timestamp }).min(), newest.timeIntervalSince(oldest) <= 180,
+                  Date.now.timeIntervalSince(newest) <= 180 else { continue }
+            updated.record(currency: currency, at: newest,
+                           amount: (ledger.cash[currency] ?? 0) + marks.reduce(0) { $0 + $1.value })
+        }
+        if let data = try? JSONEncoder().encode(updated), data != trendData { trendData = data }
+    }
+
     private func refreshQuotes() async {
         guard !loadingQuotes, !quoteSymbols.isEmpty else { return }
         loadingQuotes = true
@@ -107,9 +145,11 @@ struct PortfolioView: View {
             let symbols = Set(quoteSymbols.map(Currency.normalize))
             let fetched = try await TencentQuotes.fetch(quoteSymbols)
             quotes.merge(fetched, uniquingKeysWith: { old, new in new.timestamp >= old.timestamp ? new : old })
+            recordPortfolio(fetched)
+            extended = smartSession ? await ExtendedQuotes.fetch(fetched) : [:]
             quoteStatus = fetched.isEmpty ? "暂未收到报价" : "本次收到 \(fetched.count)/\(symbols.count) 条报价"
         } catch {
-            quoteStatus = "刷新失败，保留已有报价"
+            if !Task.isCancelled { quoteStatus = "刷新失败，保留已有报价" }
         }
     }
 
@@ -123,7 +163,7 @@ struct PortfolioView: View {
             switch section {
             case .overview:
                 if let ledger = ledgerStore.ledger {
-                    OverviewView(ledger: ledger, quotes: quotes)
+                    OverviewView(ledger: ledger, quotes: displayedQuotes, trend: trend)
                 } else {
                     ContentUnavailableView("无法读取账本", systemImage: "exclamationmark.circle",
                                            description: Text(ledgerStore.error ?? "请重新打开应用。"))
@@ -146,7 +186,7 @@ struct PortfolioView: View {
                     Text(quoteStatus ?? "腾讯盘中快照 · 以报价时间为准")
                         .foregroundStyle(.secondary)
                     if holdingsOnly {
-                        HoldingsView(positions: positions, quotes: quotes) {
+                        HoldingsView(positions: positions, quotes: displayedQuotes) {
                             history = HistorySelection(symbol: $0)
                         }
                         if !rows.isEmpty {
@@ -167,14 +207,14 @@ struct PortfolioView: View {
                             }
                             TableColumn("加入日期") { Text($0.added, style: .date) }
                             TableColumn("现价") { row in
-                                Text((quotes[Currency.normalize(row.symbol)]?.price ?? row.price)?.formatted() ?? "—")
+                                Text((displayedQuotes[Currency.normalize(row.symbol)]?.price ?? row.price)?.formatted() ?? "—")
                             }
                             TableColumn("盘中涨跌") { row in
-                                Text(quotes[Currency.normalize(row.symbol)]?.change?.formatted(.percent.precision(.fractionLength(2))) ?? "—")
+                                Text(displayedQuotes[Currency.normalize(row.symbol)]?.change?.formatted(.percent.precision(.fractionLength(2))) ?? "—")
                             }
                             TableColumn("报价时间") { row in
-                                if let quote = quotes[Currency.normalize(row.symbol)] {
-                                    Text(quote.timestamp, format: .dateTime.month().day().hour().minute())
+                                if let quote = displayedQuotes[Currency.normalize(row.symbol)] {
+                                    Text(quote.sessionLabel + " · " + quote.timestamp.formatted(.dateTime.month().day().hour().minute()))
                                 } else {
                                     Text(row.price == nil ? "—" : "手动")
                                 }
@@ -206,6 +246,13 @@ struct PortfolioView: View {
                 }
             }
         }
+        .task(id: quoteSymbols) {
+            while !Task.isCancelled && !quoteSymbols.isEmpty {
+                await refreshQuotes()
+                do { try await Task.sleep(for: .seconds(60)) }
+                catch { break }
+            }
+        }
         .safeAreaInset(edge: .bottom, spacing: 0) {
             HStack(spacing: 12) {
                 ForEach(Section.allCases, id: \.self) { item in
@@ -232,6 +279,12 @@ struct PortfolioView: View {
             .padding(.bottom, 12)
         }
         .toolbar {
+            if section == .overview || section == .holdings || section == .picks {
+                Toggle("智能时段", isOn: $smartSession)
+                    .onChange(of: smartSession) {
+                        if smartSession { Task { await refreshQuotes() } }
+                    }
+            }
             if section == .overview {
                 Button("刷新行情", systemImage: "arrow.clockwise") {
                     Task { await refreshQuotes() }
