@@ -57,12 +57,13 @@ struct LiteMark: View {
 
     var body: some View {
         Group {
-            if let symbol, let image = Self.image(symbol, medallion: medallion) {
-                Image(nsImage: image).resizable().scaledToFit()
+            if let symbol, let artwork = HeatmapArtwork.icon(for: symbol) {
+                HeatmapArtworkView(artwork: artwork, edge: size, medallion: medallion)
             } else if let symbol {
                 Text(String(symbol.prefix(3))).font(.system(size: size * 0.28, weight: .bold, design: .monospaced))
             } else if let image = Self.brand {
                 Image(nsImage: image).resizable().scaledToFit()
+                    .clipShape(RoundedRectangle(cornerRadius: size / 4))
             }
         }
         .frame(width: size, height: size)
@@ -72,23 +73,8 @@ struct LiteMark: View {
     private static let brand = Bundle.module.url(forResource: "LiteWave", withExtension: "png")
         .flatMap { NSImage(contentsOf: $0) }
 
-    private static func image(_ symbol: String, medallion: Bool) -> NSImage? {
-        if medallion, let badge = badges[symbol] ?? (symbol == "GOOG" ? badges["GOOGL"] : nil) { return badge }
-        return logos[symbol]
-    }
-
-    private static let logos = load(prefix: "stock_")
-    private static let badges = load(prefix: "badge_")
-
-    private static func load(prefix: String) -> [String: NSImage] {
-        let symbols = ["AAPL", "MSFT", "NVDA", "GOOG", "GOOGL", "AMZN", "AVGO", "META", "TSLA", "LLY", "WMT", "JPM", "V"]
-        return Dictionary(uniqueKeysWithValues: symbols.compactMap { symbol in
-            guard let url = Bundle.module.url(forResource: prefix + symbol.lowercased(), withExtension: "png"),
-                  let image = NSImage(contentsOf: url) else { return nil }
-            return (symbol, image)
-        })
-    }
 }
+
 struct LiteDockButton: View {
     let icon: String
     let title: String

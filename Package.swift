@@ -11,7 +11,11 @@ let package = Package(
     targets: [
         .target(name: "LedgerCore"),
         .executableTarget(
-            name: "LangLiCai", dependencies: ["LedgerCore"], resources: [.process("Resources")],
+            name: "LangLiCai", dependencies: ["LedgerCore"], resources: [
+                .process("Resources/LiteWave.png"),
+                .process("Resources/heatmap_stocks.json"),
+                .copy("Resources/HeatmapIcons")
+            ],
             linkerSettings: [.unsafeFlags(["-Xlinker", "-sectcreate", "-Xlinker", "__TEXT",
                                           "-Xlinker", "__info_plist", "-Xlinker", privacyInfo])]
         ),

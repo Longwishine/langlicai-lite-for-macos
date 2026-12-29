@@ -25,3 +25,5 @@
 - `MainActivity.tabTitles` 定义总览、明细、市场、热力图、市场消息、数据六个底栏入口。MyPicks 属于总览，理财师和账本从数据进入。Mac 用顶栏分段切换保留相同的归属。
 - `WatchlistShare.showSingle` 固定传入 MyPicks 标签，`HoldingShareArtwork.render` 的单股调用使用 MyHoldings，`MarketShare` 使用 MarketIndex。同一标的的持仓状态不会改变入口来源。
 - `MainActivity.buildWatchlistPickCard` 和 `WatchlistStore.positionOpenTimes` 规定自选卡的收益口径。已持仓用当前持仓均价和本轮开仓时间，未持仓用加入价格和日期，缺少参考价时退到可用时段涨跌。单股分享按 `StockReturnArt` 使用 1080 × 1920、品牌页首、中段徽章与轨迹、底部入口标识。
+
+- `HeatmapCanvas` 调用 `StockBadges.bitmap`。Mac 使用 Android 的 `badge_*` 与 `tv_*` 圆标资源，保留证券别名和 ETF 发行商映射。缺失资源时保留代码，避免用旧版长字标代替。

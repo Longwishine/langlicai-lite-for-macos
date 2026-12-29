@@ -208,19 +208,35 @@ struct StockShareArtwork: View {
                 Text(share.symbol).font(.system(size: 45, weight: .semibold)).tracking(-1.9).lineLimit(1)
                 Spacer()
                 if let session = share.quote.session {
-                    let blue = dark ? Color(red: 0.65, green: 0.77, blue: 0.99) : Color(red: 0.25, green: 0.39, blue: 0.62)
-                    Label(session.rawValue, systemImage: session == .overnight ? "moon.stars.fill" : "clock")
-                        .font(.system(size: 13, weight: .semibold))
-                        .foregroundStyle(blue)
-                        .padding(.horizontal, 8).padding(.vertical, 5)
-                        .background(blue.opacity(0.16), in: RoundedRectangle(cornerRadius: 7))
-                        .overlay { RoundedRectangle(cornerRadius: 7).strokeBorder(blue.opacity(0.24)) }
+                    sessionPill(session)
                 }
             }
             if let name = share.name, name != share.symbol {
                 Text(name).font(.system(size: 16)).foregroundStyle(palette.muted)
             }
         }.frame(width: 460, alignment: .leading)
+    }
+
+    private func sessionPill(_ session: MarketCalendar.Session) -> some View {
+        let glyph: String
+        switch session {
+        case .overnight: glyph = "moon.stars.fill"
+        case .premarket: glyph = "sunrise"
+        case .postmarket: glyph = "sunset"
+        default: glyph = "clock"
+        }
+        let ink = dark ? Color(red: 184 / 255, green: 206 / 255, blue: 1)
+            : Color(red: 41 / 255, green: 78 / 255, blue: 168 / 255)
+        let background = dark ? Color(red: 35 / 255, green: 43 / 255, blue: 61 / 255)
+            : Color(red: 233 / 255, green: 239 / 255, blue: 253 / 255)
+        let stroke = dark ? Color(red: 59 / 255, green: 77 / 255, blue: 112 / 255)
+            : Color(red: 200 / 255, green: 214 / 255, blue: 247 / 255)
+        return Label(session.rawValue, systemImage: glyph)
+            .font(.system(size: 13, weight: .semibold))
+            .foregroundStyle(ink)
+            .padding(.horizontal, 8).padding(.vertical, 5)
+            .background(background, in: RoundedRectangle(cornerRadius: 7))
+            .overlay { RoundedRectangle(cornerRadius: 7).strokeBorder(stroke, lineWidth: 0.8) }
     }
 
     private var returns: some View {

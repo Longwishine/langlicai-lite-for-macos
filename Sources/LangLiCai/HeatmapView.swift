@@ -94,13 +94,22 @@ struct HeatmapView: View {
                                 context.stroke(Path(cell.insetBy(dx: 1, dy: 1)),
                                                with: .color(.white.opacity(0.85)), lineWidth: 1.5)
                             }
-                            if cell.width > 42, cell.height > 22 {
+                            let iconSize = min(27, min(cell.width * 0.45, cell.height * 0.38))
+                            let icon = iconSize >= 12 ? tile.stock.flatMap { HeatmapArtwork.icon(for: $0.id) } : nil
+                            if let icon {
+                                let origin = CGPoint(x: cell.midX - iconSize / 2,
+                                                     y: cell.midY - iconSize / 2 - (cell.height > 44 ? 12 : 0))
+                                HeatmapArtwork.draw(icon, in: CGRect(origin: origin,
+                                                    size: CGSize(width: iconSize, height: iconSize)), context: context)
+                            }
+                            if cell.width > 42, cell.height > 22, icon == nil || cell.height > 44 {
+                                let offset: CGFloat = icon == nil ? (cell.height > 44 ? -7 : 0) : 12
                                 context.draw(Text(tile.title).font(.system(size: min(16, cell.width / 8), weight: .semibold))
-                                    .foregroundColor(.white), at: CGPoint(x: cell.midX, y: cell.midY - (cell.height > 44 ? 7 : 0)))
-                                if cell.width > 58, cell.height > 44 {
+                                    .foregroundColor(.white), at: CGPoint(x: cell.midX, y: cell.midY + offset))
+                                if cell.width > 58, cell.height > (icon == nil ? 44 : 64) {
                                     let change = tile.change?.formatted(.percent.precision(.fractionLength(2))) ?? "—"
                                     context.draw(Text(change).font(.caption.monospacedDigit()).foregroundColor(.white),
-                                                 at: CGPoint(x: cell.midX, y: cell.midY + 11))
+                                                 at: CGPoint(x: cell.midX, y: cell.midY + (icon == nil ? 11 : 27)))
                                 }
                             }
                         }

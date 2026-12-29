@@ -37,6 +37,46 @@ enum StockShareReview {
                     try png.write(to: destination.appendingPathComponent(source + "-" + mode + ".png"), options: .atomic)
                 }
             }
+            let account = try Ledger(entries: [
+                Entry(kind: .deposit, date: now.addingTimeInterval(-90 * 86_400), currency: .USD, amount: 15_000),
+                Entry(kind: .buy, date: now.addingTimeInterval(-89 * 86_400), currency: .USD, symbol: "AAPL",
+                      amount: 4200, shares: 20, price: 210),
+                Entry(kind: .buy, date: now.addingTimeInterval(-88 * 86_400), currency: .USD, symbol: "MSFT",
+                      amount: 3600, shares: 10, price: 360)
+            ])
+            var trend = PortfolioTrend()
+            for (index, dollars) in [14_500, 14_742, 14_650, 15_239, 15_084, 15_370, 15_908].enumerated() {
+                trend.record(currency: .USD, at: Date.now.addingTimeInterval(Double(index - 6) * 86_400),
+                             amount: Decimal(dollars))
+            }
+            let apple = MarketQuote(price: 236, previousClose: 233, timestamp: now,
+                                    capitalization: nil, turnover: nil, name: "苹果")
+            for scheme in [ColorScheme.dark, .light] {
+                let preview = VStack(spacing: 4) {
+                    OverviewView(ledger: account, quotes: ["MSFT": quote, "AAPL": apple], trend: trend)
+                    HStack(spacing: 4) {
+                        ForEach(Array(["wallet.pass", "chart.pie", "globe.asia.australia", "square.grid.3x3.topleft.filled",
+                                       "newspaper", "slider.horizontal.3"].enumerated()), id: \.offset) { index, icon in
+                            LiteDockButton(icon: icon, title: icon, isSelected: index == 0) {}
+                        }
+                    }
+                    .padding(6)
+                    .background(LitePalette(scheme).surface, in: Capsule())
+                    .overlay { Capsule().strokeBorder(LitePalette(scheme).stroke) }
+                    .padding(.bottom, 13)
+                }
+                .frame(width: 920, height: 700)
+                .background(LitePalette(scheme).window)
+                .environment(\.colorScheme, scheme)
+                let renderer = ImageRenderer(content: preview)
+                renderer.scale = 1
+                guard let image = renderer.cgImage,
+                      let png = NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]) else {
+                    throw CocoaError(.fileWriteUnknown)
+                }
+                try png.write(to: destination.appendingPathComponent(scheme == .dark ? "overview-dark.png" : "overview-light.png"),
+                              options: .atomic)
+            }
             exit(EXIT_SUCCESS)
         } catch {
             FileHandle.standardError.write(Data((error.localizedDescription + "\n").utf8))
