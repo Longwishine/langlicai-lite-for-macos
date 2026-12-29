@@ -56,7 +56,7 @@ enum StockShareReview {
                                     capitalization: nil, turnover: nil, name: "苹果")
             for scheme in [ColorScheme.dark, .light] {
                 let preview = VStack(spacing: 4) {
-                    OverviewView(ledger: account, quotes: ["MSFT": quote, "AAPL": apple], trend: trend)
+                    OverviewView(ledger: account, quotes: ["MSFT": quote, "AAPL": apple], trend: trend, previewsTokens: true)
                     HStack(spacing: 4) {
                         ForEach(Array(["wallet.pass", "chart.pie", "globe.asia.australia", "square.grid.3x3.topleft.filled",
                                        "newspaper", "slider.horizontal.3"].enumerated()), id: \.offset) { index, icon in

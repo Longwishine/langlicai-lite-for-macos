@@ -2,6 +2,7 @@ import Foundation
 import SwiftUI
 
 struct OverviewTokenPool: View {
+    var preview = false
     let open: (String) async -> Void
     @AppStorage("overview.tokenMarket") private var market = Market.us
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -54,7 +55,7 @@ struct OverviewTokenPool: View {
             GeometryReader { geometry in
                 let count = max(1, Int(geometry.size.width / 55))
                 VStack(spacing: 6) {
-                    ForEach(rows.indices, id: \.self) { index in
+                    ForEach(displayedRows.indices, id: \.self) { index in
                         HStack(spacing: 6) {
                             ForEach(visibleSymbols(in: index, count: count), id: \.self) { symbol in
                                 token(symbol)
@@ -72,6 +73,7 @@ struct OverviewTokenPool: View {
         .padding(14)
         .litePanel(18)
         .task(id: market) {
+            guard !preview else { return }
             var next = Array(repeating: [String](), count: 4)
             for (index, symbol) in market.symbols.shuffled().enumerated() {
                 next[index % next.count].append(symbol)
@@ -91,8 +93,16 @@ struct OverviewTokenPool: View {
         }
     }
 
+    private var displayedRows: [[String]] {
+        guard preview else { return rows }
+        let symbols = Market.us.symbols
+        return (0..<4).map { row in
+            symbols.enumerated().compactMap { $0.offset % 4 == row ? $0.element : nil }
+        }
+    }
+
     private func visibleSymbols(in index: Int, count: Int) -> [String] {
-        let row = rows[index]
+        let row = displayedRows[index]
         guard !row.isEmpty else { return [] }
         let direction = index.isMultiple(of: 2) ? 1 : -1
         let start = ((step * direction) % row.count + row.count) % row.count

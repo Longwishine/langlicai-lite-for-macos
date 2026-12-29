@@ -5,6 +5,7 @@ struct OverviewView: View {
     let ledger: Ledger
     let quotes: [String: MarketQuote]
     let trend: PortfolioTrend
+    var previewsTokens = false
     var openToken: ((String) async -> Void)? = nil
     @AppStorage("overview.hideAmounts") private var hidesAmounts = true
     @Environment(\.colorScheme) private var scheme
@@ -44,7 +45,8 @@ struct OverviewView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 18) {
                 header
-                if let openToken { OverviewTokenPool(open: openToken) }
+                if previewsTokens { OverviewTokenPool(preview: true, open: { _ in }) }
+                else if let openToken { OverviewTokenPool(open: openToken) }
                 tradingClock
                 if let active {
                     let summary = Summary(currency: active, ledger: ledger, quotes: quotes)
