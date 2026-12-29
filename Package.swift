@@ -4,5 +4,9 @@ import PackageDescription
 let package = Package(
     name: "LangLiCai",
     platforms: [.macOS(.v14)],
-    targets: [.executableTarget(name: "LangLiCai")]
+    targets: [
+        .target(name: "LedgerCore"),
+        .executableTarget(name: "LangLiCai", dependencies: ["LedgerCore"]),
+        .testTarget(name: "LedgerCoreTests", dependencies: ["LedgerCore"])
+    ]
 )

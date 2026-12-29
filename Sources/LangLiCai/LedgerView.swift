@@ -1,0 +1,183 @@
+import Foundation
+import LedgerCore
+import SwiftUI
+import SQLite3
+
+@MainActor
+final class LedgerStore: ObservableObject {
+    @Published private(set) var entries: [Entry] = []
+    @Published private(set) var ledger: Ledger?
+    @Published private(set) var error: String?
+    private var database: OpaquePointer?
+
+    init() {
+        do {
+            let directory = try FileManager.default.url(
+                for: .applicationSupportDirectory, in: .userDomainMask,
+                appropriateFor: nil, create: true
+            ).appendingPathComponent("LangLiCaiLite", isDirectory: true)
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            let path = directory.appendingPathComponent("ledger.sqlite3").path
+            guard sqlite3_open(path, &database) == SQLITE_OK else { throw databaseError() }
+            try execute("CREATE TABLE IF NOT EXISTS ledger (id INTEGER PRIMARY KEY CHECK(id = 1), payload TEXT NOT NULL)")
+            let statement = try prepare("SELECT payload FROM ledger WHERE id = 1")
+            defer { sqlite3_finalize(statement) }
+            switch sqlite3_step(statement) {
+            case SQLITE_ROW:
+                guard let payload = sqlite3_column_text(statement, 0) else { throw databaseError() }
+                entries = try JSONDecoder().decode([Entry].self, from: Data(String(cString: payload).utf8))
+            case SQLITE_DONE: break
+            default: throw databaseError()
+            }
+            ledger = try Ledger(entries: entries)
+        } catch {
+            self.error = error.localizedDescription
+        }
+    }
+
+    deinit { sqlite3_close(database) }
+
+    func save(_ entry: Entry) {
+        guard ledger != nil else { return }
+        var updated = entries
+        if let index = updated.firstIndex(where: { $0.id == entry.id }) {
+            updated[index] = entry
+        } else {
+            updated.append(entry)
+        }
+        do {
+            let next = try Ledger(entries: updated)
+            let data = try JSONEncoder().encode(updated)
+            let statement = try prepare("INSERT OR REPLACE INTO ledger (id, payload) VALUES (1, ?)")
+            defer { sqlite3_finalize(statement) }
+            try String(decoding: data, as: UTF8.self).withCString { pointer in
+                // The pointer remains valid until the statement is stepped and reset.
+                defer { sqlite3_reset(statement); sqlite3_clear_bindings(statement) }
+                guard sqlite3_bind_text(statement, 1, pointer, -1, nil) == SQLITE_OK,
+                      sqlite3_step(statement) == SQLITE_DONE else { throw databaseError() }
+            }
+            entries = updated
+            ledger = next
+            error = nil
+        } catch {
+            self.error = error.localizedDescription
+        }
+    }
+
+    private func execute(_ sql: String) throws {
+        guard sqlite3_exec(database, sql, nil, nil, nil) == SQLITE_OK else { throw databaseError() }
+    }
+
+    private func prepare(_ sql: String) throws -> OpaquePointer {
+        var statement: OpaquePointer?
+        guard sqlite3_prepare_v2(database, sql, -1, &statement, nil) == SQLITE_OK,
+              let statement else { throw databaseError() }
+        return statement
+    }
+
+    private func databaseError() -> NSError {
+        let message = sqlite3_errmsg(database).map { String(cString: $0) } ?? "无法访问账本数据库"
+        return NSError(domain: "LangLiCaiLite.Ledger", code: Int(sqlite3_errcode(database)),
+                       userInfo: [NSLocalizedDescriptionKey: message])
+    }
+}
+
+struct LedgerView: View {
+    @ObservedObject var store: LedgerStore
+    @State private var draft: Entry?
+    @State private var selection: UUID?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            Text("账本").font(.largeTitle.bold())
+            if let error = store.error {
+                Label(error, systemImage: "exclamationmark.circle").foregroundStyle(.red)
+            }
+            if let ledger = store.ledger {
+                HStack {
+                    ForEach(Currency.allCases, id: \.self) { currency in
+                        VStack(alignment: .leading, spacing: 5) {
+                            Text(currency.rawValue).font(.caption).foregroundStyle(.secondary)
+                            Text((ledger.cash[currency] ?? 0).formatted()).monospacedDigit()
+                            Text("已实现 " + (ledger.realized[currency] ?? 0).formatted())
+                                .font(.caption)
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(12)
+                        .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 12))
+                    }
+                }
+                HStack {
+                    Button("新增流水", systemImage: "plus") {
+                        draft = Entry(kind: .deposit, currency: .CNY, amount: 0)
+                    }
+                    if let entry = store.entries.first(where: { $0.id == selection }) {
+                        Button("编辑") { draft = entry }
+                        Button(entry.voided ? "恢复" : "作废") {
+                            var updated = entry
+                            updated.voided.toggle()
+                            store.save(updated)
+                        }
+                    }
+                }
+                Table(store.entries.sorted { $0.date > $1.date }, selection: $selection) {
+                    TableColumn("日期") { Text($0.date, format: .dateTime.year().month().day().hour().minute()) }
+                    TableColumn("类型") { Text($0.kind.title) }
+                    TableColumn("代码", value: \.symbol)
+                    TableColumn("金额") { Text("\($0.currency.rawValue) \($0.amount.formatted())") }
+                    TableColumn("状态") { Text($0.voided ? "已作废" : "有效") }
+                }
+            }
+        }
+        .padding()
+        .sheet(item: $draft) { entry in
+            LedgerEditor(entry: entry, onSave: store.save)
+        }
+    }
+}
+
+private struct LedgerEditor: View {
+    @State var entry: Entry
+    let onSave: (Entry) -> Void
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        Form {
+            Picker("类型", selection: $entry.kind) {
+                ForEach(Entry.Kind.allCases, id: \.self) { Text($0.title).tag($0) }
+            }
+            DatePicker("时间", selection: $entry.date)
+            if entry.kind.isTrade {
+                TextField("证券代码", text: $entry.symbol)
+                TextField("数量", value: $entry.shares, format: .number)
+                TextField("价格", value: $entry.price, format: .number)
+            } else {
+                Picker("币种", selection: $entry.currency) {
+                    ForEach(Currency.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                }
+                TextField("金额", value: $entry.amount, format: .number)
+            }
+            TextField("备注", text: $entry.note)
+            HStack {
+                Spacer()
+                Button("取消") { dismiss() }.keyboardShortcut(.cancelAction)
+                Button("保存") {
+                    if entry.kind.isTrade {
+                        entry.symbol = Currency.normalize(entry.symbol)
+                        entry.currency = Currency.securityCurrency(entry.symbol)
+                        entry.amount = entry.shares * entry.price
+                    } else {
+                        entry.symbol = ""
+                        entry.shares = 0
+                        entry.price = 0
+                    }
+                    onSave(entry)
+                    dismiss()
+                }
+                .keyboardShortcut(.defaultAction)
+            }
+        }
+        .padding(24)
+        .frame(width: 440)
+    }
+}

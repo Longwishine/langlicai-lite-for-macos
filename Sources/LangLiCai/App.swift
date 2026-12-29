@@ -16,15 +16,18 @@ struct Security: Codable, Identifiable {
 
 @main
 struct LangLiCaiApp: App {
+    @StateObject private var ledgerStore = LedgerStore()
     var body: some Scene {
         WindowGroup("LangLiCai Lite") {
-            PortfolioView()
+            PortfolioView(ledgerStore: ledgerStore)
                 .frame(minWidth: 720, minHeight: 420)
         }
     }
 }
 
 struct PortfolioView: View {
+    @ObservedObject var ledgerStore: LedgerStore
+    @State private var showsLedger = false
     @AppStorage("portfolio.v1") private var stored = Data()
     @State private var holdingsOnly = false
     @State private var editor = false
@@ -40,48 +43,53 @@ struct PortfolioView: View {
     var body: some View {
         NavigationSplitView {
             VStack(alignment: .leading) {
-                Button("MyPicks · 自选") { holdingsOnly = false; selection = nil }
-                Button("MyHoldings · 持仓") { holdingsOnly = true; selection = nil }
+                Button("MyPicks · 自选") { showsLedger = false; holdingsOnly = false; selection = nil }
+                Button("MyHoldings · 持仓") { showsLedger = false; holdingsOnly = true; selection = nil }
+                Button("账本") { showsLedger = true }
             }
             .buttonStyle(.borderless)
             .padding()
             .frame(maxHeight: .infinity, alignment: .topLeading)
             .navigationSplitViewColumnWidth(185)
         } detail: {
-            let rows = holdingsOnly ? portfolio.filter { $0.quantity > 0 } : portfolio
-            VStack(alignment: .leading) {
-                Text(holdingsOnly ? "我的持仓" : "我的自选")
-                    .font(.largeTitle.bold())
-                Text("报价由你录入，可选择证券更新价格或持仓。")
-                    .foregroundStyle(.secondary)
-                if rows.isEmpty {
-                    ContentUnavailableView("暂无证券", systemImage: "chart.line.uptrend.xyaxis",
-                                           description: Text("使用工具栏添加证券。"))
-                } else {
-                    Table(rows, selection: $selection) {
-                        TableColumn("代码", value: \.symbol)
-                        TableColumn("加入日期") { Text($0.added, style: .date) }
-                        TableColumn("现价") { row in Text(row.price?.formatted() ?? "—") }
-                        TableColumn("持仓数量") { Text($0.quantity.formatted()) }
-                        TableColumn("持仓盈亏") { row in
-                            Text(row.quantity > 0 ? row.profit?.formatted() ?? "—" : "—")
+            if showsLedger {
+                LedgerView(store: ledgerStore)
+            } else {
+                let rows = holdingsOnly ? portfolio.filter { $0.quantity > 0 } : portfolio
+                VStack(alignment: .leading) {
+                    Text(holdingsOnly ? "我的持仓" : "我的自选")
+                        .font(.largeTitle.bold())
+                    Text("报价由你录入，可选择证券更新价格或持仓。")
+                        .foregroundStyle(.secondary)
+                    if rows.isEmpty {
+                        ContentUnavailableView("暂无证券", systemImage: "chart.line.uptrend.xyaxis",
+                                               description: Text("使用工具栏添加证券。"))
+                    } else {
+                        Table(rows, selection: $selection) {
+                            TableColumn("代码", value: \.symbol)
+                            TableColumn("加入日期") { Text($0.added, style: .date) }
+                            TableColumn("现价") { row in Text(row.price?.formatted() ?? "—") }
+                            TableColumn("持仓数量") { Text($0.quantity.formatted()) }
+                            TableColumn("持仓盈亏") { row in
+                                Text(row.quantity > 0 ? row.profit?.formatted() ?? "—" : "—")
+                            }
                         }
                     }
                 }
-            }
-            .padding()
-            .toolbar {
-                Button("添加", systemImage: "plus") { editing = nil; editor = true }
-                Button("编辑", systemImage: "pencil") {
-                    editing = portfolio.first { $0.id == selection }
-                    editor = editing != nil
+                .padding()
+                .toolbar {
+                    Button("添加", systemImage: "plus") { editing = nil; editor = true }
+                    Button("编辑", systemImage: "pencil") {
+                        editing = portfolio.first { $0.id == selection }
+                        editor = editing != nil
+                    }
+                    .disabled(selection == nil)
+                    Button("移除", systemImage: "trash") {
+                        save(portfolio.filter { $0.id != selection })
+                        selection = nil
+                    }
+                    .disabled(selection == nil)
                 }
-                .disabled(selection == nil)
-                Button("移除", systemImage: "trash") {
-                    save(portfolio.filter { $0.id != selection })
-                    selection = nil
-                }
-                .disabled(selection == nil)
             }
         }
         .sheet(isPresented: $editor) {
