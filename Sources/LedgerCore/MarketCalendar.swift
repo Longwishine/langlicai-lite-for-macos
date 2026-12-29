@@ -80,6 +80,35 @@ public struct MarketCalendar: Sendable {
         return nil
     }
 
+    public struct USMarketClosure: Equatable, Sendable {
+        public let start: Date
+        public let end: Date
+        public let spotClose: Date
+
+        public func contains(_ date: Date) -> Bool { start <= date && date < end }
+    }
+
+    /// From the last trading day's extended close until the next eligible overnight opens.
+    public func usMarketClosure(at now: Date) -> USMarketClosure? {
+        guard currency == .USD, let close = latestRegularClose(asOf: now) else { return nil }
+        let day = calendar.startOfDay(for: close)
+        let cutoff = closeMinute(day) == 780 ? 17 : 20
+        guard let start = calendar.date(bySettingHour: cutoff, minute: 0, second: 0, of: day),
+              now >= start else { return nil }
+        var next = shift(day, by: 1)
+        guard tradingDay(next) == false else { return nil }
+        for _ in 0..<14 {
+            next = shift(next, by: 1)
+            if tradingDay(next) == true {
+                let evening = shift(next, by: -1)
+                guard let end = calendar.date(bySettingHour: 20, minute: 0, second: 0, of: evening),
+                      now < end else { return nil }
+                return USMarketClosure(start: start, end: end, spotClose: close)
+            }
+        }
+        return nil
+    }
+
     private func closeMinute(_ day: Date) -> Int {
         switch currency {
         case .CNY: return 900

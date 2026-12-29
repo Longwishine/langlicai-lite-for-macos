@@ -40,6 +40,8 @@ struct HeatmapView: View {
     @State private var requestID = UUID()
     @State private var holdingsCurrency = Currency.USD
     @State private var catalog: [HeatmapStock] = []
+    @AppStorage("heatmap.weekendReference") private var showsWeekendReference = false
+    @State private var weekendReference: WeekendReferenceQuotes.Snapshot?
     @State private var quotes: [String: MarketQuote] = [:]
     @State private var route: [Route] = []
     @State private var status: String?
@@ -108,6 +110,9 @@ struct HeatmapView: View {
                     Toggle("成交额", isOn: $turnover)
                 }
                 Toggle("个股", isOn: $showsIndividuals)
+                if scope == .us {
+                    Toggle("休市参考", isOn: $showsWeekendReference)
+                }
                 Button("刷新", systemImage: "arrow.clockwise") { Task { await refresh() } }.disabled(loading)
             }
             HStack {
@@ -118,7 +123,11 @@ struct HeatmapView: View {
                     Text(scope.rawValue + " · 行业")
                 }
                 Spacer()
-                Text(status ?? "腾讯盘中 · 灰色代表缺少行情")
+                if let reference = weekendReference, showsWeekendReference {
+                    Text("Trade.xyz 永续参考 · \(reference.prices.count) 只 · 非现货")
+                } else {
+                    Text(status ?? "腾讯盘中 · 灰色代表缺少行情")
+                }
             }.font(.caption).foregroundStyle(.secondary)
             if catalog.isEmpty {
                 ContentUnavailableView("无法加载证券目录", systemImage: "square.grid.3x3")
@@ -178,6 +187,7 @@ struct HeatmapView: View {
         .padding(24)
         .task(id: scope) {
             status = nil
+            weekendReference = nil
             quotes = [:]
             switch scope {
             case .us: catalog = HeatmapStock.load()
@@ -192,6 +202,19 @@ struct HeatmapView: View {
                 }
             }
             await refresh()
+        }
+        .onChange(of: showsWeekendReference) { _, enabled in
+            weekendReference = nil
+            if enabled && scope == .us {
+                Task { await refresh() }
+            }
+        }
+        .task(id: weekendReference?.receivedAt) {
+            guard let reference = weekendReference else { return }
+            let expires = min(reference.window.end, reference.receivedAt.addingTimeInterval(60))
+            do { try await Task.sleep(for: .seconds(max(0, expires.timeIntervalSinceNow))) }
+            catch { return }
+            if weekendReference?.receivedAt == reference.receivedAt { weekendReference = nil }
         }
     }
 
@@ -305,6 +328,11 @@ struct HeatmapView: View {
             guard requestID == id else { return }
             quotes.merge(received, uniquingKeysWith: { old, new in new.timestamp >= old.timestamp ? new : old })
             status = "腾讯盘中 · 本次 \(received.count)/\(catalog.count) · " + Date.now.formatted(.dateTime.hour().minute())
+            if scope == .us && showsWeekendReference {
+                let reference = try? await WeekendReferenceQuotes.fetch(spot: quotes)
+                guard !Task.isCancelled, requestID == id, scope == .us, showsWeekendReference else { return }
+                weekendReference = reference
+            }
         } catch {
             if !Task.isCancelled && requestID == id { status = "刷新失败 · 保留已有报价" }
         }
@@ -343,7 +371,7 @@ struct HeatmapView: View {
             for stock in stocks {
                 let allocation = weight(stock) ?? unknown
                 total += allocation
-                if let change = quotes[stock.id]?.change, let known = weight(stock) {
+                if let change = displayChange(stock.id), let known = weight(stock) {
                     changeSum += NSDecimalNumber(decimal: change).doubleValue * known
                     measured += known
                 }
@@ -355,10 +383,17 @@ struct HeatmapView: View {
         }.sorted(by: larger)
     }
 
+    private func displayChange(_ symbol: String) -> Decimal? {
+        if scope == .us, showsWeekendReference, let change = weekendReference?.change(for: symbol, at: .now) {
+            return change
+        }
+        return quotes[symbol]?.change
+    }
+
     private func stockTiles(_ stocks: [HeatmapStock], unknown: Double) -> [Tile] {
         stocks.map { stock in
             Tile(id: stock.id, title: stock.id.allSatisfy(\.isNumber) ? stock.name : stock.id, stock: stock, weight: weight(stock) ?? unknown,
-                 change: quotes[stock.id]?.change.map { NSDecimalNumber(decimal: $0).doubleValue },
+                 change: displayChange(stock.id).map { NSDecimalNumber(decimal: $0).doubleValue },
                  highlighted: picks.contains(stock.id))
         }.sorted(by: larger)
     }
