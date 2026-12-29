@@ -52,6 +52,11 @@ public actor ScrcpyController {
         managedProcess?.isRunning ?? false
     }
 
+    public var processIdentifier: Int32? {
+        guard let process = managedProcess, process.isRunning else { return nil }
+        return process.processIdentifier
+    }
+
     public init() {}
 
     /// 计算与窗口无极缩放匹配的虚拟屏幕与窗口尺寸（保证偶数像素对齐与最小 320x568）

@@ -55,4 +55,14 @@ final class EmulatorControllerTests: XCTestCase {
             ["-s", "emulator-5554", "shell", "getprop", "sys.boot_completed"]
         )
     }
+
+    func testAndroidKeyCodesAndArguments() {
+        XCTAssertEqual(AndroidKeyCode.back.rawValue, 4)
+        XCTAssertEqual(AndroidKeyCode.home.rawValue, 3)
+        XCTAssertEqual(AndroidKeyCode.appSwitch.rawValue, 187)
+        XCTAssertEqual(
+            EmulatorController.adbArguments(serial: nil, command: ["shell", "input", "keyevent", String(AndroidKeyCode.back.rawValue)]),
+            ["shell", "input", "keyevent", "4"]
+        )
+    }
 }

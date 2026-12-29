@@ -55,9 +55,10 @@ final class RuntimeViewModel: ObservableObject {
 
     private let emulatorController = EmulatorController()
     private let scrcpyController = ScrcpyController()
+    private let navHUDController = SandboxNavHUDController()
     private var hasAppeared = false
 
-    private static let configDefaultsKey = "com.longwishine.langlicai.runtime.config.v1"
+    private static let configDefaultsKey = "com.longwishine.langlicai.runtime.config.v2"
     private static let deepSeekKeyDefaultsKey = "com.longwishine.langlicai.runtime.deepseek.apikey.v1"
     private static let deepSeekModelDefaultsKey = "com.longwishine.langlicai.runtime.deepseek.model.v1"
 
@@ -184,13 +185,19 @@ final class RuntimeViewModel: ObservableObject {
 
             try? await Task.sleep(for: .milliseconds(1200))
             guard await scrcpyController.isRunning else {
+                navHUDController.detach()
                 throw ScrcpyError.launchFailed("投屏窗口启动后意外退出，请检查控制台日志或点击「重连画面」")
+            }
+
+            if let scrcpyPID = await scrcpyController.processIdentifier {
+                navHUDController.attach(toScrcpyPID: scrcpyPID, viewModel: self)
             }
 
             lifecycleState = .running
             statusMessage = "运行中 · \(config.network.description)"
             appendLog("[Runtime] 浪理财Lite 运行时已就绪")
         } catch {
+            navHUDController.detach()
             let msg = error.localizedDescription
             lifecycleState = .error(msg)
             statusMessage = "启动失败"
@@ -200,6 +207,7 @@ final class RuntimeViewModel: ObservableObject {
 
     func stopRuntime() async {
         statusMessage = "正在停止沙箱…"
+        navHUDController.detach()
         await scrcpyController.stop()
         await emulatorController.stop(adbPath: toolchainStatus.adbPath)
         lifecycleState = .idle
@@ -235,6 +243,7 @@ final class RuntimeViewModel: ObservableObject {
         guard let scrcpyPath = toolchainStatus.scrcpyPath else { return }
         do {
             statusMessage = "正在重连画面…"
+            navHUDController.detach()
             config = try await scrcpyController.updateWindowGeometry(
                 windowGeometry,
                 scaleMode: scaleMode,
@@ -252,6 +261,9 @@ final class RuntimeViewModel: ObservableObject {
             persistConfig()
             try? await Task.sleep(for: .milliseconds(1000))
             if await scrcpyController.isRunning {
+                if let scrcpyPID = await scrcpyController.processIdentifier {
+                    navHUDController.attach(toScrcpyPID: scrcpyPID, viewModel: self)
+                }
                 lifecycleState = .running
                 statusMessage = "运行中 · \(config.network.description)"
                 appendLog("[scrcpy] 已按 \(Int(windowGeometry.width))×\(Int(windowGeometry.height)) (\(scaleMode.displayName)) 重连视窗")
@@ -262,6 +274,18 @@ final class RuntimeViewModel: ObservableObject {
             lifecycleState = .error(error.localizedDescription)
             statusMessage = "投屏连接失败"
             appendLog("[Error] 重连 scrcpy 失败: \(error.localizedDescription)")
+        }
+    }
+
+    func sendAndroidKey(_ key: AndroidKeyCode) async {
+        guard let adbPath = toolchainStatus.adbPath else {
+            appendLog("[Error] 无法发送按键 \(key.displayName)：未检测到 adb")
+            return
+        }
+        do {
+            try await emulatorController.sendKeyEvent(key, adbPath: adbPath)
+        } catch {
+            appendLog("[Error] 发送按键 \(key.displayName) 失败: \(error.localizedDescription)")
         }
     }
 

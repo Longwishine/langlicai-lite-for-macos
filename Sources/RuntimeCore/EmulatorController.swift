@@ -228,4 +228,35 @@ public actor EmulatorController {
         self.isPaused = false
         RuntimeLog.info(RuntimeLog.emulator, "Emulator stopped")
     }
+
+    /// 注入 Android 系统导航键事件（返回 / 主页 / 多任务等）
+    public func sendKeyEvent(_ keyCode: AndroidKeyCode, adbPath: String, serial: String? = nil) async throws {
+        let args = Self.adbArguments(
+            serial: serial ?? activeSerial,
+            command: ["shell", "input", "keyevent", String(keyCode.rawValue)]
+        )
+        let result = try await ProcessRunner.run(executable: adbPath, arguments: args, timeout: 10)
+        guard result.succeeded else {
+            throw EmulatorError.commandFailed(
+                command: "adb shell input keyevent \(keyCode.rawValue)",
+                message: result.stderr
+            )
+        }
+        RuntimeLog.info(RuntimeLog.adb, "Injected Android keyevent: \(keyCode.displayName) (\(keyCode.rawValue))")
+    }
+}
+
+/// Android 原生三大金刚键与常用系统按键码
+public enum AndroidKeyCode: Int, Sendable, CaseIterable {
+    case home = 3
+    case back = 4
+    case appSwitch = 187
+
+    public var displayName: String {
+        switch self {
+        case .back: return "返回"
+        case .home: return "主页"
+        case .appSwitch: return "多任务"
+        }
+    }
 }
