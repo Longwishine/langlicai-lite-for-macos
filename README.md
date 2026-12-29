@@ -24,7 +24,7 @@
 
 | 安装包 | 适用架构 | 运行环境 | 下载通道 |
 | --- | --- | --- | --- |
-| **`浪理财Lite-1.3.13-macOS.dmg`** | Universal（Apple Silicon M1~M4 / Intel） | macOS 14.0 (Sonoma) 及以上 | [**GitHub Releases 立即下载**](https://github.com/Longwishine/langlicai-lite-for-macos/releases/latest) |
+| **`浪理财Lite-1.3.13-macOS.dmg`**<br />`LangLiCai-Lite-1.3.13-macOS.dmg` | Universal（Apple Silicon M1~M4 / Intel） | macOS 14.0 (Sonoma) 及以上 | [**GitHub Releases 立即下载**](https://github.com/Longwishine/langlicai-lite-for-macos/releases/latest) |
 
 > **安装提示**：双击打开 DMG 磁盘镜像，将 `浪理财Lite.app` 拖入 `/Applications`（应用程序目录）即可完成安装。已包含通用架构（Universal Binary）优化与 Ad-hoc 签名支持。
 

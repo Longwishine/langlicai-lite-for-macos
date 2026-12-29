@@ -174,10 +174,15 @@ if command -v hdiutil >/dev/null 2>&1; then
     cd "${DIST_DIR}"
     shasum -a 256 "${DMG_NAME}" > "${DMG_NAME}.sha256"
 
+    # 生成 ASCII 镜像副本，确保任何网络环境与下载器均可无乱码直连
+    ASCII_DMG_NAME="LangLiCai-Lite-${VERSION}-macOS.dmg"
+    cp -p "${DMG_PATH}" "${DIST_DIR}/${ASCII_DMG_NAME}"
+    shasum -a 256 "${ASCII_DMG_NAME}" > "${ASCII_DMG_NAME}.sha256"
+
     echo "----------------------------------------------------------"
     echo "打包成功！产物清单:"
-    ls -lh "${DMG_PATH}" "${DMG_PATH}.sha256"
-    echo "SHA256:"
+    ls -lh "${DMG_PATH}" "${DIST_DIR}/${ASCII_DMG_NAME}"
+    echo "SHA256 (${DMG_NAME}):"
     cat "${DMG_NAME}.sha256"
     echo "----------------------------------------------------------"
 else
