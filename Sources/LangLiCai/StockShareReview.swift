@@ -102,8 +102,8 @@ enum StockShareReview {
             }
             try story.write(to: destination.appendingPathComponent("news-share-dark.png"), options: .atomic)
             let realized = RealizedShare(currency: .USD, grouped: true, results: [840, -125, 0],
-                                         symbols: [.init(symbol: "MSFT", profit: 840),
-                                                   .init(symbol: "AAPL", profit: -125)], capturedAt: now)
+                                         symbols: [.init(symbol: "MSFT", profit: 840, currency: .USD),
+                                                   .init(symbol: "AAPL", profit: -125, currency: .USD)], capturedAt: now)
             guard let realizedPNG = RealizedShareView.render(realized, scheme: .dark, hidesAmounts: false) else {
                 throw CocoaError(.fileWriteUnknown)
             }

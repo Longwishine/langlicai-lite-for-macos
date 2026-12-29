@@ -49,20 +49,7 @@ enum TencentQuotes {
             let batch = ordered[start..<min(start + 60, ordered.count)].joined(separator: ",")
             guard let url = URL(string: "https://qt.gtimg.cn/q=" + batch) else { continue }
             do {
-                let request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 15)
-                let (bytes, response) = try await URLSession.shared.bytes(for: request)
-                guard (response as? HTTPURLResponse)?.statusCode == 200 else {
-                    throw URLError(.badServerResponse)
-                }
-                var data = Data()
-                for try await byte in bytes {
-                    guard data.count < 1_048_576 else { throw URLError(.dataLengthExceedsMaximum) }
-                    data.append(byte)
-                }
-                let encoding = CFStringConvertEncodingToNSStringEncoding(CFStringEncoding(CFStringEncodings.GB_18030_2000.rawValue))
-                guard let text = String(data: data, encoding: String.Encoding(rawValue: encoding)) else {
-                    throw URLError(.cannotDecodeContentData)
-                }
+                let text = try await payload(at: url, maximumBytes: 1_048_576)
                 result.merge(parse(text, codes: codes, now: now), uniquingKeysWith: { _, new in new })
             } catch {
                 try Task.checkCancellation()
@@ -71,6 +58,24 @@ enum TencentQuotes {
         }
         if result.isEmpty, let firstFailure { throw firstFailure }
         return result
+    }
+
+    static func payload(at url: URL, maximumBytes: Int) async throws -> String {
+        let request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 15)
+        let (bytes, response) = try await URLSession.shared.bytes(for: request)
+        guard (response as? HTTPURLResponse)?.statusCode == 200 else {
+            throw URLError(.badServerResponse)
+        }
+        var data = Data()
+        for try await byte in bytes {
+            guard data.count < maximumBytes else { throw URLError(.dataLengthExceedsMaximum) }
+            data.append(byte)
+        }
+        let encoding = CFStringConvertEncodingToNSStringEncoding(CFStringEncoding(CFStringEncodings.GB_18030_2000.rawValue))
+        guard let text = String(data: data, encoding: String.Encoding(rawValue: encoding)) else {
+            throw URLError(.cannotDecodeContentData)
+        }
+        return text
     }
 
     static func vendorCode(_ symbol: String) -> String? {

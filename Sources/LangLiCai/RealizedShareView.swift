@@ -5,9 +5,10 @@ import UniformTypeIdentifiers
 
 struct RealizedShare: Identifiable {
     struct SymbolResult: Identifiable {
-        var id: String { symbol }
+        var id: String { currency.rawValue + ":" + symbol }
         let symbol: String
         let profit: Decimal
+        let currency: Currency
     }
 
     let id = UUID()
@@ -16,6 +17,7 @@ struct RealizedShare: Identifiable {
     let results: [Decimal]
     let symbols: [SymbolResult]
     let capturedAt: Date
+    var fxSourceTime: Date? = nil
 
     var gains: [Decimal] { results.filter { $0 > 0 } }
     var losses: [Decimal] { results.filter { $0 < 0 } }
@@ -133,7 +135,7 @@ private struct RealizedShareArtwork: View {
                         LiteMark(symbol: result.symbol, size: 42, medallion: true)
                         Text(result.symbol).font(.system(size: 20, weight: .semibold)).lineLimit(1)
                         Spacer(minLength: 12)
-                        amount(result.profit, size: 23)
+                        amount(result.profit, size: 23, currency: result.currency)
                     }
                     .padding(.horizontal, 18)
                     .frame(height: 66)
@@ -145,7 +147,7 @@ private struct RealizedShareArtwork: View {
             HStack {
                 Text("浪理财 · 个人投资组合看板")
                 Spacer()
-                Text("按卖出流水结转计算 · 仅供参考")
+                Text(share.fxSourceTime.map { "腾讯汇率 · " + StockShareArtwork.beijingTime($0) } ?? "按卖出流水结转计算 · 仅供参考")
             }
             .font(.system(size: 11))
             .foregroundStyle(palette.muted)
@@ -180,9 +182,9 @@ private struct RealizedShareArtwork: View {
         .background { panel }
     }
 
-    private func amount(_ value: Decimal, size: CGFloat) -> some View {
+    private func amount(_ value: Decimal, size: CGFloat, currency: Currency? = nil) -> some View {
         let sign = value < 0 ? "−" : value > 0 ? "+" : ""
-        let format = abs(value).formatted(.currency(code: share.currency.rawValue).precision(.fractionLength(2)))
+        let format = abs(value).formatted(.currency(code: (currency ?? share.currency).rawValue).precision(.fractionLength(2)))
         return Text(hidesAmounts ? "••••" : sign + format)
             .font(.system(size: size, weight: .semibold)).monospacedDigit()
             .foregroundStyle(hidesAmounts ? palette.muted : palette.movement(value))
