@@ -520,7 +520,7 @@ struct HeatmapView: View {
         guard let change, change.isFinite else { return "—" }
         let value = change * 100.0
         if abs(value) < 0.005 { return "0.00%" }
-        return String(format: Locale(identifier: "en_US_POSIX"), "%+.2f%%", value)
+        return String(format: "%+.2f%%", locale: Locale(identifier: "en_US_POSIX"), value)
     }
 
     private func refresh(isBackground: Bool = false) async {
