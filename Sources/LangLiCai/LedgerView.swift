@@ -112,6 +112,16 @@ struct LedgerView: View {
     @State private var exportsBackup = false
     @State private var backupDocument: BackupDocument?
     @State private var recovery: ImportPreview?
+    @State private var legacy: LegacyCandidate?
+    @State private var legacyPassword = ""
+    @State private var legacyBusy = false
+
+    private struct LegacyCandidate: Identifiable {
+        let id = UUID()
+        let original: [Entry]
+        let encrypted: Data
+    }
+    @State private var showsOneDrive = false
     @State private var document: LedgerDocument?
     @State private var preview: ImportPreview?
     @State private var transferError: String?
@@ -161,6 +171,7 @@ struct LedgerView: View {
                             } catch { transferError = error.localizedDescription }
                         }.disabled(store.entries.isEmpty)
                         Button("恢复 .llbackup") { importsBackup = true }
+                        Button("OneDrive 云备份") { showsOneDrive = true }
                     }
                     if let entry = store.entries.first(where: { $0.id == selection }) {
                         Button("编辑") { draft = entry }
@@ -202,26 +213,62 @@ struct LedgerView: View {
                       defaultFilename: "LangLiCai-Ledger") { result in
             if case .failure(let error) = result { transferError = error.localizedDescription }
         }
-        .fileImporter(isPresented: $importsBackup, allowedContentTypes: [BackupDocument.type]) { result in
+        .fileImporter(isPresented: $importsBackup, allowedContentTypes: [BackupDocument.type, UTType(filenameExtension: "llcloud") ?? .data]) { result in
             let original = store.entries
             Task { @MainActor in
                 do {
                     let url = try result.get()
-                    let restored = try await Task.detached(priority: .userInitiated) {
+                    let data = try await Task.detached(priority: .userInitiated) {
                         let accessed = url.startAccessingSecurityScopedResource()
                         defer { if accessed { url.stopAccessingSecurityScopedResource() } }
                         let input = try FileHandle(forReadingFrom: url)
                         defer { try? input.close() }
-                        let data = try input.read(upToCount: LedgerBackup.maximumBytes + 1) ?? Data()
-                        return try LedgerBackup.decode(data)
+                        return try input.read(upToCount: LegacyBackup.maximumBytes + 1) ?? Data()
                     }.value
-                    recovery = ImportPreview(original: original, merged: restored)
+                    if LegacyBackup.recognizes(data) {
+                        legacyPassword = ""
+                        legacy = LegacyCandidate(original: original, encrypted: data)
+                    } else {
+                        let restored = try await Task.detached(priority: .userInitiated) {
+                            try LedgerBackup.decode(data)
+                        }.value
+                        recovery = ImportPreview(original: original, merged: restored)
+                    }
                 } catch { transferError = error.localizedDescription }
             }
         }
         .fileExporter(isPresented: $exportsBackup, document: backupDocument, contentType: BackupDocument.type,
                       defaultFilename: "LangLiCai-Ledger") { result in
             if case .failure(let error) = result { transferError = error.localizedDescription }
+        }
+        .sheet(isPresented: $showsOneDrive) { OneDriveView(store: store) }
+        .sheet(item: $legacy) { candidate in
+            VStack(alignment: .leading, spacing: 14) {
+                Text("解锁旧版备份").font(.headline)
+                SecureField("原备份密码", text: $legacyPassword)
+                HStack {
+                    Button("取消") { legacyPassword = ""; legacy = nil }.keyboardShortcut(.cancelAction)
+                    Spacer()
+                    Button("校验备份") {
+                        let password = legacyPassword
+                        legacyPassword = ""
+                        legacyBusy = true
+                        Task { @MainActor in
+                            defer { legacyBusy = false }
+                            do {
+                                let restored = try await Task.detached(priority: .userInitiated) {
+                                    try LegacyBackup.decode(candidate.encrypted, password: password)
+                                }.value
+                                legacy = nil
+                                recovery = ImportPreview(original: candidate.original, merged: restored)
+                            } catch {
+                                legacy = nil
+                                transferError = error.localizedDescription
+                            }
+                        }
+                    }.keyboardShortcut(.defaultAction).disabled(legacyPassword.isEmpty || legacyBusy)
+                }
+            }.padding(24).frame(width: 420).interactiveDismissDisabled(legacyBusy)
         }
         .sheet(item: $recovery) { proposed in
             VStack(alignment: .leading, spacing: 16) {
