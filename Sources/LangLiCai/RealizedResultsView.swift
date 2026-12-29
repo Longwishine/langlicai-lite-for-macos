@@ -6,7 +6,7 @@ struct RealizedResultsView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.colorScheme) private var scheme
     @AppStorage("realizedBySymbol") private var grouped = true
-    @AppStorage("realizedExchangeRates") private var cachedRates = Data()
+    @AppStorage(TencentExchangeRates.cacheKey) private var cachedRates = Data()
     @State private var selectedCurrency: Currency?
     @State private var isLoadingRates = false
     @State private var share: RealizedShare?
@@ -30,7 +30,7 @@ struct RealizedResultsView: View {
     }
 
     private var rates: TencentExchangeRates? {
-        try? JSONDecoder().decode(TencentExchangeRates.self, from: cachedRates)
+        TencentExchangeRates.cached(cachedRates)
     }
 
     private func rows(grouped: Bool) -> [ResultRow] {
@@ -51,10 +51,7 @@ struct RealizedResultsView: View {
     private func refreshRates() async {
         isLoadingRates = true
         defer { isLoadingRates = false }
-        guard let updated = try? await TencentExchangeRates.fetch(), !Task.isCancelled,
-              rates.map({ $0.sourceTime <= updated.sourceTime }) ?? true,
-              let encoded = try? JSONEncoder().encode(updated) else { return }
-        cachedRates = encoded
+        await TencentExchangeRates.refresh()
     }
 
     var body: some View {

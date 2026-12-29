@@ -9,56 +9,44 @@ struct OverviewView: View {
     var openToken: ((String) async -> Void)? = nil
     @AppStorage("overview.hideAmounts") private var hidesAmounts = true
     @Environment(\.colorScheme) private var scheme
-    @State private var selected: Currency?
+    @AppStorage("overview.displayCurrency") private var selected: Currency?
+    @AppStorage(TencentExchangeRates.cacheKey) private var cachedRates = Data()
 
-    private struct Summary {
-        let cash: Decimal
-        let realized: Decimal
-        let value: Decimal?
-        let missing: Int
-        let positions: [Position]
-
-        init(currency: Currency, ledger: Ledger, quotes: [String: MarketQuote]) {
-            cash = ledger.cash[currency] ?? 0
-            realized = ledger.realized[currency] ?? 0
-            let holdings = ledger.positions.values.filter { $0.currency == currency }
-            positions = holdings.sorted {
-                let first = $0
-                let second = $1
-                let lhs = quotes[first.symbol].map { $0.price * first.shares } ?? first.cost
-                let rhs = quotes[second.symbol].map { $0.price * second.shares } ?? second.cost
-                return lhs == rhs ? first.symbol < second.symbol : lhs > rhs
-            }
-            let priced = holdings.compactMap { position in quotes[position.symbol].map { $0.price * position.shares } }
-            missing = holdings.count - priced.count
-            value = missing == 0 ? priced.reduce(0, +) : nil
-        }
+    private var inputCurrencies: Set<Currency> {
+        Set(ledger.cash.filter { $0.value != 0 }.keys).union(ledger.positions.values.map(\.currency))
     }
+
+    private var displayCurrency: Currency {
+        selected ?? Currency.allCases.first { inputCurrencies.contains($0) } ?? .CNY
+    }
+
+    private var needsRates: Bool { inputCurrencies.contains { $0 != displayCurrency } }
 
     private var palette: LitePalette { LitePalette(scheme) }
 
     var body: some View {
         if previewsTokens { overviewContent }
-        else { ScrollView { overviewContent } }
+        else {
+            ScrollView { overviewContent }
+                .task(id: needsRates) { if needsRates { await TencentExchangeRates.refresh() } }
+        }
     }
 
     private var overviewContent: some View {
-        let currencies = Currency.allCases.filter { currency in
-            ledger.cash[currency] != nil || ledger.positions.values.contains { $0.currency == currency }
-        }
-        let active = selected.flatMap { currencies.contains($0) ? $0 : nil } ?? currencies.first
         return VStack(alignment: .leading, spacing: 18) {
             header
             if previewsTokens { OverviewTokenPool(preview: true, open: { _ in }) }
             else if let openToken { OverviewTokenPool(open: openToken) }
             tradingClock
-            if let active {
-                let summary = Summary(currency: active, ledger: ledger, quotes: quotes)
-                valuation(summary, currency: active, choices: currencies)
+            if !ledger.cash.isEmpty || !ledger.positions.isEmpty {
+                let currency = displayCurrency
+                let rates = TencentExchangeRates.cached(cachedRates)
+                let summary = AccountValuation(ledger: ledger, quotes: quotes, currency: currency, rates: rates)
+                valuation(summary, currency: currency, rates: rates)
                 PortfolioTrendView(trend: trend, hidden: hidesAmounts)
             } else {
                 ContentUnavailableView("暂无账户数据", systemImage: "wallet.pass",
-                                       description: Text("录入或导入流水后，按币种显示账户资产。"))
+                                       description: Text("录入或导入流水后，即可查看账户资产。"))
                     .frame(maxWidth: .infinity, minHeight: 270)
                     .litePanel(20)
             }
@@ -105,26 +93,27 @@ struct OverviewView: View {
         }.padding(.horizontal, 12).padding(.vertical, 9).litePanel(10)
     }
 
-    private func valuation(_ summary: Summary, currency: Currency, choices: [Currency]) -> some View {
-        VStack(alignment: .leading, spacing: 15) {
+    private func valuation(_ summary: AccountValuation, currency: Currency, rates: TencentExchangeRates?) -> some View {
+        let positions = ledger.positions.values.sorted {
+            let left = comparableValue($0, currency: currency, rates: rates)
+            let right = comparableValue($1, currency: currency, rates: rates)
+            return left == right ? $0.symbol < $1.symbol : (left ?? -1) > (right ?? -1)
+        }
+        return VStack(alignment: .leading, spacing: 15) {
             HStack {
-                Text("账户资产").font(.system(size: 13, weight: .medium)).foregroundStyle(palette.muted)
+                Text("股市账户总资产").font(.system(size: 13, weight: .medium)).foregroundStyle(palette.muted)
                 Spacer()
-                if choices.count > 1 {
-                    Picker("资产币种", selection: Binding(get: { currency }, set: { selected = $0 })) {
-                        ForEach(choices, id: \.self) { Text($0.rawValue).tag($0) }
-                    }.pickerStyle(.segmented).fixedSize()
-                } else {
-                    Text(currency.rawValue).font(.caption.monospaced()).foregroundStyle(palette.muted)
-                }
+                Picker("资产币种", selection: Binding(get: { currency }, set: { selected = $0 })) {
+                    ForEach([Currency.USD, .CNY, .HKD], id: \.self) { Text($0.rawValue).tag($0) }
+                }.pickerStyle(.segmented).fixedSize()
             }
             HStack(alignment: .center, spacing: 12) {
-                Text(amount(summary.value.map { $0 + summary.cash }))
+                Text(amount(summary.total))
                     .font(.system(size: 52, weight: .semibold)).tracking(-2.5).monospacedDigit()
                     .lineLimit(1).minimumScaleFactor(0.6)
                 Spacer(minLength: 0)
                 HStack(spacing: -7) {
-                    ForEach(Array(summary.positions.prefix(5)), id: \.symbol) { position in
+                    ForEach(Array(positions.prefix(5)), id: \.symbol) { position in
                         Circle().fill(.white)
                             .overlay { Circle().strokeBorder(palette.stroke) }
                             .overlay { LiteMark(symbol: position.symbol, size: 24, medallion: true).foregroundStyle(.black) }
@@ -132,19 +121,37 @@ struct OverviewView: View {
                     }
                 }.accessibilityHidden(true)
             }
-            if summary.missing > 0 {
-                Label("\(summary.missing) 只证券缺少报价", systemImage: "clock")
+            if summary.missingQuotes > 0 {
+                Label("\(summary.missingQuotes) 只证券缺少报价", systemImage: "clock")
+                    .font(.caption).foregroundStyle(palette.muted)
+            }
+            if summary.missingRates {
+                HStack(spacing: 8) {
+                    Label("缺少腾讯汇率", systemImage: "arrow.left.arrow.right")
+                        .font(.caption).foregroundStyle(palette.muted)
+                    Button("刷新汇率") { Task { await TencentExchangeRates.refresh() } }
+                        .buttonStyle(.link)
+                }
+            }
+            if let ratesAt = summary.ratesAt {
+                Text("腾讯汇率 · " + StockShareArtwork.beijingTime(ratesAt) + " 北京时间")
                     .font(.caption).foregroundStyle(palette.muted)
             }
             Divider()
             HStack(spacing: 10) {
                 metric("现金", summary.cash)
-                metric("持仓市值", summary.value)
-                metric("已实现收益", summary.realized, color: hidesAmounts ? palette.ink : palette.movement(summary.realized))
+                metric("持仓市值", summary.market)
+                metric("浮动盈亏", summary.profit, color: hidesAmounts ? palette.ink : palette.movement(summary.profit))
             }
         }
         .padding(20)
         .litePanel(20)
+    }
+
+    private func comparableValue(_ position: Position, currency: Currency, rates: TencentExchangeRates?) -> Decimal? {
+        let value = quotes[position.symbol].map { $0.price * position.shares } ?? position.cost
+        if position.currency == currency { return value }
+        return rates?.convert(value, from: position.currency, to: currency)
     }
 
     private func amount(_ value: Decimal?) -> String {

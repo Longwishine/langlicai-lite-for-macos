@@ -2,6 +2,24 @@ import LedgerCore
 import Foundation
 
 struct TencentExchangeRates: Codable {
+    static let cacheKey = "realizedExchangeRates"
+
+    static func cached(_ data: Data) -> Self? {
+        guard let value = try? JSONDecoder().decode(Self.self, from: data),
+              value.usdCny > 0, value.usdHkd > 0, value.sourceTime.timeIntervalSince1970 > 0 else { return nil }
+        return value
+    }
+
+    @MainActor
+    static func refresh() async {
+        guard let updated = try? await fetch(), !Task.isCancelled else { return }
+        let defaults = UserDefaults.standard
+        let previous = defaults.data(forKey: cacheKey).flatMap { cached($0) }
+        guard previous.map({ $0.sourceTime <= updated.sourceTime }) ?? true,
+              let data = try? JSONEncoder().encode(updated) else { return }
+        defaults.set(data, forKey: cacheKey)
+    }
+
     let usdCny: Decimal
     let usdHkd: Decimal
     let sourceTime: Date

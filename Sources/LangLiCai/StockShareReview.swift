@@ -54,9 +54,19 @@ enum StockShareReview {
             }
             let apple = MarketQuote(price: 236, previousClose: 233, timestamp: now,
                                     capitalization: nil, turnover: nil, name: "苹果")
+            let fixtureQuotes = ["MSFT": quote, "AAPL": apple]
+            let rates = TencentExchangeRates(usdCny: 7, usdHkd: Decimal(string: "7.8")!, sourceTime: now)
+            let converted = AccountValuation(ledger: account, quotes: fixtureQuotes, currency: .CNY, rates: rates)
+            let missingRate = AccountValuation(ledger: account, quotes: fixtureQuotes, currency: .CNY, rates: nil)
+            let missingQuote = AccountValuation(ledger: account, quotes: ["MSFT": quote], currency: .USD, rates: nil)
+            guard converted.total == 112_840, converted.profit == 7_840,
+                  missingRate.total == nil, missingRate.missingRates,
+                  missingQuote.total == nil, missingQuote.missingQuotes == 1, missingQuote.cash == 7_200 else {
+                throw CocoaError(.fileWriteUnknown)
+            }
             for scheme in [ColorScheme.dark, .light] {
                 let preview = VStack(spacing: 4) {
-                    OverviewView(ledger: account, quotes: ["MSFT": quote, "AAPL": apple], trend: trend, previewsTokens: true)
+                    OverviewView(ledger: account, quotes: fixtureQuotes, trend: trend, previewsTokens: true)
                     HStack(spacing: 4) {
                         ForEach(Array(["wallet.pass", "chart.pie", "globe.asia.australia", "square.grid.3x3.topleft.filled",
                                        "newspaper", "slider.horizontal.3"].enumerated()), id: \.offset) { index, icon in
