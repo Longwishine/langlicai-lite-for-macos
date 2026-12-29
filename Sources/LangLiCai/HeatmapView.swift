@@ -104,15 +104,17 @@ struct HeatmapView: View {
                     let rect = CGRect(origin: .zero, size: proxy.size)
                     let placements = layout(tiles[...], in: rect).flatMap(visiblePlacements)
                     let offset = clamped(pan, scale: zoom, size: proxy.size)
-                    Canvas { original, _ in
-                        var context = original
-                        context.translateBy(x: offset.width, y: offset.height)
-                        context.scaleBy(x: zoom, y: zoom)
+                    Canvas { context, _ in
                         for item in placements {
-                            if item.header {
-                                drawHeader(item, context: context)
+                            let frame = CGRect(x: item.rect.minX * zoom + offset.width,
+                                               y: item.rect.minY * zoom + offset.height,
+                                               width: item.rect.width * zoom, height: item.rect.height * zoom)
+                            guard frame.intersects(rect) else { continue }
+                            let visible = Placement(tile: item.tile, rect: frame, header: item.header)
+                            if visible.header {
+                                drawHeader(visible, context: context)
                             } else {
-                                drawCell(item, context: context)
+                                drawCell(visible, context: context)
                             }
                         }
                     }
@@ -158,7 +160,7 @@ struct HeatmapView: View {
     }
 
     private func visiblePlacements(_ item: Placement) -> [Placement] {
-        guard showsIndividuals, !item.tile.children.isEmpty, item.rect.width >= 15, item.rect.height >= 12 else {
+        guard showsIndividuals, !item.tile.children.isEmpty, item.rect.width > 0, item.rect.height > 0 else {
             return [item]
         }
         let (header, body) = item.rect.divided(atDistance: min(19, item.rect.height * 0.27), from: .minYEdge)
@@ -228,6 +230,9 @@ struct HeatmapView: View {
             let change = tile.change?.formatted(.percent.precision(.fractionLength(2))) ?? "—"
             content.draw(Text(change).font(.caption.monospacedDigit()).foregroundColor(.white),
                          at: CGPoint(x: cell.midX, y: cell.midY + (icon == nil ? 10 : 22)))
+        }
+        if highlight && !tile.highlighted {
+            content.fill(Path(cell), with: .color(.black.opacity(0.40)))
         }
     }
 
