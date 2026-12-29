@@ -107,6 +107,7 @@ struct LedgerView: View {
     @State private var draft: Entry?
     @State private var voiceDraft: Entry?
     @State private var showsVoice = false
+    @State private var showsRealized = false
     @State private var selection: UUID?
     @State private var importsCSV = false
     @State private var exportsCSV = false
@@ -136,7 +137,12 @@ struct LedgerView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
-            Text("账本").liteHeading()
+            HStack {
+                Text("账本").liteHeading()
+                Spacer()
+                Button("已实现收益", systemImage: "chart.bar") { showsRealized = true }
+                    .disabled(store.ledger == nil)
+            }
             if let error = store.error {
                 Label(error, systemImage: "exclamationmark.circle").foregroundStyle(.red)
             }
@@ -243,6 +249,9 @@ struct LedgerView: View {
         .fileExporter(isPresented: $exportsBackup, document: backupDocument, contentType: BackupDocument.type,
                       defaultFilename: "LangLiCai-Ledger") { result in
             if case .failure(let error) = result { transferError = error.localizedDescription }
+        }
+        .sheet(isPresented: $showsRealized) {
+            RealizedResultsView(sales: store.ledger?.sales ?? [])
         }
         .sheet(isPresented: $showsOneDrive) { OneDriveView(store: store) }
         .sheet(item: $legacy) { candidate in
