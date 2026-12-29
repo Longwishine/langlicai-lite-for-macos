@@ -108,6 +108,24 @@ enum StockShareReview {
                 throw CocoaError(.fileWriteUnknown)
             }
             try realizedPNG.write(to: destination.appendingPathComponent("realized-share-dark.png"), options: .atomic)
+            let sold = try Ledger(entries: [
+                Entry(kind: .buy, date: now.addingTimeInterval(-86_400), currency: .USD, symbol: "MSFT",
+                      amount: 360, shares: 1, price: 360),
+                Entry(kind: .sell, date: now, currency: .USD, symbol: "MSFT",
+                      amount: 420, shares: 1, price: 420)
+            ])
+            guard let sale = sold.sales.first, let settlement = SettlementShare(sale: sale, capturedAt: now) else {
+                throw CocoaError(.fileWriteUnknown)
+            }
+            let settlementRenderer = ImageRenderer(content: StockShareArtwork(settlement: settlement, scheme: .dark,
+                                                                              hidesAmounts: true))
+            settlementRenderer.scale = 2
+            guard let settlementImage = settlementRenderer.cgImage,
+                  settlementImage.width == 1080, settlementImage.height == 1920,
+                  let settlementPNG = NSBitmapImageRep(cgImage: settlementImage).representation(using: .png, properties: [:]) else {
+                throw CocoaError(.fileWriteUnknown)
+            }
+            try settlementPNG.write(to: destination.appendingPathComponent("settlement-share-dark.png"), options: .atomic)
             exit(EXIT_SUCCESS)
         } catch {
             FileHandle.standardError.write(Data((error.localizedDescription + "\n").utf8))

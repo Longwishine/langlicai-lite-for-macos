@@ -8,6 +8,7 @@ struct RealizedResultsView: View {
     @AppStorage("realizedBySymbol") private var grouped = true
     @State private var selectedCurrency: Currency?
     @State private var share: RealizedShare?
+    @State private var settlement: SettlementShare?
 
     private struct ResultRow: Identifiable {
         let id: String
@@ -16,6 +17,7 @@ struct RealizedResultsView: View {
         let proceeds: Decimal
         let cost: Decimal
         let date: Date?
+        var sale: Sale? = nil
         var profit: Decimal { proceeds - cost }
     }
 
@@ -28,7 +30,7 @@ struct RealizedResultsView: View {
         if !grouped {
             return filtered.reversed().map {
                 ResultRow(id: $0.id.uuidString, symbol: $0.entry.symbol, shares: $0.entry.shares,
-                          proceeds: $0.entry.amount, cost: $0.releasedCost, date: $0.entry.date)
+                          proceeds: $0.entry.amount, cost: $0.releasedCost, date: $0.entry.date, sale: $0)
             }
         }
         return Dictionary(grouping: filtered, by: { $0.entry.symbol }).map { symbol, entries in
@@ -86,6 +88,16 @@ struct RealizedResultsView: View {
                     TableColumn("已实现盈亏") { row in
                         Text(row.profit.formatted()).foregroundStyle(LitePalette(scheme).movement(row.profit))
                     }
+                    TableColumn("交割单") { row in
+                        if let sale = row.sale, let card = SettlementShare(sale: sale) {
+                            Button("分享交割单", systemImage: "square.and.arrow.up") {
+                                settlement = card
+                            }
+                            .labelStyle(.iconOnly)
+                            .buttonStyle(.borderless)
+                            .help("分享交割单")
+                        }
+                    }.width(58)
                 }.monospacedDigit()
             } else {
                 ContentUnavailableView("暂无卖出", systemImage: "chart.bar")
@@ -94,6 +106,7 @@ struct RealizedResultsView: View {
         .padding(24)
         .frame(minWidth: 680, minHeight: 410)
         .sheet(item: $share) { RealizedShareView(share: $0) }
+        .sheet(item: $settlement) { StockShareView(settlement: $0) }
     }
 
     private func metric(_ title: String, _ value: Decimal) -> some View {

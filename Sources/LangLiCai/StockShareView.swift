@@ -13,8 +13,31 @@ struct StockShare: Identifiable {
     let metrics: StockShareMetrics
 }
 
+struct SettlementShare: Identifiable {
+    let sale: Sale
+    let capturedAt: Date
+    var id: UUID { sale.id }
+
+    init?(sale: Sale, capturedAt: Date = .now) {
+        guard sale.releasedCost > 0, sale.entry.shares > 0 else { return nil }
+        self.sale = sale
+        self.capturedAt = capturedAt
+    }
+}
+
 struct StockShareView: View {
-    let share: StockShare
+    private let share: StockShare?
+    private let settlement: SettlementShare?
+
+    init(share: StockShare) {
+        self.share = share
+        settlement = nil
+    }
+
+    init(settlement: SettlementShare) {
+        share = nil
+        self.settlement = settlement
+    }
     @Environment(\.dismiss) private var dismiss
     @Environment(\.colorScheme) private var systemScheme
     @State private var hidesAmounts = true
@@ -26,15 +49,15 @@ struct StockShareView: View {
     var body: some View {
         VStack(spacing: 12) {
             HStack {
-                Text(share.symbol + " 分享预览").font(.headline)
+                Text(settlement == nil ? (share?.symbol ?? "") + " 分享预览" : "卖出交割单预览").font(.headline)
                 Spacer()
                 Picker("外观", selection: Binding(get: { scheme == .dark }, set: { dark = $0 })) {
                     Text("浅色").tag(false)
                     Text("深色").tag(true)
                 }.pickerStyle(.segmented).frame(width: 128)
-                if share.metrics.origin == .holdings { Toggle("隐藏盈亏金额", isOn: $hidesAmounts) }
+                if settlement != nil || share?.metrics.origin == .holdings { Toggle("隐藏盈亏金额", isOn: $hidesAmounts) }
             }
-            StockShareArtwork(share: share, scheme: scheme, hidesAmounts: hidesAmounts)
+            artwork
                 .scaleEffect(0.49)
                 .frame(width: 265, height: 471)
                 .accessibilityElement(children: .contain)
@@ -50,9 +73,17 @@ struct StockShareView: View {
         .frame(width: 520)
     }
 
+    @ViewBuilder private var artwork: some View {
+        if let settlement {
+            StockShareArtwork(settlement: settlement, scheme: scheme, hidesAmounts: hidesAmounts)
+        } else if let share {
+            StockShareArtwork(share: share, scheme: scheme, hidesAmounts: hidesAmounts)
+        }
+    }
+
     @MainActor
     private func export() {
-        let renderer = ImageRenderer(content: StockShareArtwork(share: share, scheme: scheme, hidesAmounts: hidesAmounts))
+        let renderer = ImageRenderer(content: artwork)
         renderer.scale = 2
         guard let image = renderer.cgImage,
               let data = NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]) else {
@@ -61,7 +92,11 @@ struct StockShareView: View {
         }
         let dialog = NSSavePanel()
         dialog.allowedContentTypes = [.png]
-        dialog.nameFieldStringValue = "\(share.symbol)-\(share.metrics.origin.rawValue.replacingOccurrences(of: " ", with: "-")).png"
+        if let settlement {
+            dialog.nameFieldStringValue = "\(settlement.sale.entry.symbol)-settlement.png"
+        } else if let share {
+            dialog.nameFieldStringValue = "\(share.symbol)-\(share.metrics.origin.rawValue.replacingOccurrences(of: " ", with: "-")).png"
+        }
         guard dialog.runModal() == .OK, let url = dialog.url else { return }
         do {
             try data.write(to: url, options: .atomic)
@@ -71,9 +106,61 @@ struct StockShareView: View {
 }
 
 struct StockShareArtwork: View {
-    let share: StockShare
+    private let symbol: String
+    private let name: String?
+    private let currency: Currency
+    private let capturedAt: Date
+    private let session: MarketCalendar.Session?
+    private let origin: StockShareOrigin?
+    private let title: String?
+    private let rate: Decimal
+    private let basis: Decimal
+    private let basisLabel: String
+    private let priceValue: Decimal
+    private let priceLabel: String
+    private let detail: Decimal?
+    private let detailLabel: String?
     let scheme: ColorScheme
     let hidesAmounts: Bool
+
+    init(share: StockShare, scheme: ColorScheme, hidesAmounts: Bool) {
+        symbol = share.symbol
+        name = share.name
+        currency = share.currency
+        capturedAt = share.capturedAt
+        session = share.quote.session
+        origin = share.metrics.origin
+        title = share.metrics.title
+        rate = share.metrics.rate
+        basis = share.metrics.basis
+        basisLabel = share.metrics.basisLabel
+        priceValue = share.quote.price
+        priceLabel = "现价"
+        detail = share.metrics.secondary
+        detailLabel = share.metrics.secondaryLabel
+        self.scheme = scheme
+        self.hidesAmounts = hidesAmounts
+    }
+
+    init(settlement: SettlementShare, scheme: ColorScheme, hidesAmounts: Bool) {
+        let sale = settlement.sale
+        symbol = sale.entry.symbol
+        name = sale.entry.name
+        currency = sale.entry.currency
+        capturedAt = settlement.capturedAt
+        session = nil
+        origin = nil
+        title = "已实现收益率"
+        rate = sale.profit / sale.releasedCost
+        basis = sale.releasedCost / sale.entry.shares
+        basisLabel = "买入均价"
+        priceValue = sale.entry.price
+        priceLabel = "卖出价"
+        detail = sale.profit
+        detailLabel = "已实现盈亏"
+        self.scheme = scheme
+        self.hidesAmounts = hidesAmounts
+    }
 
     private var dark: Bool { scheme == .dark }
     private var palette: LitePalette { LitePalette(scheme) }
@@ -81,8 +168,9 @@ struct StockShareArtwork: View {
         dark ? Color(red: 0.89, green: 0.73, blue: 0.59) : Color(red: 0.55, green: 0.41, blue: 0.30)
     }
     private var rule: Color { warm.opacity(dark ? 0.22 : 0.35) }
+    private var detailIsMoney: Bool { origin == nil || origin == .holdings }
     private var secondary: Decimal? {
-        share.metrics.origin == .holdings && hidesAmounts ? nil : share.metrics.secondary
+        detailIsMoney && hidesAmounts ? nil : detail
     }
     private var baseline: CGFloat { secondary == nil ? 737.5 : 682.5 }
 
@@ -101,9 +189,9 @@ struct StockShareArtwork: View {
             if let secondary {
                 horizontalRule(y: amountDivider)
                 HStack {
-                    Text(share.metrics.secondaryLabel ?? "").font(.system(size: 14)).foregroundStyle(palette.muted)
+                    Text(detailLabel ?? "").font(.system(size: 14)).foregroundStyle(palette.muted)
                     Spacer()
-                    Text(share.metrics.origin == .holdings ? money(secondary, signed: true) : percent(secondary))
+                    Text(detailIsMoney ? money(secondary, signed: true) : percent(secondary))
                         .font(.system(size: 24, weight: .semibold)).monospacedDigit()
                 }
                 .frame(width: 460)
@@ -112,9 +200,9 @@ struct StockShareArtwork: View {
             let priceDivider = amountDivider + (secondary == nil ? 0 : 63)
             horizontalRule(y: priceDivider)
             HStack(alignment: .top, spacing: 23) {
-                price(share.metrics.basisLabel, value: share.metrics.basis)
+                price(basisLabel, value: basis)
                 Rectangle().fill(rule).frame(width: 1, height: 43).padding(.top, 3)
-                price("现价", value: share.quote.price)
+                price(priceLabel, value: priceValue)
             }
             .frame(width: 460)
             .offset(x: 40, y: priceDivider + 21)
@@ -173,7 +261,7 @@ struct StockShareArtwork: View {
                 lineWidth: 4
             )
             Circle().strokeBorder(.white.opacity(0.76), lineWidth: 2).padding(6)
-            LiteMark(symbol: share.symbol, size: diameter * 0.59, medallion: true).foregroundStyle(Color(white: 0.16))
+            LiteMark(symbol: symbol, size: diameter * 0.59, medallion: true).foregroundStyle(Color(white: 0.16))
         }
         .frame(width: diameter, height: diameter)
         .scaleEffect(x: 1, y: 0.88)
@@ -188,7 +276,7 @@ struct StockShareArtwork: View {
             Rectangle().fill(rule).frame(width: 1, height: 14)
             Text("Langlicai").font(.system(size: 12, weight: .semibold)).foregroundStyle(palette.muted)
             Spacer()
-            Text(Self.beijingTime(share.capturedAt)).font(.system(size: 13, weight: .medium))
+            Text(Self.beijingTime(capturedAt)).font(.system(size: 13, weight: .medium))
                 .monospacedDigit().foregroundStyle(palette.muted)
         }.frame(width: 460)
     }
@@ -197,13 +285,13 @@ struct StockShareArtwork: View {
         VStack(alignment: .leading, spacing: 5) {
             Color.clear.frame(height: 17)
             HStack(alignment: .center) {
-                Text(share.symbol).font(.system(size: 45, weight: .semibold)).tracking(-1.9).lineLimit(1)
+                Text(symbol).font(.system(size: 45, weight: .semibold)).tracking(-1.9).lineLimit(1)
                 Spacer()
-                if let session = share.quote.session {
+                if let session {
                     sessionPill(session)
                 }
             }
-            if let name = share.name, name != share.symbol {
+            if let name, name != symbol {
                 Text(name).font(.system(size: 16)).foregroundStyle(palette.muted)
             }
         }.frame(width: 460, alignment: .leading)
@@ -233,9 +321,9 @@ struct StockShareArtwork: View {
 
     private var returns: some View {
         VStack(alignment: .leading, spacing: 7) {
-            Text(share.metrics.title ?? " ").font(.system(size: 15, weight: .medium)).foregroundStyle(warm)
+            Text(title ?? " ").font(.system(size: 15, weight: .medium)).foregroundStyle(warm)
             HStack(alignment: .firstTextBaseline, spacing: 3) {
-                Text(String(percent(share.metrics.rate).dropLast()))
+                Text(String(percent(rate).dropLast()))
                     .font(.system(size: 72, weight: .semibold)).tracking(-3.8)
                 Text("%").font(.system(size: 42, weight: .medium))
             }
@@ -248,9 +336,13 @@ struct StockShareArtwork: View {
 
     private var footer: some View {
         HStack {
-            WatchlistMasthead(origin: share.metrics.origin, palette: palette)
+            if let origin {
+                WatchlistMasthead(origin: origin, palette: palette)
+            } else {
+                Text("浪理财 · 个人投资组合看板").font(.system(size: 11, weight: .semibold))
+            }
             Spacer()
-            Text("行情数据仅供参考").font(.system(size: 11))
+            Text(origin == nil ? "按卖出流水结转计算" : "行情数据仅供参考").font(.system(size: 11))
         }
         .foregroundStyle(palette.muted)
         .frame(width: 460)
@@ -273,7 +365,7 @@ struct StockShareArtwork: View {
     }
 
     private func money(_ value: Decimal, signed: Bool = false) -> String {
-        let symbol = share.currency == .CNY ? "¥" : "$"
+        let symbol = currency == .CNY ? "¥" : currency == .HKD ? "HK$" : "$"
         let sign = value < 0 ? "−" : signed && value > 0 ? "+" : ""
         return sign + symbol + abs(value).formatted(.number.precision(.fractionLength(2...6)))
     }
