@@ -50,7 +50,7 @@ enum TencentQuotes {
         return result
     }
 
-    private static func vendorCode(_ symbol: String) -> String? {
+    static func vendorCode(_ symbol: String) -> String? {
         switch Currency.securityCurrency(symbol) {
         case .HKD:
             guard symbol.range(of: #"^HK[0-9]{5}$"#, options: .regularExpression) != nil else { return nil }

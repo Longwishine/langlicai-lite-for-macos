@@ -34,6 +34,12 @@ struct PortfolioView: View {
     @State private var quotes: [String: MarketQuote] = [:]
     @State private var quoteStatus: String?
     @State private var loadingQuotes = false
+    @State private var history: HistorySelection?
+
+    private struct HistorySelection: Identifiable {
+        let symbol: String
+        var id: String { symbol }
+    }
 
     private enum Section: CaseIterable {
         case overview, picks, holdings, ledger
@@ -106,7 +112,9 @@ struct PortfolioView: View {
                     Text(quoteStatus ?? "腾讯盘中快照 · 以报价时间为准")
                         .foregroundStyle(.secondary)
                     if holdingsOnly {
-                        HoldingsView(positions: positions, quotes: quotes)
+                        HoldingsView(positions: positions, quotes: quotes) {
+                            history = HistorySelection(symbol: $0)
+                        }
                         if !rows.isEmpty {
                             DisclosureGroup("旧版手动持仓") {
                                 ForEach(rows) { row in
@@ -119,7 +127,10 @@ struct PortfolioView: View {
                                                description: Text("使用工具栏添加证券。"))
                     } else {
                         Table(rows, selection: $selection) {
-                            TableColumn("代码", value: \.symbol)
+                            TableColumn("代码") { row in
+                                Button(row.symbol) { history = HistorySelection(symbol: row.symbol) }
+                                    .buttonStyle(.link)
+                            }
                             TableColumn("加入日期") { Text($0.added, style: .date) }
                             TableColumn("现价") { row in
                                 Text((quotes[Currency.normalize(row.symbol)]?.price ?? row.price)?.formatted() ?? "—")
@@ -190,6 +201,7 @@ struct PortfolioView: View {
                 }.disabled(loadingQuotes || quoteSymbols.isEmpty)
             }
         }
+        .sheet(item: $history) { SecurityHistoryView(symbol: $0.symbol) }
         .sheet(isPresented: $editor) {
             SecurityEditor(security: editing, symbols: Set(portfolio.map(\.symbol))) { security in
                 var updated = portfolio
