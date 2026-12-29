@@ -62,7 +62,10 @@ struct PortfolioView: View {
     @State private var editing: Security?
     @State private var selection: String?
     @State private var storageError: String?
-    @AppStorage("portfolio.trend.v1") private var trendData = Data()
+    @AppStorage("portfolio.trend.v1") private var originalTrendData = Data()
+    @AppStorage("portfolio.trend.account.v1") private var trendData = Data()
+    @AppStorage(TencentExchangeRates.cacheKey) private var cachedRates = Data()
+    @State private var lastRatesAttempt: Date?
     @State private var quotes: [String: MarketQuote] = [:]
     @State private var extended: [String: MarketQuote] = [:]
     @AppStorage("quote.smartSession") private var smartSession = false
@@ -147,20 +150,27 @@ struct PortfolioView: View {
         (try? JSONDecoder().decode(PortfolioTrend.self, from: trendData)) ?? PortfolioTrend()
     }
 
-    private func recordPortfolio(_ fetched: [String: MarketQuote]) {
-        guard let ledger = ledgerStore.ledger else { return }
+    private var originalTrend: PortfolioTrend {
+        (try? JSONDecoder().decode(PortfolioTrend.self, from: originalTrendData)) ?? PortfolioTrend()
+    }
+
+    private func recordPortfolio() async {
+        guard let ledger = ledgerStore.ledger, !ledger.positions.isEmpty else { return }
+        let now = Date.now
+        if lastRatesAttempt.map({ now.timeIntervalSince($0) >= 900 }) ?? true {
+            lastRatesAttempt = now
+            await TencentExchangeRates.refresh()
+        }
+        guard !Task.isCancelled, let currentLedger = ledgerStore.ledger else { return }
+        let rates = TencentExchangeRates.cached(cachedRates)
+        let marks = displayedQuotes
+        guard let sampleDate = AccountValuation.sampleDate(ledger: currentLedger, quotes: marks, now: .now) else { return }
         var updated = trend
         for currency in Currency.allCases {
-            let positions = ledger.positions.values.filter { $0.currency == currency }
-            guard !positions.isEmpty else { continue }
-            let marks = positions.compactMap { position in
-                fetched[position.symbol].map { (quote: $0, value: $0.price * position.shares) }
+            let valuation = AccountValuation(ledger: currentLedger, quotes: marks, currency: currency, rates: rates)
+            if let total = valuation.total {
+                updated.record(currency: currency, at: sampleDate, amount: total)
             }
-            guard marks.count == positions.count, let newest = marks.map({ $0.quote.timestamp }).max(),
-                  let oldest = marks.map({ $0.quote.timestamp }).min(), newest.timeIntervalSince(oldest) <= 180,
-                  Date.now.timeIntervalSince(newest) <= 180 else { continue }
-            updated.record(currency: currency, at: newest,
-                           amount: (ledger.cash[currency] ?? 0) + marks.reduce(0) { $0 + $1.value })
         }
         if let data = try? JSONEncoder().encode(updated), data != trendData { trendData = data }
     }
@@ -206,8 +216,8 @@ struct PortfolioView: View {
             let symbols = Set(quoteSymbols.map(Currency.normalize))
             let fetched = try await TencentQuotes.fetch(quoteSymbols)
             quotes.merge(fetched, uniquingKeysWith: { old, new in new.timestamp >= old.timestamp ? new : old })
-            recordPortfolio(fetched)
             extended = smartSession ? await ExtendedQuotes.fetch(fetched) : [:]
+            await recordPortfolio()
             quoteStatus = fetched.isEmpty ? "暂未收到报价" : "本次收到 \(fetched.count)/\(symbols.count) 条报价"
         } catch {
             if !Task.isCancelled { quoteStatus = "刷新失败，保留已有报价" }
@@ -240,7 +250,7 @@ struct PortfolioView: View {
             switch section {
             case .overview:
                 if let ledger = ledgerStore.ledger {
-                    OverviewView(ledger: ledger, quotes: displayedQuotes, trend: trend, openToken: openOverviewToken)
+                    OverviewView(ledger: ledger, quotes: displayedQuotes, trend: trend, originalTrend: originalTrend, openToken: openOverviewToken)
                 } else {
                     ContentUnavailableView("无法读取账本", systemImage: "exclamationmark.circle",
                                            description: Text(ledgerStore.error ?? "请重新打开应用。"))

@@ -15,6 +15,24 @@ struct AccountValuation {
         return cash + market
     }
 
+    static func sampleDate(ledger: Ledger, quotes: [String: MarketQuote], now: Date) -> Date? {
+        var latestRegularQuote: Date?
+        for position in ledger.positions.values where position.shares > 0 {
+            let calendar = MarketCalendar(currency: position.currency)
+            guard let quote = quotes[position.symbol], !quote.price.isNaN, quote.price > 0,
+                  quote.timestamp <= now else { return nil }
+            if calendar.session(at: now) == .regular {
+                guard now.timeIntervalSince(quote.timestamp) <= 180,
+                      calendar.session(at: quote.timestamp) == .regular else { return nil }
+                latestRegularQuote = max(latestRegularQuote ?? quote.timestamp, quote.timestamp)
+            } else {
+                let latestClose = calendar.latestRegularClose(asOf: now)
+                guard let latestClose, quote.timestamp >= latestClose.addingTimeInterval(-900) else { return nil }
+            }
+        }
+        return latestRegularQuote
+    }
+
     init(ledger: Ledger, quotes: [String: MarketQuote], currency: Currency, rates: TencentExchangeRates?) {
         var cash: Decimal = 0
         var market: Decimal = 0

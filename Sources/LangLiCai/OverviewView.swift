@@ -5,6 +5,7 @@ struct OverviewView: View {
     let ledger: Ledger
     let quotes: [String: MarketQuote]
     let trend: PortfolioTrend
+    var originalTrend = PortfolioTrend()
     var previewsTokens = false
     var openToken: ((String) async -> Void)? = nil
     @AppStorage("overview.hideAmounts") private var hidesAmounts = true
@@ -43,7 +44,7 @@ struct OverviewView: View {
                 let rates = TencentExchangeRates.cached(cachedRates)
                 let summary = AccountValuation(ledger: ledger, quotes: quotes, currency: currency, rates: rates)
                 valuation(summary, currency: currency, rates: rates)
-                PortfolioTrendView(trend: trend, hidden: hidesAmounts)
+                PortfolioTrendView(trend: trend, originalTrend: originalTrend, displayCurrency: currency, hidden: hidesAmounts)
             } else {
                 ContentUnavailableView("暂无账户数据", systemImage: "wallet.pass",
                                        description: Text("录入或导入流水后，即可查看账户资产。"))

@@ -64,6 +64,17 @@ enum StockShareReview {
                   missingQuote.total == nil, missingQuote.missingQuotes == 1, missingQuote.cash == 7_200 else {
                 throw CocoaError(.fileWriteUnknown)
             }
+            let sampleTime = Date(timeIntervalSince1970: 1_798_558_200) // 2026-12-29 15:30 UTC
+            let fresh = MarketQuote(price: 420, previousClose: 417, timestamp: sampleTime.addingTimeInterval(-60),
+                                    capitalization: nil, turnover: nil, name: "微软")
+            let freshApple = MarketQuote(price: 236, previousClose: 233, timestamp: sampleTime.addingTimeInterval(-90),
+                                         capitalization: nil, turnover: nil, name: "苹果")
+            guard AccountValuation.sampleDate(ledger: account, quotes: ["MSFT": fresh, "AAPL": freshApple],
+                                              now: sampleTime) == fresh.timestamp,
+                  AccountValuation.sampleDate(ledger: account, quotes: ["MSFT": fresh, "AAPL": apple],
+                                              now: sampleTime) == nil else {
+                throw CocoaError(.fileWriteUnknown)
+            }
             for scheme in [ColorScheme.dark, .light] {
                 let preview = VStack(spacing: 4) {
                     OverviewView(ledger: account, quotes: fixtureQuotes, trend: trend, previewsTokens: true)

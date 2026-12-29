@@ -24,23 +24,37 @@ struct PortfolioTrendView: View {
     }
 
     let trend: PortfolioTrend
+    let originalTrend: PortfolioTrend
+    let displayCurrency: Currency
     let hidden: Bool
-    @State private var currency = Currency.CNY
+    @State private var showsOriginal = false
+    @State private var originalCurrency: Currency?
     @State private var range = Range.month
 
     var body: some View {
-        let available = Currency.allCases.filter { !(trend.readings[$0] ?? []).isEmpty }
-        let active = available.contains(currency) ? currency : available.first ?? currency
+        let available = Currency.allCases.filter { !(originalTrend.readings[$0] ?? []).isEmpty }
+        let active = showsOriginal ? (originalCurrency ?? available.first ?? displayCurrency) : displayCurrency
+        let history = showsOriginal ? originalTrend : trend
         let cutoff = Date.now.addingTimeInterval(-Double(range.days) * 86_400)
-        let readings = (trend.readings[active] ?? []).filter { $0.date >= cutoff }
+        let readings = (history.readings[active] ?? []).filter { $0.date >= cutoff }
         let base = readings.first?.amount
         VStack(alignment: .leading, spacing: 12) {
             HStack {
                 Text("资产走势").font(.headline)
                 Spacer()
-                Picker("币种", selection: Binding(get: { active }, set: { currency = $0 })) {
-                    ForEach(available.isEmpty ? [active] : available, id: \.self) { Text($0.rawValue).tag($0) }
-                }.pickerStyle(.segmented).frame(maxWidth: 180)
+                if !available.isEmpty {
+                    Picker("记录", selection: $showsOriginal) {
+                        Text("账户估值").tag(false)
+                        Text("原币历史").tag(true)
+                    }.pickerStyle(.segmented).fixedSize()
+                }
+                if showsOriginal {
+                    Picker("原币", selection: Binding(get: { active }, set: { originalCurrency = $0 })) {
+                        ForEach(available, id: \.self) { Text($0.rawValue).tag($0) }
+                    }.pickerStyle(.segmented).fixedSize()
+                } else {
+                    Text(active.rawValue).font(.caption.monospaced()).foregroundStyle(.secondary)
+                }
                 Picker("范围", selection: $range) {
                     ForEach(Range.allCases, id: \.self) { Text($0.title).tag($0) }
                 }.pickerStyle(.segmented).frame(maxWidth: 260)
