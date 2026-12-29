@@ -7,6 +7,7 @@ struct RealizedResultsView: View {
     @Environment(\.colorScheme) private var scheme
     @AppStorage("realizedBySymbol") private var grouped = true
     @State private var selectedCurrency: Currency?
+    @State private var share: RealizedShare?
 
     private struct ResultRow: Identifiable {
         let id: String
@@ -22,7 +23,7 @@ struct RealizedResultsView: View {
         Currency.allCases.filter { currency in sales.contains { $0.entry.currency == currency } }
     }
 
-    private func rows(for currency: Currency?) -> [ResultRow] {
+    private func rows(for currency: Currency?, grouped: Bool) -> [ResultRow] {
         let filtered = sales.filter { $0.entry.currency == currency }
         if !grouped {
             return filtered.reversed().map {
@@ -39,13 +40,22 @@ struct RealizedResultsView: View {
 
     var body: some View {
         let currency = selectedCurrency ?? currencies.first
-        let entries = rows(for: currency)
+        let entries = rows(for: currency, grouped: grouped)
         let gain = entries.filter { $0.profit > 0 }.reduce(Decimal.zero) { $0 + $1.profit }
         let loss = entries.filter { $0.profit < 0 }.reduce(Decimal.zero) { $0 + $1.profit }
         VStack(alignment: .leading, spacing: 16) {
             HStack {
                 Text("已实现收益").liteHeading()
                 Spacer()
+                if let currency {
+                    Button("分享", systemImage: "square.and.arrow.up") {
+                        let symbols = rows(for: currency, grouped: true).prefix(4).map {
+                            RealizedShare.SymbolResult(symbol: $0.symbol, profit: $0.profit)
+                        }
+                        share = RealizedShare(currency: currency, grouped: grouped, results: entries.map(\.profit),
+                                              symbols: symbols, capturedAt: .now)
+                    }
+                }
                 Button("关闭") { dismiss() }.keyboardShortcut(.cancelAction)
             }
             if let currency {
@@ -83,6 +93,7 @@ struct RealizedResultsView: View {
         }
         .padding(24)
         .frame(minWidth: 680, minHeight: 410)
+        .sheet(item: $share) { RealizedShareView(share: $0) }
     }
 
     private func metric(_ title: String, _ value: Decimal) -> some View {

@@ -101,6 +101,13 @@ enum StockShareReview {
                 throw CocoaError(.fileWriteUnknown)
             }
             try story.write(to: destination.appendingPathComponent("news-share-dark.png"), options: .atomic)
+            let realized = RealizedShare(currency: .USD, grouped: true, results: [840, -125, 0],
+                                         symbols: [.init(symbol: "MSFT", profit: 840),
+                                                   .init(symbol: "AAPL", profit: -125)], capturedAt: now)
+            guard let realizedPNG = RealizedShareView.render(realized, scheme: .dark, hidesAmounts: false) else {
+                throw CocoaError(.fileWriteUnknown)
+            }
+            try realizedPNG.write(to: destination.appendingPathComponent("realized-share-dark.png"), options: .atomic)
             exit(EXIT_SUCCESS)
         } catch {
             FileHandle.standardError.write(Data((error.localizedDescription + "\n").utf8))
