@@ -1,0 +1,172 @@
+import Foundation
+import SwiftUI
+
+struct Security: Codable, Identifiable {
+    let symbol: String
+    let added: Date
+    let quantity: Decimal
+    let cost: Decimal
+    var price: Decimal?
+
+    var id: String { symbol }
+    var profit: Decimal? {
+        price.map { ($0 - cost) * quantity }
+    }
+}
+
+@main
+struct LangLiCaiApp: App {
+    var body: some Scene {
+        WindowGroup("LangLiCai Lite") {
+            PortfolioView()
+                .frame(minWidth: 720, minHeight: 420)
+        }
+    }
+}
+
+struct PortfolioView: View {
+    @AppStorage("portfolio.v1") private var stored = Data()
+    @State private var holdingsOnly = false
+    @State private var editor = false
+    @State private var editing: Security?
+    @State private var selection: String?
+    @State private var storageError: String?
+
+    private var portfolio: [Security] {
+        guard !stored.isEmpty else { return [] }
+        return (try? JSONDecoder().decode([Security].self, from: stored)) ?? []
+    }
+
+    var body: some View {
+        NavigationSplitView {
+            VStack(alignment: .leading) {
+                Button("MyPicks · 自选") { holdingsOnly = false; selection = nil }
+                Button("MyHoldings · 持仓") { holdingsOnly = true; selection = nil }
+            }
+            .buttonStyle(.borderless)
+            .padding()
+            .frame(maxHeight: .infinity, alignment: .topLeading)
+            .navigationSplitViewColumnWidth(185)
+        } detail: {
+            let rows = holdingsOnly ? portfolio.filter { $0.quantity > 0 } : portfolio
+            VStack(alignment: .leading) {
+                Text(holdingsOnly ? "我的持仓" : "我的自选")
+                    .font(.largeTitle.bold())
+                Text("报价由你录入，可选择证券更新价格或持仓。")
+                    .foregroundStyle(.secondary)
+                if rows.isEmpty {
+                    ContentUnavailableView("暂无证券", systemImage: "chart.line.uptrend.xyaxis",
+                                           description: Text("使用工具栏添加证券。"))
+                } else {
+                    Table(rows, selection: $selection) {
+                        TableColumn("代码", value: \.symbol)
+                        TableColumn("加入日期") { Text($0.added, style: .date) }
+                        TableColumn("现价") { row in Text(row.price?.formatted() ?? "—") }
+                        TableColumn("持仓数量") { Text($0.quantity.formatted()) }
+                        TableColumn("持仓盈亏") { row in
+                            Text(row.quantity > 0 ? row.profit?.formatted() ?? "—" : "—")
+                        }
+                    }
+                }
+            }
+            .padding()
+            .toolbar {
+                Button("添加", systemImage: "plus") { editing = nil; editor = true }
+                Button("编辑", systemImage: "pencil") {
+                    editing = portfolio.first { $0.id == selection }
+                    editor = editing != nil
+                }
+                .disabled(selection == nil)
+                Button("移除", systemImage: "trash") {
+                    save(portfolio.filter { $0.id != selection })
+                    selection = nil
+                }
+                .disabled(selection == nil)
+            }
+        }
+        .sheet(isPresented: $editor) {
+            SecurityEditor(security: editing, symbols: Set(portfolio.map(\.symbol))) { security in
+                var updated = portfolio
+                if let index = updated.firstIndex(where: { $0.id == security.id }) {
+                    updated[index] = security
+                } else {
+                    updated.append(security)
+                }
+                save(updated)
+                selection = security.id
+            }
+        }
+        .alert("无法保存组合", isPresented: Binding(
+            get: { storageError != nil },
+            set: { if !$0 { storageError = nil } }
+        )) {
+            Button("好") { storageError = nil }
+        } message: {
+            Text(storageError ?? "")
+        }
+    }
+
+    private func save(_ rows: [Security]) {
+        do {
+            if !stored.isEmpty { _ = try JSONDecoder().decode([Security].self, from: stored) }
+            stored = try JSONEncoder().encode(rows)
+        } catch {
+            storageError = error.localizedDescription
+        }
+    }
+}
+
+struct SecurityEditor: View {
+    let security: Security?
+    let symbols: Set<String>
+    let onSave: (Security) -> Void
+
+    @Environment(\.dismiss) private var dismiss
+    @State private var symbol: String
+    @State private var quantity: Decimal
+    @State private var cost: Decimal
+    @State private var price: Decimal?
+
+    init(security: Security?, symbols: Set<String>, onSave: @escaping (Security) -> Void) {
+        self.security = security
+        self.symbols = symbols
+        self.onSave = onSave
+        _symbol = State(initialValue: security?.symbol ?? "")
+        _quantity = State(initialValue: security?.quantity ?? 0)
+        _cost = State(initialValue: security?.cost ?? 0)
+        _price = State(initialValue: security?.price)
+    }
+
+    var body: some View {
+        let code = symbol.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
+        let duplicate = security == nil && symbols.contains(code)
+        Form {
+            TextField("证券代码", text: $symbol).disabled(security != nil)
+            if duplicate { Text("该证券已在自选中。").foregroundStyle(.red) }
+            TextField("持仓数量", value: $quantity, format: .number)
+            TextField("每股成本", value: $cost, format: .number)
+            if price != nil {
+                TextField("现价", value: Binding(
+                    get: { price ?? 0 },
+                    set: { price = $0 }
+                ), format: .number)
+                Button("清除现价") { price = nil }
+            } else {
+                Button("录入现价") { price = 0 }
+            }
+            HStack {
+                Spacer()
+                Button("取消") { dismiss() }.keyboardShortcut(.cancelAction)
+                Button("保存") {
+                    onSave(Security(symbol: code, added: security?.added ?? .now,
+                                    quantity: quantity, cost: cost, price: price))
+                    dismiss()
+                }
+                .keyboardShortcut(.defaultAction)
+                .disabled(code.isEmpty || duplicate || quantity < 0 || cost < 0 || (price ?? 0) < 0)
+            }
+        }
+        .padding(24)
+        .frame(width: 440)
+    }
+}
