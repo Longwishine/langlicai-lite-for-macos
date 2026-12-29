@@ -2,6 +2,21 @@ import CoreFoundation
 import Foundation
 import LedgerCore
 
+struct QuoteDetails: Sendable {
+    struct Level: Identifiable, Sendable {
+        let id: Int
+        let price: Decimal
+        let quantity: Decimal
+    }
+
+    let open: Decimal?
+    let high: Decimal?
+    let low: Decimal?
+    let volume: Decimal?
+    let bids: [Level]
+    let asks: [Level]
+}
+
 struct MarketQuote: Sendable {
     let price: Decimal
     let previousClose: Decimal?
@@ -11,6 +26,7 @@ struct MarketQuote: Sendable {
     var name: String?
     var vendor: String?
     var session: MarketCalendar.Session?
+    var details: QuoteDetails?
 
     var sessionLabel: String { session?.rawValue ?? "盘中" }
 
@@ -111,11 +127,22 @@ enum TencentQuotes {
                       !number.isNaN, number > 0 else { return nil }
                 return number
             }
+            let volumeScale: Decimal = currency == .CNY ? 100 : 1
+            func depth(from start: Int) -> [QuoteDetails.Level] {
+                (0..<5).compactMap { level in
+                    let index = start + level * 2
+                    guard let price = positiveField(index), let size = positiveField(index + 1) else { return nil }
+                    return QuoteDetails.Level(id: level + 1, price: price, quantity: size * volumeScale)
+                }
+            }
+            let details = QuoteDetails(open: positiveField(5), high: positiveField(33),
+                                       low: positiveField(34), volume: positiveField(36).map { $0 * volumeScale },
+                                       bids: depth(from: 9), asks: depth(from: 19))
             quotes[symbol] = MarketQuote(price: price, previousClose: previous, timestamp: timestamp,
                                          capitalization: positiveField(45).map { $0 * 100_000_000 },
                                          turnover: positiveField(37).map { currency == .CNY ? $0 * 10_000 : $0 },
                                          name: String(fields[1]),
-                                         vendor: currency == .USD ? String(fields[2]) : nil)
+                                         vendor: currency == .USD ? String(fields[2]) : nil, details: details)
         }
         return quotes
     }

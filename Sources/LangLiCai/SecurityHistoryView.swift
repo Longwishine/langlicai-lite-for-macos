@@ -112,6 +112,7 @@ struct SecurityHistoryView: View {
     @State private var series: CandleSeries?
     @State private var error = false
     @State private var retry = 0
+    @State private var showsQuoteDetails = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
@@ -129,6 +130,12 @@ struct SecurityHistoryView: View {
                         Text(quote.price.formatted()).monospacedDigit()
                         CompactQuoteStamp(quote: quote).font(.caption)
                     }
+                }
+                if let quote, quote.details != nil {
+                    Button("盘口", systemImage: "list.bullet") { showsQuoteDetails = true }
+                        .popover(isPresented: $showsQuoteDetails, arrowEdge: .bottom) {
+                            SecurityQuoteDetailsView(quote: quote, currency: Currency.securityCurrency(Currency.normalize(symbol)))
+                        }
                 }
                 Button(isPicked ? "移除自选" : "加入自选", systemImage: isPicked ? "star.fill" : "star") {
                     isPicked.toggle()
