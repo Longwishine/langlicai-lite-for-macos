@@ -538,7 +538,7 @@ public final class ScrcpyNativeClient: @unchecked Sendable {
         guard status == kCMBlockBufferNoErr, let blockBuffer else { return nil }
 
         status = avccData.withUnsafeBytes { rawBuf in
-            guard let base = rawBuf.baseAddress else { return kCMBlockBufferBadBlockLengthError }
+            guard let base = rawBuf.baseAddress else { return kCMBlockBufferParamErr }
             return CMBlockBufferReplaceDataBytes(
                 with: base,
                 blockBuffer: blockBuffer,
