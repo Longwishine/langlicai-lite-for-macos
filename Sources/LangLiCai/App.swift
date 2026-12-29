@@ -89,6 +89,7 @@ struct PortfolioView: View {
 
     private struct HistorySelection: Identifiable {
         let symbol: String
+        var quote: MarketQuote?
         var id: String { symbol }
     }
 
@@ -248,8 +249,8 @@ struct PortfolioView: View {
                 GlobalMarketView()
             case .heatmap:
                 HeatmapView(picks: Set(portfolio.map { Currency.normalize($0.symbol) }),
-                            holdings: Dictionary(uniqueKeysWithValues: positions.map { ($0.symbol, $0.shares) })) {
-                    history = HistorySelection(symbol: $0)
+                            holdings: Dictionary(uniqueKeysWithValues: positions.map { ($0.symbol, $0.shares) })) { symbol, quote in
+                    history = HistorySelection(symbol: symbol, quote: quote)
                 }
             case .news:
                 NewsView(holdingSymbols: Set(positions.map(\.symbol)))
@@ -272,7 +273,7 @@ struct PortfolioView: View {
                 .foregroundStyle(.secondary)
             if holdingsOnly {
                 HoldingsView(positions: positions, quotes: displayedQuotes, showHistory: {
-                    history = HistorySelection(symbol: $0)
+                    history = HistorySelection(symbol: $0, quote: displayedQuotes[Currency.normalize($0)])
                 }, shareHolding: {
                     shareStock($0, from: .holdings)
                 })
@@ -288,7 +289,7 @@ struct PortfolioView: View {
                                        description: Text("使用工具栏添加证券。"))
             } else {
                 PicksTable(rows: rows, quotes: displayedQuotes, selection: $selection,
-                           showHistory: { history = HistorySelection(symbol: $0) },
+                           showHistory: { history = HistorySelection(symbol: $0, quote: displayedQuotes[Currency.normalize($0)]) },
                            share: { shareStock($0, from: .picks) })
             }
         }
@@ -368,7 +369,12 @@ struct PortfolioView: View {
         .sheet(isPresented: $showsHoldingsShare) {
             HoldingsShare(positions: positions, quotes: quotes)
         }
-        .sheet(item: $history) { SecurityHistoryView(symbol: $0.symbol) }
+        .sheet(item: $history) { item in
+            SecurityHistoryView(symbol: item.symbol, quote: item.quote, isPicked: Binding(
+                get: { portfolio.contains { Currency.normalize($0.symbol) == Currency.normalize(item.symbol) } },
+                set: { setPicked($0, symbol: item.symbol, quote: item.quote) }
+            ))
+        }
         .sheet(isPresented: $editor) {
             SecurityEditor(security: editing, symbols: Set(portfolio.map(\.symbol))) { draft in
                 var security = draft
@@ -393,6 +399,21 @@ struct PortfolioView: View {
         } message: {
             Text(storageError ?? "")
         }
+    }
+
+    private func setPicked(_ picked: Bool, symbol: String, quote: MarketQuote?) {
+        let code = Currency.normalize(symbol)
+        var rows = portfolio
+        let exists = rows.contains { Currency.normalize($0.symbol) == code }
+        guard picked != exists else { return }
+        if picked {
+            rows.append(Security(symbol: code, added: .now, quantity: 0, cost: 0,
+                                 price: nil, addedPrice: quote?.price))
+        } else {
+            rows.removeAll { Currency.normalize($0.symbol) == code }
+            if let selection, Currency.normalize(selection) == code { self.selection = nil }
+        }
+        save(rows)
     }
 
     private func save(_ rows: [Security]) {

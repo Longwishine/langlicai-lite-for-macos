@@ -104,6 +104,8 @@ struct SecurityHistoryView: View {
     }
 
     let symbol: String
+    let quote: MarketQuote?
+    @Binding var isPicked: Bool
     @Environment(\.dismiss) private var dismiss
     @State private var period = HistoryPeriod.intraday
     @State private var intraday: [IntradayPoint] = []
@@ -114,8 +116,23 @@ struct SecurityHistoryView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             HStack {
-                Text(symbol).font(.title2.bold())
+                LiteMark(symbol: Currency.normalize(symbol), size: 32)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(quote?.name ?? symbol).font(.title2.bold())
+                    if let name = quote?.name, name != symbol {
+                        Text(symbol).font(.caption).foregroundStyle(.secondary)
+                    }
+                }
                 Spacer()
+                if let quote {
+                    VStack(alignment: .trailing, spacing: 2) {
+                        Text(quote.price.formatted()).monospacedDigit()
+                        CompactQuoteStamp(quote: quote).font(.caption)
+                    }
+                }
+                Button(isPicked ? "移除自选" : "加入自选", systemImage: isPicked ? "star.fill" : "star") {
+                    isPicked.toggle()
+                }
                 Button("关闭") { dismiss() }.keyboardShortcut(.cancelAction)
             }
             Picker("周期", selection: $period) {

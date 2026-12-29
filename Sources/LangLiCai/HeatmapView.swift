@@ -28,7 +28,7 @@ private struct HeatmapStock: Identifiable {
 struct HeatmapView: View {
     let picks: Set<String>
     var holdings: [String: Decimal] = [:]
-    let showHistory: (String) -> Void
+    let showHistory: (String, MarketQuote?) -> Void
     @Environment(\.colorScheme) private var scheme
     private enum Scope: String, CaseIterable {
         case us = "美股"
@@ -381,7 +381,7 @@ struct HeatmapView: View {
     }
 
     private func open(_ tile: Tile) {
-        if let stock = tile.stock { showHistory(stock.id) }
+        if let stock = tile.stock { showHistory(stock.id, quotes[stock.id]) }
         else { route.append(Route(id: tile.id, title: tile.title, depth: tile.depth)) }
     }
 
@@ -395,7 +395,7 @@ struct HeatmapView: View {
 #if DEBUG
 extension HeatmapView {
     static func reviewFixture() -> HeatmapView {
-        var view = HeatmapView(picks: ["MSFT", "NVDA", "GOOG"], showHistory: { _ in })
+        var view = HeatmapView(picks: ["MSFT", "NVDA", "GOOG"], showHistory: { _, _ in })
         let catalog = HeatmapStock.load()
         let timestamp = Date(timeIntervalSince1970: 1_798_516_800)
         let simulated = Dictionary(uniqueKeysWithValues: catalog.enumerated().map { index, stock in
