@@ -244,6 +244,66 @@ public actor EmulatorController {
         }
         RuntimeLog.info(RuntimeLog.adb, "Injected Android keyevent: \(keyCode.displayName) (\(keyCode.rawValue))")
     }
+
+    /// 安全返回：当检测到处于根 MainActivity 且无弹窗/子页面（返回会退出应用）时，不执行点击
+    /// 返回 true 表示已执行返回，false 表示拦截未执行
+    @discardableResult
+    public func sendSafeBackIfNotExiting(
+        adbPath: String,
+        package: String = "com.langlicai.portfolio",
+        rootActivity: String = "MainActivity",
+        serial: String? = nil
+    ) async throws -> Bool {
+        let dumpArgs = Self.adbArguments(
+            serial: serial ?? activeSerial,
+            command: ["shell", "dumpsys", "window", "windows"]
+        )
+        let result = try await ProcessRunner.run(executable: adbPath, arguments: dumpArgs, timeout: 8)
+        if result.succeeded && !Self.shouldAllowBack(dumpsysWindowOutput: result.stdout, package: package, rootActivity: rootActivity) {
+            RuntimeLog.info(RuntimeLog.adb, "Blocked Back keyevent: already at root \(package)/\(rootActivity)")
+            return false
+        }
+        try await sendKeyEvent(.back, adbPath: adbPath, serial: serial)
+        return true
+    }
+
+    /// 解析 `dumpsys window windows` 输出，判断当前按返回是否安全（不会退出应用）
+    public static func shouldAllowBack(
+        dumpsysWindowOutput: String,
+        package: String = "com.langlicai.portfolio",
+        rootActivity: String = "MainActivity"
+    ) -> Bool {
+        let lines = dumpsysWindowOutput.components(separatedBy: .newlines)
+        let rootToken = "\(package)/\(package).\(rootActivity)"
+        let shortRootToken = "\(package)/.\(rootActivity)"
+
+        var currentFocusLine: String?
+        var packageWindowCount = 0
+
+        for line in lines {
+            let trimmed = line.trimmingCharacters(in: .whitespaces)
+            if trimmed.hasPrefix("mCurrentFocus=") {
+                currentFocusLine = trimmed
+            } else if trimmed.hasPrefix("Window #") && trimmed.contains(package) {
+                packageWindowCount += 1
+            }
+        }
+
+        // 若有多个窗口属于目标应用（如 Dialog / BottomSheet / PopupWindow / 子页面），允许返回
+        if packageWindowCount > 1 {
+            return true
+        }
+
+        // 若当前焦点不是根 MainActivity（例如子 Activity、系统安装器或软键盘），允许返回
+        if let focus = currentFocusLine {
+            if focus.contains(rootToken) || focus.contains(shortRootToken) {
+                return false
+            }
+            return true
+        }
+
+        return true
+    }
 }
 
 /// Android 原生三大金刚键与常用系统按键码

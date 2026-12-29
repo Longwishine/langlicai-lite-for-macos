@@ -191,26 +191,6 @@ private struct TopControlBar: View {
             }
             .help("检查热升级与 .llpatch 授权状态")
 
-            // 无极窗口比例锁开关
-            Button {
-                let next: WindowScaleMode = viewModel.scaleMode == .freeform ? .aspectLocked : .freeform
-                viewModel.setScaleMode(next)
-            } label: {
-                HStack(spacing: 4) {
-                    Image(systemName: viewModel.scaleMode == .aspectLocked ? "lock.rectangle" : "arrow.up.left.and.arrow.down.right")
-                        .font(.system(size: 11.5, weight: .medium))
-                    Text(viewModel.scaleMode == .aspectLocked ? "9:16" : "无极")
-                        .font(.system(size: 11.5, weight: .medium))
-                }
-                .foregroundStyle(viewModel.scaleMode == .aspectLocked ? palette.accent : palette.ink)
-                .padding(.horizontal, 9)
-                .padding(.vertical, 5)
-                .background(palette.raised, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous).strokeBorder(palette.stroke, lineWidth: 1))
-            }
-            .buttonStyle(.plain)
-            .help("切换无极自由缩放 / 9:16 比例锁定")
-
             // 独立沙盒窗口置顶开关
             Button {
                 Task { await viewModel.toggleAlwaysOnTop() }

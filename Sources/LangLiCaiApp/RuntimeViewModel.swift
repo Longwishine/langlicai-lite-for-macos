@@ -168,13 +168,13 @@ final class RuntimeViewModel: ObservableObject {
                 appendLog("[HotUpdate] 沙箱内应用版本: \(installedVersion.versionName) (\(installedVersion.versionCode))")
             }
 
-            // 启动 scrcpy 投屏（固定 1280x960 / 200 DPI / 30fps / 6M / 无音频转发，显式注入 ADB 路径）
+            // 启动无边框 scrcpy 投屏（视网膜 1600x1200 / 300 DPI / 30fps / 8M / 无音频，顶部集成原生控制栏）
             statusMessage = "正在连接画面…"
             try await scrcpyController.start(
                 scrcpyPath: scrcpyPath,
                 adbPath: adbPath,
                 config: config,
-                borderless: false,
+                borderless: true,
                 adaptiveResolution: false,
                 onOutput: { [weak self] line in
                     Task { @MainActor [weak self] in
@@ -215,6 +215,15 @@ final class RuntimeViewModel: ObservableObject {
         appendLog("[Runtime] 沙箱与 scrcpy 已停止")
     }
 
+    func closeSandboxWindowOnly() async {
+        navHUDController.detach()
+        await scrcpyController.stop()
+        if lifecycleState == .running {
+            statusMessage = "投屏窗口已关闭（沙箱后台运行中）"
+        }
+        appendLog("[scrcpy] 已关闭独立沙盒窗口")
+    }
+
     func pauseForSleep() async {
         guard let adbPath = toolchainStatus.adbPath else { return }
         do {
@@ -250,7 +259,7 @@ final class RuntimeViewModel: ObservableObject {
                 scrcpyPath: scrcpyPath,
                 adbPath: toolchainStatus.adbPath,
                 config: config,
-                borderless: false,
+                borderless: true,
                 adaptiveResolution: false,
                 onOutput: { [weak self] line in
                     Task { @MainActor [weak self] in
@@ -266,7 +275,7 @@ final class RuntimeViewModel: ObservableObject {
                 }
                 lifecycleState = .running
                 statusMessage = "运行中 · \(config.network.description)"
-                appendLog("[scrcpy] 已按 \(Int(windowGeometry.width))×\(Int(windowGeometry.height)) (\(scaleMode.displayName)) 重连视窗")
+                appendLog("[scrcpy] 已按 \(Int(windowGeometry.width))×\(Int(windowGeometry.height)) (\(config.display.width)×\(config.display.height)/\(config.display.dpi)dpi) 热重连视窗")
             } else {
                 throw ScrcpyError.launchFailed("重连投屏窗口后意外退出")
             }
@@ -277,7 +286,54 @@ final class RuntimeViewModel: ObservableObject {
         }
     }
 
+    func applyHotDisplaySettings(
+        windowWidth: Double,
+        windowHeight: Double,
+        displayWidth: Int,
+        displayHeight: Int,
+        dpi: Int
+    ) async {
+        var updated = config
+        updated.display.windowGeometry = WindowGeometry(
+            width: max(WindowGeometry.minimumWidth, windowWidth),
+            height: max(WindowGeometry.minimumHeight, windowHeight),
+            x: config.display.windowGeometry.x,
+            y: config.display.windowGeometry.y
+        )
+        updated.display.width = max(640, displayWidth % 2 == 0 ? displayWidth : displayWidth + 1)
+        updated.display.height = max(640, displayHeight % 2 == 0 ? displayHeight : displayHeight + 1)
+        updated.display.dpi = max(120, min(640, dpi))
+        config = updated
+        persistConfig()
+        appendLog("[Window] 更新独立窗口参数: \(Int(updated.display.windowGeometry.width))×\(Int(updated.display.windowGeometry.height)) · \(updated.display.width)×\(updated.display.height)/\(updated.display.dpi)dpi")
+        if lifecycleState.isActive {
+            await relaunchScrcpyWindow()
+        }
+    }
+
+    func sendSafeBack() async {
+        guard let adbPath = toolchainStatus.adbPath else {
+            appendLog("[Error] 无法发送返回：未检测到 adb")
+            return
+        }
+        do {
+            let executed = try await emulatorController.sendSafeBackIfNotExiting(
+                adbPath: adbPath,
+                package: config.targetPackage
+            )
+            if !executed {
+                appendLog("[Nav] 已在浪理财主界面根页面，拦截返回键以防止退出应用")
+            }
+        } catch {
+            appendLog("[Error] 发送返回键失败: \(error.localizedDescription)")
+        }
+    }
+
     func sendAndroidKey(_ key: AndroidKeyCode) async {
+        if key == .back {
+            await sendSafeBack()
+            return
+        }
         guard let adbPath = toolchainStatus.adbPath else {
             appendLog("[Error] 无法发送按键 \(key.displayName)：未检测到 adb")
             return

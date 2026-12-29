@@ -65,4 +65,29 @@ final class EmulatorControllerTests: XCTestCase {
             ["shell", "input", "keyevent", "4"]
         )
     }
+
+    func testShouldAllowBackPreventsRootExitButAllowsDialogsAndSubActivities() {
+        let rootWindowDump = """
+        WINDOW MANAGER WINDOWS (dumpsys window windows)
+          Window #0 Window{abc u0 com.langlicai.portfolio/com.langlicai.portfolio.MainActivity}:
+            mDisplayId=0
+          mCurrentFocus=Window{abc u0 com.langlicai.portfolio/com.langlicai.portfolio.MainActivity}
+        """
+        XCTAssertFalse(EmulatorController.shouldAllowBack(dumpsysWindowOutput: rootWindowDump))
+
+        let dialogWindowDump = """
+        WINDOW MANAGER WINDOWS (dumpsys window windows)
+          Window #0 Window{def u0 com.langlicai.portfolio/com.langlicai.portfolio.MainActivity}:
+          Window #1 Window{abc u0 com.langlicai.portfolio/com.langlicai.portfolio.MainActivity}:
+          mCurrentFocus=Window{def u0 com.langlicai.portfolio/com.langlicai.portfolio.MainActivity}
+        """
+        XCTAssertTrue(EmulatorController.shouldAllowBack(dumpsysWindowOutput: dialogWindowDump))
+
+        let subActivityDump = """
+        WINDOW MANAGER WINDOWS (dumpsys window windows)
+          Window #0 Window{ghi u0 com.langlicai.portfolio/com.langlicai.portfolio.NewsReaderActivity}:
+          mCurrentFocus=Window{ghi u0 com.langlicai.portfolio/com.langlicai.portfolio.NewsReaderActivity}
+        """
+        XCTAssertTrue(EmulatorController.shouldAllowBack(dumpsysWindowOutput: subActivityDump))
+    }
 }

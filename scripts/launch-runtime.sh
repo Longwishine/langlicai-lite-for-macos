@@ -207,12 +207,12 @@ adb shell appops set "${TARGET_PACKAGE}" REQUEST_INSTALL_PACKAGES allow || true
 # 4. 启动 scrcpy 投屏 (允许无极自由缩放窗口)
 # ------------------------------------------------------------------------------
 SCRCPY_ARGS=(
-    --new-display=1280x960/200
+    --new-display=1600x1200/300
     --start-app="${TARGET_PACKAGE}"
     --no-vd-system-decorations
     --video-codec=h264
     --max-fps=30
-    --video-bit-rate=6M
+    --video-bit-rate=8M
     --no-audio
     --window-title="浪理财Lite"
 )

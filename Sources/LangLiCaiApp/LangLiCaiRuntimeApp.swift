@@ -18,27 +18,11 @@ struct LangLiCaiRuntimeApp: App {
     var body: some Scene {
         WindowGroup("浪理财Lite") {
             ContentView(viewModel: viewModel)
-                .frame(
-                    minWidth: WindowGeometry.minimumWidth,
-                    minHeight: WindowGeometry.minimumHeight
-                )
-                .background(
-                    WindowAccessor(
-                        scaleMode: viewModel.scaleMode,
-                        geometry: viewModel.windowGeometry,
-                        onGeometryChange: { newGeometry in
-                            viewModel.updateWindowGeometry(newGeometry)
-                        }
-                    )
-                )
+                .frame(minWidth: 720, minHeight: 480)
                 .preferredColorScheme(colorScheme)
         }
         .windowStyle(.hiddenTitleBar)
-        .windowResizability(.contentMinSize)
-        .defaultSize(
-            width: viewModel.windowGeometry.width,
-            height: viewModel.windowGeometry.height
-        )
+        .defaultSize(width: 920, height: 640)
         .commands {
             CommandMenu("沙箱") {
                 Button(viewModel.lifecycleState.isActive ? "重启沙箱" : "启动沙箱") {
@@ -53,14 +37,11 @@ struct LangLiCaiRuntimeApp: App {
 
                 Divider()
 
-                Picker("窗口缩放模式", selection: Binding(
-                    get: { viewModel.scaleMode },
-                    set: { viewModel.setScaleMode($0) }
-                )) {
-                    ForEach(WindowScaleMode.allCases, id: \.self) { mode in
-                        Text(mode.displayName).tag(mode)
-                    }
+                Button("安全返回 (Back)") {
+                    Task { await viewModel.sendSafeBack() }
                 }
+                .keyboardShortcut("[", modifiers: .command)
+                .disabled(!viewModel.lifecycleState.isActive)
             }
 
             CommandMenu("外观") {

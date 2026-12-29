@@ -7,12 +7,12 @@ final class ScrcpyControllerTests: XCTestCase {
         let args = ScrcpyController.buildArguments(config: .default)
 
         XCTAssertEqual(args, [
-            "--new-display=1280x960/200",
+            "--new-display=1600x1200/300",
             "--start-app=com.langlicai.portfolio",
             "--no-vd-system-decorations",
             "--video-codec=h264",
             "--max-fps=30",
-            "--video-bit-rate=6M",
+            "--video-bit-rate=8M",
             "--no-audio",
             "--window-title=浪理财Lite",
             "--window-width=800",

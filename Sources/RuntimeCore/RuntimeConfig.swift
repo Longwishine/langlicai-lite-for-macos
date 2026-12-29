@@ -201,11 +201,11 @@ public struct DisplayProfile: Codable, Sendable, Equatable {
     }
 
     public init(
-        width: Int = 1280,
-        height: Int = 960,
-        dpi: Int = 200,
+        width: Int = 1600,
+        height: Int = 1200,
+        dpi: Int = 300,
         maxFps: Int = 30,
-        videoBitRate: String = "6M",
+        videoBitRate: String = "8M",
         noAudio: Bool = true,
         alwaysOnTop: Bool = false,
         windowWidth: Int = 800,
@@ -243,11 +243,11 @@ public struct DisplayProfile: Codable, Sendable, Equatable {
 
     public init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
-        self.width = try container.decodeIfPresent(Int.self, forKey: .width) ?? 1280
-        self.height = try container.decodeIfPresent(Int.self, forKey: .height) ?? 960
-        self.dpi = try container.decodeIfPresent(Int.self, forKey: .dpi) ?? 200
+        self.width = try container.decodeIfPresent(Int.self, forKey: .width) ?? 1600
+        self.height = try container.decodeIfPresent(Int.self, forKey: .height) ?? 1200
+        self.dpi = try container.decodeIfPresent(Int.self, forKey: .dpi) ?? 300
         self.maxFps = try container.decodeIfPresent(Int.self, forKey: .maxFps) ?? 30
-        self.videoBitRate = try container.decodeIfPresent(String.self, forKey: .videoBitRate) ?? "6M"
+        self.videoBitRate = try container.decodeIfPresent(String.self, forKey: .videoBitRate) ?? "8M"
         self.noAudio = try container.decodeIfPresent(Bool.self, forKey: .noAudio) ?? true
         self.alwaysOnTop = try container.decodeIfPresent(Bool.self, forKey: .alwaysOnTop) ?? false
         self.scaleMode = try container.decodeIfPresent(WindowScaleMode.self, forKey: .scaleMode) ?? .freeform
