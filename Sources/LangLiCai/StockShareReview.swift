@@ -68,7 +68,7 @@ enum StockShareReview {
                     .overlay { Capsule().strokeBorder(LitePalette(scheme).stroke) }
                     .padding(.bottom, 13)
                 }
-                .frame(width: 920, height: 700)
+                .frame(width: 920, height: 880)
                 .background(LitePalette(scheme).window)
                 .environment(\.colorScheme, scheme)
                 let renderer = ImageRenderer(content: preview)

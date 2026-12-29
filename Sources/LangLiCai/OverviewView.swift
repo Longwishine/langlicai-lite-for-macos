@@ -38,31 +38,34 @@ struct OverviewView: View {
     private var palette: LitePalette { LitePalette(scheme) }
 
     var body: some View {
+        if previewsTokens { overviewContent }
+        else { ScrollView { overviewContent } }
+    }
+
+    private var overviewContent: some View {
         let currencies = Currency.allCases.filter { currency in
             ledger.cash[currency] != nil || ledger.positions.values.contains { $0.currency == currency }
         }
         let active = selected.flatMap { currencies.contains($0) ? $0 : nil } ?? currencies.first
-        ScrollView {
-            VStack(alignment: .leading, spacing: 18) {
-                header
-                if previewsTokens { OverviewTokenPool(preview: true, open: { _ in }) }
-                else if let openToken { OverviewTokenPool(open: openToken) }
-                tradingClock
-                if let active {
-                    let summary = Summary(currency: active, ledger: ledger, quotes: quotes)
-                    valuation(summary, currency: active, choices: currencies)
-                    PortfolioTrendView(trend: trend, hidden: hidesAmounts)
-                } else {
-                    ContentUnavailableView("暂无账户数据", systemImage: "wallet.pass",
-                                           description: Text("录入或导入流水后，按币种显示账户资产。"))
-                        .frame(maxWidth: .infinity, minHeight: 270)
-                        .litePanel(20)
-                }
+        return VStack(alignment: .leading, spacing: 18) {
+            header
+            if previewsTokens { OverviewTokenPool(preview: true, open: { _ in }) }
+            else if let openToken { OverviewTokenPool(open: openToken) }
+            tradingClock
+            if let active {
+                let summary = Summary(currency: active, ledger: ledger, quotes: quotes)
+                valuation(summary, currency: active, choices: currencies)
+                PortfolioTrendView(trend: trend, hidden: hidesAmounts)
+            } else {
+                ContentUnavailableView("暂无账户数据", systemImage: "wallet.pass",
+                                       description: Text("录入或导入流水后，按币种显示账户资产。"))
+                    .frame(maxWidth: .infinity, minHeight: 270)
+                    .litePanel(20)
             }
-            .frame(maxWidth: 1020)
-            .padding(24)
-            .frame(maxWidth: .infinity)
         }
+        .frame(maxWidth: 1020)
+        .padding(24)
+        .frame(maxWidth: .infinity)
     }
 
     private var header: some View {
