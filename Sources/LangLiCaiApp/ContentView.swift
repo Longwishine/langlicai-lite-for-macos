@@ -943,13 +943,24 @@ struct RuntimeBrandIcon: View {
     }
 
     private static func loadLiteWaveImage() -> NSImage? {
-        if let url = Bundle.module.url(forResource: "LiteWave", withExtension: "png"),
-           let image = NSImage(contentsOf: url) {
-            return image
-        }
         if let url = Bundle.main.url(forResource: "LiteWave", withExtension: "png"),
            let image = NSImage(contentsOf: url) {
             return image
+        }
+
+        let bundleName = "LangLiCai_LangLiCai.bundle"
+        let candidateBundleURLs: [URL?] = [
+            Bundle.main.resourceURL?.appendingPathComponent(bundleName),
+            Bundle.main.bundleURL.appendingPathComponent(bundleName),
+            Bundle.main.executableURL?.deletingLastPathComponent().appendingPathComponent(bundleName)
+        ]
+
+        for bundleURL in candidateBundleURLs.compactMap({ $0 }) {
+            if let resourceBundle = Bundle(url: bundleURL),
+               let url = resourceBundle.url(forResource: "LiteWave", withExtension: "png"),
+               let image = NSImage(contentsOf: url) {
+                return image
+            }
         }
         return nil
     }
