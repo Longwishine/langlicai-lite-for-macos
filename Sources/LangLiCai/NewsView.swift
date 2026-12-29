@@ -130,6 +130,7 @@ struct NewsView: View {
     @State private var holdingsOnly = false
     @State private var limit = 80
     @State private var selection: NewsArticle?
+    @State private var sharing: NewsArticle?
     @State private var error: String?
     @State private var loading = false
     @State private var confirmsClear = false
@@ -187,6 +188,7 @@ struct NewsView: View {
                         }
                         .buttonStyle(.plain)
                         .contextMenu {
+                            Button("分享快讯", systemImage: "square.and.arrow.up") { sharing = article }
                             Button("移除此条", role: .destructive) { remove(article.id) }
                         }
                     }
@@ -196,6 +198,7 @@ struct NewsView: View {
         }
         .padding(24)
         .sheet(item: $selection) { article in NewsReader(article: article) }
+        .sheet(item: $sharing) { article in NewsShareView(article: article) }
         .sheet(isPresented: $showsKeywords) {
             VStack(alignment: .leading, spacing: 15) {
                 Text("关注词").font(.headline)
@@ -235,6 +238,7 @@ struct NewsView: View {
 
 private struct NewsReader: View {
     let article: NewsArticle
+    @State private var showsShare = false
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
@@ -242,11 +246,14 @@ private struct NewsReader: View {
             HStack {
                 Text(article.source).font(.headline)
                 Spacer()
+                Button("分享快讯", systemImage: "square.and.arrow.up") { showsShare = true }
                 Link("浏览器打开", destination: article.url)
                 Button("关闭") { dismiss() }.keyboardShortcut(.cancelAction)
             }.padding([.top, .horizontal])
             ReaderWebView(url: article.url)
-        }.frame(minWidth: 640, minHeight: 480)
+        }
+        .frame(minWidth: 640, minHeight: 480)
+        .sheet(isPresented: $showsShare) { NewsShareView(article: article) }
     }
 }
 

@@ -95,6 +95,12 @@ enum StockShareReview {
                 throw CocoaError(.fileWriteUnknown)
             }
             try heatmapShare.write(to: destination.appendingPathComponent("heatmap-share-dark.png"), options: .atomic)
+            guard let link = URL(string: "https://example.com/markets"),
+                  let story = NewsShareView.render(NewsArticle(id: "sample", title: "环球市场早报：本周关注企业财报与经济数据",
+                                                               url: link, date: now, source: "合成预览"), scheme: .dark) else {
+                throw CocoaError(.fileWriteUnknown)
+            }
+            try story.write(to: destination.appendingPathComponent("news-share-dark.png"), options: .atomic)
             exit(EXIT_SUCCESS)
         } catch {
             FileHandle.standardError.write(Data((error.localizedDescription + "\n").utf8))
