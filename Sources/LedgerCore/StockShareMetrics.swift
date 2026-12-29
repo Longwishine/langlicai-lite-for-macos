@@ -22,7 +22,6 @@ public struct StockShareMetrics: Sendable {
     public let basisLabel: String
     public let secondary: Decimal?
     public let secondaryLabel: String?
-    public let heldBadge: Bool
 
     public init?(origin: StockShareOrigin, price: Decimal, sessionBasis: Decimal?, sessionLabel: String?,
                  addedPrice: Decimal? = nil, addedAt: Date? = nil, position: Position? = nil, now: Date = .now) {
@@ -34,7 +33,6 @@ public struct StockShareMetrics: Sendable {
         let primaryBasis = average ?? validAdded
         let sinceRate = primaryBasis.map { (price - $0) / $0 }
         self.origin = origin
-        heldBadge = origin == .picks && average != nil
         switch origin {
         case .holdings:
             guard let position, let average, let sinceRate else { return nil }

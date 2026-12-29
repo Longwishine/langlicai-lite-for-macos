@@ -12,8 +12,8 @@ private struct HeatmapStock: Identifiable {
 
     var sector: String { String(group.prefix(2)) }
 
-    static func load() -> [HeatmapStock] {
-        guard let url = Bundle.module.url(forResource: "heatmap_stocks", withExtension: "json"),
+    static func load(_ resource: String = "heatmap_stocks") -> [HeatmapStock] {
+        guard let url = Bundle.module.url(forResource: resource, withExtension: "json"),
               let data = try? Data(contentsOf: url),
               let rows = try? JSONDecoder().decode([[String]].self, from: data) else { return [] }
         var seen: Set<String> = []
@@ -27,8 +27,18 @@ private struct HeatmapStock: Identifiable {
 
 struct HeatmapView: View {
     let picks: Set<String>
+    var holdings: [String: Decimal] = [:]
     let showHistory: (String) -> Void
     @Environment(\.colorScheme) private var scheme
+    private enum Scope: String, CaseIterable {
+        case us = "美股"
+        case china = "沪深"
+        case holdings = "持仓"
+    }
+
+    @State private var scope = Scope.us
+    @State private var requestID = UUID()
+    @State private var holdingsCurrency = Currency.USD
     @State private var catalog: [HeatmapStock] = []
     @State private var quotes: [String: MarketQuote] = [:]
     @State private var route: [Route] = []
@@ -76,15 +86,27 @@ struct HeatmapView: View {
         let tiles = currentTiles()
         VStack(alignment: .leading, spacing: 10) {
             HStack {
-                Text("美股热力图").liteHeading()
+                Button(scope.rawValue, systemImage: "arrow.triangle.2.circlepath") {
+                    let scopes = Scope.allCases
+                    scope = scopes[((scopes.firstIndex(of: scope) ?? 0) + 1) % scopes.count]
+                    route.removeAll()
+                    resetZoom()
+                }.help("切换美股、沪深和持仓")
+                Text("热力图").liteHeading()
                 Spacer()
-                if route.isEmpty {
+                if route.isEmpty && scope != .holdings {
                     Picker("行业", selection: $grouping) {
                         ForEach(Grouping.allCases, id: \.self) { Text($0.rawValue).tag($0) }
                     }.fixedSize()
                 }
                 Toggle("高亮自选", isOn: $highlight)
-                Toggle("成交额", isOn: $turnover)
+                if scope == .holdings {
+                    Picker("币种", selection: $holdingsCurrency) {
+                        ForEach(Currency.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                    }.fixedSize()
+                } else {
+                    Toggle("成交额", isOn: $turnover)
+                }
                 Toggle("个股", isOn: $showsIndividuals)
                 Button("刷新", systemImage: "arrow.clockwise") { Task { await refresh() } }.disabled(loading)
             }
@@ -93,7 +115,7 @@ struct HeatmapView: View {
                     Button("返回", systemImage: "chevron.left") { route.removeLast(); resetZoom() }
                     Text(route.map(\.title).joined(separator: " / "))
                 } else {
-                    Text("美国市场 · 行业")
+                    Text(scope.rawValue + " · 行业")
                 }
                 Spacer()
                 Text(status ?? "腾讯盘中 · 灰色代表缺少行情")
@@ -154,9 +176,22 @@ struct HeatmapView: View {
             }
         }
         .padding(24)
-        .task {
-            if catalog.isEmpty { catalog = HeatmapStock.load() }
-            if quotes.isEmpty { await refresh() }
+        .task(id: scope) {
+            status = nil
+            quotes = [:]
+            switch scope {
+            case .us: catalog = HeatmapStock.load()
+            case .china: catalog = HeatmapStock.load("heatmap_csi300")
+            case .holdings:
+                let available = HeatmapStock.load() + HeatmapStock.load("heatmap_csi300")
+                let known = available.filter { holdings[$0.id] != nil }
+                let unknown = Set(holdings.keys).subtracting(known.map(\.id))
+                catalog = known + unknown.sorted().map {
+                    HeatmapStock(id: $0, name: $0, group: "0000", sectorName: "其他",
+                                 groupName: "其他", subGroup: "", subGroupName: "")
+                }
+            }
+            await refresh()
         }
     }
 
@@ -259,22 +294,26 @@ struct HeatmapView: View {
     }
 
     private func refresh() async {
-        guard !catalog.isEmpty, !loading else { return }
+        let id = UUID()
+        requestID = id
+        guard !catalog.isEmpty else { loading = false; return }
         loading = true
-        defer { loading = false }
+        defer { if requestID == id { loading = false } }
         do {
             let received = try await TencentQuotes.fetch(catalog.map(\.id))
             try Task.checkCancellation()
+            guard requestID == id else { return }
             quotes.merge(received, uniquingKeysWith: { old, new in new.timestamp >= old.timestamp ? new : old })
             status = "腾讯盘中 · 本次 \(received.count)/\(catalog.count) · " + Date.now.formatted(.dateTime.hour().minute())
         } catch {
-            if !Task.isCancelled { status = "刷新失败 · 保留已有报价" }
+            if !Task.isCancelled && requestID == id { status = "刷新失败 · 保留已有报价" }
         }
     }
 
     private func currentTiles() -> [Tile] {
         let level = route.last?.depth ?? (grouping == .secondary ? 1 : 0)
         let selected = catalog.filter { stock in
+            if scope == .holdings { return Currency.securityCurrency(stock.id) == holdingsCurrency }
             guard let current = route.last else { return true }
             switch level {
             case 1: return stock.sector == current.id
@@ -284,7 +323,7 @@ struct HeatmapView: View {
         }
         let known = selected.compactMap(weight)
         let unknown = known.min().map { $0 / 4 } ?? 1
-        if level >= 3 || (route.isEmpty && grouping == .flat) {
+        if level >= 3 || scope == .holdings || (route.isEmpty && grouping == .flat) {
             return stockTiles(selected, unknown: unknown)
         }
         let grouped = Dictionary(grouping: selected) { stock in
@@ -318,7 +357,7 @@ struct HeatmapView: View {
 
     private func stockTiles(_ stocks: [HeatmapStock], unknown: Double) -> [Tile] {
         stocks.map { stock in
-            Tile(id: stock.id, title: stock.id, stock: stock, weight: weight(stock) ?? unknown,
+            Tile(id: stock.id, title: stock.id.allSatisfy(\.isNumber) ? stock.name : stock.id, stock: stock, weight: weight(stock) ?? unknown,
                  change: quotes[stock.id]?.change.map { NSDecimalNumber(decimal: $0).doubleValue },
                  highlighted: picks.contains(stock.id))
         }.sorted(by: larger)
@@ -329,6 +368,10 @@ struct HeatmapView: View {
     }
 
     private func weight(_ stock: HeatmapStock) -> Double? {
+        if scope == .holdings {
+            guard let shares = holdings[stock.id], let price = quotes[stock.id]?.price else { return nil }
+            return NSDecimalNumber(decimal: price * shares).doubleValue
+        }
         let amount = turnover ? quotes[stock.id]?.turnover : quotes[stock.id]?.capitalization
         return amount.map { NSDecimalNumber(decimal: $0).doubleValue }.flatMap { $0.isFinite && $0 > 0 ? $0 : nil }
     }

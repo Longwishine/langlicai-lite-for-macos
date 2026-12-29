@@ -1,6 +1,6 @@
 # Android Lite 功能对照
 
-基准为 Android Lite `1.3.11fix2`，源码提交 `233d0af5087ee491485cb484eb3b15fd9aabd310`。本项目独立开发，业务规则和视觉基线来自 Android Lite。
+当前发布基准为 Android Lite `1.3.12fix`。官方 APK 的 SHA-256 为 `296408a25c0651f016581e76b668559fbc05d61ef206f9e84e913a1f6d613f9f`，内嵌源码提交为 `4354a17c9024a12ec23679ca4c5daeacea7bb618`。当前凭据无法读取该提交，新版差异以官方发布说明与 APK 内的实际资源为准。可读取的上一版源码基准为 `1.3.11fix2`，提交 `233d0af5087ee491485cb484eb3b15fd9aabd310`。
 
 | 功能 | macOS 状态 | 验收条件 |
 | --- | --- | --- |
@@ -26,4 +26,6 @@
 - `WatchlistShare.showSingle` 固定传入 MyPicks 标签，`HoldingShareArtwork.render` 的单股调用使用 MyHoldings，`MarketShare` 使用 MarketIndex。同一标的的持仓状态不会改变入口来源。
 - `MainActivity.buildWatchlistPickCard` 和 `WatchlistStore.positionOpenTimes` 规定自选卡的收益口径。已持仓用当前持仓均价和本轮开仓时间，未持仓用加入价格和日期，缺少参考价时退到可用时段涨跌。单股分享按 `StockReturnArt` 使用 1080 × 1920、品牌页首、中段徽章与轨迹、底部入口标识。
 
-- `HeatmapCanvas` 调用 `StockBadges.bitmap`。Mac 使用 Android 的 `badge_*` 与 `tv_*` 圆标资源，保留证券别名和 ETF 发行商映射。缺失资源时保留代码，避免用旧版长字标代替。家族资源共 514 张，按该规则覆盖当前 500 只美股目录中的 361 只。涨跌色阶采用 Android 的九档配色。
+- 热力图切换美股、沪深和持仓。目录来自 `1.3.12fix` 的 APK，分别包含 500 只美股和 500 只沪深 A 股。同步其中 1130 张 `tv_*` 图标，美股覆盖 500/500，沪深覆盖 495/500。沪深个股格只用公司名和圆标，不显示数字代码。
+- `1.3.12fix` 新增自选只记录加入时实际外显的行情，缺报价则留空。紧凑表把已实现的延长时段换成图标并保留可访问名称。MyPicks 分享卡移除已持仓徽章、统计文字和公文包，保留分享入口页脚。
+- 新版美股延长时段批处理、BOATS 并发、周末参考行情和完整沪深代币池仍待核对实现。

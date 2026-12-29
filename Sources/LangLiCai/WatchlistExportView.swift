@@ -69,8 +69,6 @@ private struct WatchlistArtwork: View {
 
     var body: some View {
         let available = rows.compactMap(\.change)
-        let gain = available.filter { $0 > 0 }.count
-        let loss = available.filter { $0 < 0 }.count
         VStack(alignment: .leading, spacing: 16) {
             HStack(spacing: 8) {
                 LiteMark(size: 30)
@@ -88,11 +86,10 @@ private struct WatchlistArtwork: View {
                 }
                 let rate = available.isEmpty ? nil : available.reduce(0, +) / Decimal(available.count)
                 VStack(alignment: .leading, spacing: 8) {
-                    Text("等权平均涨跌幅").font(.caption.weight(.semibold)).foregroundStyle(palette.muted)
+                    Text("涨跌幅").font(.caption.weight(.semibold)).foregroundStyle(palette.muted)
                     HStack(alignment: .firstTextBaseline) {
                         Text(format(rate)).font(.system(size: 52, weight: .heavy)).tracking(-3).monospacedDigit()
                         Spacer()
-                        Text("涨 \(gain) / 跌 \(loss)").font(.caption).foregroundStyle(palette.muted)
                     }
                 }
                 if !ordered.isEmpty {
@@ -116,9 +113,6 @@ private struct WatchlistArtwork: View {
                         if origin == .picks { LiteMark(symbol: row.id, size: 25) }
                         Text(origin == .market ? row.name ?? row.id : row.id).font(.system(size: 13, weight: .bold))
                             .lineLimit(1)
-                        if row.held {
-                            Image(systemName: "briefcase").font(.system(size: 9)).foregroundStyle(palette.muted)
-                        }
                         if origin == .picks, let name = row.name, name != row.id {
                             Text(name).font(.system(size: 11)).foregroundStyle(palette.muted).lineLimit(1)
                         }

@@ -195,15 +195,7 @@ struct StockShareArtwork: View {
 
     private var header: some View {
         VStack(alignment: .leading, spacing: 5) {
-            Group {
-                if share.metrics.heldBadge {
-                    Text("已持仓").font(.system(size: 11, weight: .semibold))
-                        .padding(.horizontal, 7).padding(.vertical, 3)
-                        .background(palette.ink.opacity(0.12), in: RoundedRectangle(cornerRadius: 5))
-                } else {
-                    Color.clear.frame(height: 17)
-                }
-            }
+            Color.clear.frame(height: 17)
             HStack(alignment: .center) {
                 Text(share.symbol).font(.system(size: 45, weight: .semibold)).tracking(-1.9).lineLimit(1)
                 Spacer()

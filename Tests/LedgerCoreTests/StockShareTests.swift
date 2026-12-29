@@ -18,8 +18,6 @@ final class StockShareTests: XCTestCase {
         XCTAssertEqual(holding.origin.rawValue, "MyHoldings Watchlist")
         XCTAssertEqual(picks.title, "开仓至今涨跌幅 · 已开仓 3天")
         XCTAssertEqual(holding.title, "已持仓 3 天")
-        XCTAssertTrue(picks.heldBadge)
-        XCTAssertFalse(holding.heldBadge)
         XCTAssertEqual(picks.basis, 100)
         XCTAssertEqual(picks.basisLabel, "开仓价")
         XCTAssertEqual(picks.secondaryLabel, "夜盘涨跌")

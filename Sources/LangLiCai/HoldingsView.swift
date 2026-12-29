@@ -51,7 +51,7 @@ struct HoldingsView: View {
                 }.width(45)
                 TableColumn("报价时间") { row in
                     if let quote = quotes[row.position.symbol] {
-                        Text(quote.sessionLabel + " · " + quote.timestamp.formatted(.dateTime.month().day().hour().minute()))
+                        CompactQuoteStamp(quote: quote)
                     } else {
                         Text("—")
                     }

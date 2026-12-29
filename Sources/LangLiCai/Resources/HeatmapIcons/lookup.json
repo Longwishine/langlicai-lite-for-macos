@@ -570,12 +570,5 @@
     "YINN": "direxion",
     "ZROZ": "pimco"
   },
-  "white": {
-    "badge_adi": "template",
-    "badge_amzn": "dark",
-    "badge_ctas": "template",
-    "badge_lrcx": "template",
-    "badge_mrvl": "template",
-    "badge_pltr": "template"
-  }
+  "white": {}
 }

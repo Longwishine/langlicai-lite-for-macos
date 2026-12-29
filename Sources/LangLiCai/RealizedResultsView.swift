@@ -66,10 +66,9 @@ struct RealizedResultsView: View {
                 }
                 Table(entries) {
                     TableColumn("证券", value: \.symbol)
-                    if !grouped {
-                        TableColumn("卖出日期") { row in
-                            if let date = row.date { Text(date, style: .date) }
-                        }
+                    TableColumn(grouped ? "卖出日期（按标的汇总）" : "卖出日期") { row in
+                        if let date = row.date { Text(date, style: .date) }
+                        else { Text("—") }
                     }
                     TableColumn("卖出数量") { Text($0.shares.formatted()) }
                     TableColumn("卖出金额") { Text($0.proceeds.formatted()) }

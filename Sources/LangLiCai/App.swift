@@ -247,7 +247,8 @@ struct PortfolioView: View {
             case .markets:
                 GlobalMarketView()
             case .heatmap:
-                HeatmapView(picks: Set(portfolio.map { Currency.normalize($0.symbol) })) {
+                HeatmapView(picks: Set(portfolio.map { Currency.normalize($0.symbol) }),
+                            holdings: Dictionary(uniqueKeysWithValues: positions.map { ($0.symbol, $0.shares) })) {
                     history = HistorySelection(symbol: $0)
                 }
             case .news:
@@ -362,7 +363,7 @@ struct PortfolioView: View {
             Text("刷新行情后再试。")
         }
         .sheet(isPresented: $showsPicksShare) {
-            WatchlistExportView(origin: .picks, rows: sharePickRows(), subtitle: "加入或开仓至今 · 等权统计")
+            WatchlistExportView(origin: .picks, rows: sharePickRows(), subtitle: "加入或开仓至今")
         }
         .sheet(isPresented: $showsHoldingsShare) {
             HoldingsShare(positions: positions, quotes: quotes)
@@ -372,7 +373,7 @@ struct PortfolioView: View {
             SecurityEditor(security: editing, symbols: Set(portfolio.map(\.symbol))) { draft in
                 var security = draft
                 if editing == nil {
-                    security.addedPrice = displayedQuotes[Currency.normalize(security.symbol)]?.price ?? security.price
+                    security.addedPrice = displayedQuotes[Currency.normalize(security.symbol)]?.price
                 }
                 var updated = portfolio
                 if let index = updated.firstIndex(where: { $0.id == security.id }) {

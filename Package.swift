@@ -14,6 +14,7 @@ let package = Package(
             name: "LangLiCai", dependencies: ["LedgerCore"], resources: [
                 .process("Resources/LiteWave.png"),
                 .process("Resources/heatmap_stocks.json"),
+                .process("Resources/heatmap_csi300.json"),
                 .copy("Resources/HeatmapIcons")
             ],
             linkerSettings: [.unsafeFlags(["-Xlinker", "-sectcreate", "-Xlinker", "__TEXT",

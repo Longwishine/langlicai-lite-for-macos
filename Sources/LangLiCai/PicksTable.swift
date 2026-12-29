@@ -18,7 +18,7 @@ struct PicksTable: View {
             TableColumn("现价") { row in
                 Text((quotes[Currency.normalize(row.symbol)]?.price ?? row.price)?.formatted() ?? "—")
             }
-            TableColumn("盘中涨跌") { row in
+            TableColumn("时段涨跌") { row in
                 Text(quotes[Currency.normalize(row.symbol)]?.change?.formatted(.percent.precision(.fractionLength(2))) ?? "—")
             }
             TableColumn("分享") { row in
@@ -31,7 +31,7 @@ struct PicksTable: View {
             }.width(45)
             TableColumn("报价时间") { row in
                 if let quote = quotes[Currency.normalize(row.symbol)] {
-                    Text(quote.sessionLabel + " · " + quote.timestamp.formatted(.dateTime.month().day().hour().minute()))
+                    CompactQuoteStamp(quote: quote)
                 } else {
                     Text(row.price == nil ? "—" : "手动")
                 }
