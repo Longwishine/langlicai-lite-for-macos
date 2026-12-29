@@ -2,6 +2,7 @@ import AppKit
 import Foundation
 import RuntimeCore
 import SwiftUI
+import UniformTypeIdentifiers
 
 enum RuntimeLifecycleState: Equatable {
     case idle
@@ -64,7 +65,21 @@ final class RuntimeViewModel: ObservableObject {
     @Published var aiDiagnosisError: String?
     @Published var showAISettingsSheet: Bool = false
     @Published var showAIDiagnosisSheet: Bool = false
+    @Published var showLocalAPKImporter: Bool = false
     @Published var isLiveResizingSandbox: Bool = false
+
+    static let apkAllowedContentTypes: [UTType] = {
+        var types: [UTType] = []
+        if let apkPublic = UTType("public.archive.apk") {
+            types.append(apkPublic)
+        }
+        if let apkExt = UTType(filenameExtension: "apk") {
+            types.append(apkExt)
+        }
+        types.append(.zip)
+        types.append(.data)
+        return types
+    }()
 
     private let emulatorController = EmulatorController()
     private let scrcpyController = ScrcpyController()
@@ -504,15 +519,35 @@ final class RuntimeViewModel: ObservableObject {
         navHUDController.resizeWindow(to: NSSize(width: clampedW, height: clampedH))
         appendLog("[Window] 更新独立窗口参数: \(Int(clampedW))×\(Int(clampedH)) · \(updated.display.width)×\(updated.display.height)/\(updated.display.dpi)dpi")
 
-        if updated.display.dpi == oldDPI,
-           nativeClient.resizeDisplay(width: updated.display.width, height: updated.display.height) {
-            appendLog("[Window] PPI 未变化，已通过 TYPE_RESIZE_DISPLAY(21) 原位热调整宽高")
-            return
+        if nativeClient.resizeDisplay(width: updated.display.width, height: updated.display.height) {
+            if updated.display.dpi != oldDPI, let adbPath = toolchainStatus.adbPath {
+                let serial = await emulatorController.activeSerial
+                if let displayId = await emulatorController.resolveVirtualDisplayId(
+                    adbPath: adbPath,
+                    package: config.targetPackage,
+                    serial: serial
+                ), displayId > 0 {
+                    do {
+                        let actualDensity = try await emulatorController.setVirtualDisplayDensity(
+                            adbPath: adbPath,
+                            displayId: displayId,
+                            dpi: updated.display.dpi,
+                            serial: serial
+                        )
+                        appendLog("[Window] 已通过 TYPE_RESIZE_DISPLAY(21) + wm density \(updated.display.dpi) -d \(displayId) 同屏热生效（DisplayInfo density=\(actualDensity.map(String.init) ?? "已下发")，保留当前页与任务）")
+                        return
+                    } catch {
+                        appendLog("[Warning] 虚拟屏 #\(displayId) wm density 设置失败，回退重建流: \(error.localizedDescription)")
+                    }
+                } else {
+                    appendLog("[Warning] 未定位到非 0 虚拟屏 displayId，回退重建显示流以应用新 PPI")
+                }
+            } else {
+                appendLog("[Window] PPI 未变化，已通过 TYPE_RESIZE_DISPLAY(21) 原位热调整宽高")
+                return
+            }
         }
         if isEmulatorAlive || lifecycleState.isActive {
-            if updated.display.dpi != oldDPI {
-                appendLog("[Window] PPI 从 \(oldDPI) 变更为 \(updated.display.dpi)（scrcpy 5.2 TYPE_RESIZE_DISPLAY 仅支持宽高），重建显示流以应用新 PPI…")
-            }
             await relaunchScrcpyWindow()
         }
     }
@@ -674,16 +709,26 @@ final class RuntimeViewModel: ObservableObject {
         }
     }
 
-    func installLocalAPK() async {
+    func openLocalAPKImporter() {
+        guard toolchainStatus.adbPath != nil, !isUpgrading else { return }
+        showLocalAPKImporter = true
+    }
+
+    func installLocalAPK(from apkURL: URL) async {
         guard let adbPath = toolchainStatus.adbPath else { return }
         guard !isUpgrading else { return }
 
-        let panel = NSOpenPanel()
-        panel.title = "选择浪理财Lite APK 安装到当前 AVD"
-        panel.allowedContentTypes = [.init(filenameExtension: "apk")].compactMap { $0 }
-        panel.allowsMultipleSelection = false
-        panel.canChooseDirectories = false
-        guard panel.runModal() == .OK, let apkURL = panel.url else { return }
+        guard apkURL.pathExtension.lowercased() == "apk" else {
+            appendLog("[Error] 所选文件不是 .apk 安装包: \(apkURL.lastPathComponent)")
+            return
+        }
+
+        let didStartAccess = apkURL.startAccessingSecurityScopedResource()
+        defer {
+            if didStartAccess {
+                apkURL.stopAccessingSecurityScopedResource()
+            }
+        }
 
         isUpgrading = true
         defer { isUpgrading = false }
@@ -712,6 +757,9 @@ final class RuntimeViewModel: ObservableObject {
                 package: config.targetPackage,
                 serial: serial
             )
+            guard isTargetAPKInstalled else {
+                throw HotUpdateError.installFailed("adb install 返回成功，但目标 AVD 中仍未检测到 \(config.targetPackage)")
+            }
             installedVersion = try? await HotUpdateEngine.queryInstalledVersion(
                 adbPath: adbPath,
                 serial: serial,
@@ -719,7 +767,7 @@ final class RuntimeViewModel: ObservableObject {
             )
             appendLog("[HotUpdate] 本地 APK 安装完成！当前版本: \(installedVersion?.versionName ?? "已安装")")
 
-            if isTargetAPKInstalled && isEmulatorAlive && lifecycleState.isMirroringDisconnected {
+            if isEmulatorAlive && lifecycleState.isMirroringDisconnected {
                 await relaunchScrcpyWindow()
             }
         } catch {

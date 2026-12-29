@@ -88,6 +88,20 @@ struct ContentView: View {
         .sheet(isPresented: $viewModel.showAIDiagnosisSheet) {
             AIDiagnosisSheet(viewModel: viewModel, palette: palette)
         }
+        .fileImporter(
+            isPresented: $viewModel.showLocalAPKImporter,
+            allowedContentTypes: RuntimeViewModel.apkAllowedContentTypes,
+            allowsMultipleSelection: false
+        ) { result in
+            switch result {
+            case .success(let urls):
+                if let url = urls.first {
+                    Task { await viewModel.installLocalAPK(from: url) }
+                }
+            case .failure(let error):
+                viewModel.appendLog("[Error] 选择本地 APK 失败: \(error.localizedDescription)")
+            }
+        }
         .task {
             await viewModel.onAppear()
         }
@@ -594,7 +608,7 @@ struct StageView: View {
                                 .disabled(viewModel.isUpgrading)
 
                                 Button {
-                                    Task { await viewModel.installLocalAPK() }
+                                    viewModel.openLocalAPKImporter()
                                 } label: {
                                     Label("选择本地 APK…", systemImage: "folder")
                                         .font(.system(size: 12.5, weight: .medium))

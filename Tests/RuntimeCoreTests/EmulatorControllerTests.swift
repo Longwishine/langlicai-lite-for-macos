@@ -192,4 +192,31 @@ final class EmulatorControllerTests: XCTestCase {
         XCTAssertFalse(EmulatorController.shouldAllowBack(dumpsysWindowOutput: launcherDump))
         XCTAssertFalse(EmulatorController.isTargetPackageFocusedOrVisible(dumpsysOutput: launcherDump))
     }
+
+    func testParseOverrideDensityFromDumpsysDisplay() {
+        let dumpsysDisplay = """
+        Logical Display: mDisplayId=0
+          mOverrideDisplayInfo=DisplayInfo{"Built-in Screen", displayId 0, real 1080 x 2400, density 420 (420.0 x 420.0) dpi}
+        Logical Display: mDisplayId=3
+          mBaseDisplayInfo=DisplayInfo{"scrcpy", displayId 3, real 1856 x 2160, density 410 (410.0 x 410.0) dpi}
+          mOverrideDisplayInfo=DisplayInfo{"scrcpy", displayId 3, real 1856 x 2160, density 374 (374.0 x 374.0) dpi}
+        """
+        XCTAssertEqual(EmulatorController.parseOverrideDensity(dumpsysDisplayOutput: dumpsysDisplay, displayId: 3), 374)
+        XCTAssertEqual(EmulatorController.parseOverrideDensity(dumpsysDisplayOutput: dumpsysDisplay, displayId: 0), 420)
+        XCTAssertNil(EmulatorController.parseOverrideDensity(dumpsysDisplayOutput: dumpsysDisplay, displayId: 9))
+    }
+
+    func testSetVirtualDisplayDensityRejectsDisplayZero() async {
+        let controller = EmulatorController()
+        do {
+            try await controller.setVirtualDisplayDensity(adbPath: "/usr/bin/true", displayId: 0, dpi: 374)
+            XCTFail("Expected commandFailed when attempting to modify display #0")
+        } catch let error as EmulatorError {
+            guard case .commandFailed = error else {
+                return XCTFail("Expected commandFailed, got \(error)")
+            }
+        } catch {
+            XCTFail("Unexpected error: \(error)")
+        }
+    }
 }

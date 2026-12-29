@@ -362,6 +362,99 @@ public actor EmulatorController {
         return false
     }
 
+    /// 定位当前承载目标应用的非 0 虚拟屏 displayId（绝不返回主屏 0）
+    public func resolveVirtualDisplayId(
+        adbPath: String,
+        package: String = "com.langlicai.portfolio",
+        serial: String? = nil
+    ) async -> Int? {
+        let targetSerial = serial ?? activeSerial
+        let dumpArgs = Self.adbArguments(
+            serial: targetSerial,
+            command: ["shell", "dumpsys window displays && echo '---WINDOWS---' && dumpsys window windows"]
+        )
+        guard let result = try? await ProcessRunner.run(executable: adbPath, arguments: dumpArgs, timeout: 8),
+              result.succeeded else {
+            return nil
+        }
+        let parsed = Self.parseWindowDump(result.stdout)
+        guard let dispId = Self.resolveTargetDisplayId(parsed: parsed, package: package), dispId > 0 else {
+            return nil
+        }
+        return dispId
+    }
+
+    /// 仅对已确认的虚拟屏执行 `wm density <dpi> -d <displayId>`（禁止触碰 display #0），
+    /// 并通过 `dumpsys display` 中的 `mOverrideDisplayInfo` 核对实际生效密度
+    @discardableResult
+    public func setVirtualDisplayDensity(
+        adbPath: String,
+        displayId: Int,
+        dpi: Int,
+        serial: String? = nil
+    ) async throws -> Int? {
+        guard displayId > 0 else {
+            throw EmulatorError.commandFailed(
+                command: "wm density",
+                message: "拒绝修改主屏 display #0 的密度，仅允许操作 scrcpy 虚拟屏 (displayId=\(displayId))"
+            )
+        }
+        let clampedDPI = max(120, min(640, dpi))
+        let targetSerial = serial ?? activeSerial
+        let args = Self.adbArguments(
+            serial: targetSerial,
+            command: ["shell", "wm", "density", String(clampedDPI), "-d", String(displayId)]
+        )
+        let result = try await ProcessRunner.run(executable: adbPath, arguments: args, timeout: 8)
+        guard result.succeeded else {
+            throw EmulatorError.commandFailed(
+                command: "adb shell wm density \(clampedDPI) -d \(displayId)",
+                message: result.stderr
+            )
+        }
+
+        // 通过 dumpsys display 核对 mOverrideDisplayInfo（避免 wm density 查询误报 Physical density 160）
+        let dispArgs = Self.adbArguments(
+            serial: targetSerial,
+            command: ["shell", "dumpsys", "display"]
+        )
+        if let dispRes = try? await ProcessRunner.run(executable: adbPath, arguments: dispArgs, timeout: 8),
+           dispRes.succeeded {
+            let actual = Self.parseOverrideDensity(dumpsysDisplayOutput: dispRes.stdout, displayId: displayId)
+            RuntimeLog.info(RuntimeLog.adb, "Virtual display #\(displayId) wm density -> \(clampedDPI) (mOverrideDisplayInfo density=\(actual.map(String.init) ?? "unknown"))")
+            return actual
+        }
+        return nil
+    }
+
+    /// 从 `dumpsys display` 输出中解析指定 `displayId` 的 `mOverrideDisplayInfo` 实际 density
+    public static func parseOverrideDensity(dumpsysDisplayOutput: String, displayId: Int) -> Int? {
+        let lines = dumpsysDisplayOutput.components(separatedBy: .newlines)
+        var inTargetDisplay = false
+        for rawLine in lines {
+            let trimmed = rawLine.trimmingCharacters(in: .whitespaces)
+            if trimmed.hasPrefix("DisplayDeviceInfo") || trimmed.hasPrefix("Logical Display:") || trimmed.hasPrefix("Display ") {
+                if let foundId = extractIntAttribute(named: "mDisplayId=", in: trimmed)
+                    ?? parseDisplayHeaderId(trimmed) {
+                    inTargetDisplay = (foundId == displayId)
+                    continue
+                }
+            }
+            if trimmed.hasPrefix("mDisplayId=") {
+                if let foundId = extractIntAttribute(named: "mDisplayId=", in: trimmed) {
+                    inTargetDisplay = (foundId == displayId)
+                }
+                continue
+            }
+            if inTargetDisplay && trimmed.contains("mOverrideDisplayInfo=") {
+                if let density = extractIntAttribute(named: "density ", in: trimmed) {
+                    return density
+                }
+            }
+        }
+        return nil
+    }
+
     /// 注入 Android 系统导航键事件（支持指定虚拟屏 displayId）
     public func sendKeyEvent(
         _ keyCode: AndroidKeyCode,
