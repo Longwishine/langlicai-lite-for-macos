@@ -10,9 +10,6 @@ struct Security: Codable, Identifiable {
     var price: Decimal?
 
     var id: String { symbol }
-    var profit: Decimal? {
-        price.map { ($0 - cost) * quantity }
-    }
 }
 
 @main
@@ -28,9 +25,8 @@ struct LangLiCaiApp: App {
 
 struct PortfolioView: View {
     @ObservedObject var ledgerStore: LedgerStore
-    @State private var showsLedger = false
+    @State private var section = Section.overview
     @AppStorage("portfolio.v1") private var stored = Data()
-    @State private var holdingsOnly = false
     @State private var editor = false
     @State private var editing: Security?
     @State private var selection: String?
@@ -38,6 +34,30 @@ struct PortfolioView: View {
     @State private var quotes: [String: MarketQuote] = [:]
     @State private var quoteStatus: String?
     @State private var loadingQuotes = false
+
+    private enum Section: CaseIterable {
+        case overview, picks, holdings, ledger
+
+        var title: String {
+            switch self {
+            case .overview: return "总览"
+            case .picks: return "自选"
+            case .holdings: return "持仓"
+            case .ledger: return "账本"
+            }
+        }
+
+        var symbol: String {
+            switch self {
+            case .overview: return "wallet.pass"
+            case .picks: return "star"
+            case .holdings: return "chart.pie"
+            case .ledger: return "list.bullet.rectangle"
+            }
+        }
+    }
+
+    private var holdingsOnly: Bool { section == .holdings }
 
     private var positions: [Position] {
         (ledgerStore.ledger?.positions.values.sorted { $0.symbol < $1.symbol }) ?? []
@@ -67,20 +87,18 @@ struct PortfolioView: View {
     }
 
     var body: some View {
-        NavigationSplitView {
-            VStack(alignment: .leading) {
-                Button("MyPicks · 自选") { showsLedger = false; holdingsOnly = false; selection = nil }
-                Button("MyHoldings · 持仓") { showsLedger = false; holdingsOnly = true; selection = nil }
-                Button("账本") { showsLedger = true }
-            }
-            .buttonStyle(.borderless)
-            .padding()
-            .frame(maxHeight: .infinity, alignment: .topLeading)
-            .navigationSplitViewColumnWidth(185)
-        } detail: {
-            if showsLedger {
+        Group {
+            switch section {
+            case .overview:
+                if let ledger = ledgerStore.ledger {
+                    OverviewView(ledger: ledger, quotes: quotes)
+                } else {
+                    ContentUnavailableView("无法读取账本", systemImage: "exclamationmark.circle",
+                                           description: Text(ledgerStore.error ?? "请重新打开应用。"))
+                }
+            case .ledger:
                 LedgerView(store: ledgerStore)
-            } else {
+            case .picks, .holdings:
                 let rows = holdingsOnly ? portfolio.filter { $0.quantity > 0 } : portfolio
                 VStack(alignment: .leading) {
                     Text(holdingsOnly ? "我的持仓" : "我的自选")
@@ -109,9 +127,12 @@ struct PortfolioView: View {
                             TableColumn("盘中涨跌") { row in
                                 Text(quotes[Currency.normalize(row.symbol)]?.change?.formatted(.percent.precision(.fractionLength(2))) ?? "—")
                             }
-                            TableColumn("持仓数量") { Text($0.quantity.formatted()) }
-                            TableColumn("持仓盈亏") { row in
-                                Text(row.quantity > 0 ? row.profit?.formatted() ?? "—" : "—")
+                            TableColumn("报价时间") { row in
+                                if let quote = quotes[Currency.normalize(row.symbol)] {
+                                    Text(quote.timestamp, format: .dateTime.month().day().hour().minute())
+                                } else {
+                                    Text(row.price == nil ? "—" : "手动")
+                                }
                             }
                         }
                     }
@@ -122,19 +143,51 @@ struct PortfolioView: View {
                         Task { await refreshQuotes() }
                     }.disabled(loadingQuotes || quoteSymbols.isEmpty)
                     if !holdingsOnly {
-                    Button("添加", systemImage: "plus") { editing = nil; editor = true }
-                    Button("编辑", systemImage: "pencil") {
-                        editing = portfolio.first { $0.id == selection }
-                        editor = editing != nil
-                    }
-                    .disabled(selection == nil)
-                    Button("移除", systemImage: "trash") {
-                        save(portfolio.filter { $0.id != selection })
-                        selection = nil
-                    }
-                    .disabled(selection == nil)
+                        Button("添加", systemImage: "plus") { editing = nil; editor = true }
+                        Button("编辑", systemImage: "pencil") {
+                            editing = portfolio.first { $0.id == selection }
+                            editor = editing != nil
+                        }
+                        .disabled(selection == nil)
+                        Button("移除", systemImage: "trash") {
+                            save(portfolio.filter { $0.id != selection })
+                            selection = nil
+                        }
+                        .disabled(selection == nil)
                     }
                 }
+            }
+        }
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            HStack(spacing: 12) {
+                ForEach(Section.allCases, id: \.self) { item in
+                    Button {
+                        section = item
+                        selection = nil
+                    } label: {
+                        Image(systemName: item.symbol)
+                            .font(.system(size: 17, weight: .semibold))
+                            .frame(width: 48, height: 36)
+                            .background {
+                                if section == item { Capsule().fill(.primary.opacity(0.12)) }
+                            }
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(item.title)
+                    .accessibilityAddTraits(section == item ? .isSelected : [])
+                    .help(item.title)
+                }
+            }
+            .padding(6)
+            .background(.regularMaterial, in: Capsule())
+            .overlay { Capsule().strokeBorder(.primary.opacity(0.12)) }
+            .padding(.bottom, 12)
+        }
+        .toolbar {
+            if section == .overview {
+                Button("刷新行情", systemImage: "arrow.clockwise") {
+                    Task { await refreshQuotes() }
+                }.disabled(loadingQuotes || quoteSymbols.isEmpty)
             }
         }
         .sheet(isPresented: $editor) {
