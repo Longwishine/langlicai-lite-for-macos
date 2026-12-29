@@ -36,6 +36,20 @@ struct OverviewView: View {
                         Label(hidesAmounts ? "显示金额" : "隐藏金额", systemImage: hidesAmounts ? "eye.slash" : "eye")
                     }
                 }
+                TimelineView(.periodic(from: .now, by: 60)) { context in
+                    HStack(spacing: 12) {
+                        ForEach(Currency.allCases, id: \.self) { currency in
+                            let session = MarketCalendar(currency: currency).session(at: context.date)
+                            HStack {
+                                Text(currency.rawValue).font(.caption.monospaced())
+                                Spacer()
+                                Text(session.rawValue).font(.caption.weight(.medium))
+                            }
+                            .padding(10)
+                            .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 10))
+                        }
+                    }
+                }
                 ForEach(Currency.allCases, id: \.self) { currency in
                     let summary = Summary(currency: currency, ledger: ledger, quotes: quotes)
                     if ledger.cash[currency] != nil || summary.positionCount != 0 {

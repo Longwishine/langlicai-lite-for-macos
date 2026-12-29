@@ -65,18 +65,16 @@ enum TencentQuotes {
     }
 
     private static func parse(_ payload: String, codes: [String: String], now: Date) -> [String: MarketQuote] {
-        let dateFormats: [Currency: (String, String)] = [
-            .USD: ("yyyy-MM-dd HH:mm:ss", "America/New_York"),
-            .HKD: ("yyyy/MM/dd HH:mm:ss", "Asia/Hong_Kong"),
-            .CNY: ("yyyyMMddHHmmss", "Asia/Shanghai")
+        let dateFormats: [Currency: String] = [
+            .USD: "yyyy-MM-dd HH:mm:ss", .HKD: "yyyy/MM/dd HH:mm:ss", .CNY: "yyyyMMddHHmmss"
         ]
-        let formatters = dateFormats.mapValues { format, zone in
+        let formatters = Dictionary(uniqueKeysWithValues: dateFormats.map { currency, format in
             let formatter = DateFormatter()
             formatter.locale = Locale(identifier: "en_US_POSIX")
-            formatter.timeZone = TimeZone(identifier: zone)
+            formatter.timeZone = TimeZone(identifier: MarketCalendar.zone(for: currency))
             formatter.dateFormat = format
-            return formatter
-        }
+            return (currency, formatter)
+        })
         let posix = Locale(identifier: "en_US_POSIX")
         var quotes: [String: MarketQuote] = [:]
         for line in payload.split(whereSeparator: \.isNewline) {
