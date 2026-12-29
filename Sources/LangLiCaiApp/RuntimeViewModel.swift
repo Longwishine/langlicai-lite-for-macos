@@ -173,8 +173,8 @@ final class RuntimeViewModel: ObservableObject {
                 do {
                     try await HotUpdateEngine.ensureInAppHotUpdatePermission(
                         adbPath: adbPath,
-                        package: config.targetPackage,
-                        serial: serial
+                        serial: serial,
+                        package: config.targetPackage
                     )
                     inAppHotUpdateAuthorized = true
                     appendLog("[HotUpdate] 已预授权 REQUEST_INSTALL_PACKAGES (.llpatch 就绪)")
@@ -187,8 +187,8 @@ final class RuntimeViewModel: ObservableObject {
             // 查询沙箱内已安装版本
             installedVersion = try? await HotUpdateEngine.queryInstalledVersion(
                 adbPath: adbPath,
-                package: config.targetPackage,
-                serial: serial
+                serial: serial,
+                package: config.targetPackage
             )
             if let installedVersion {
                 appendLog("[HotUpdate] 沙箱内应用版本: \(installedVersion.versionName) (\(installedVersion.versionCode))")
