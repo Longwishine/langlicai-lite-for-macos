@@ -279,7 +279,7 @@ struct StockShareArtwork: View {
     }
 }
 
-private struct WatchlistMasthead: View {
+struct WatchlistMasthead: View {
     let origin: StockShareOrigin
     let palette: LitePalette
 

@@ -78,6 +78,7 @@ struct GlobalMarketView: View {
     @State private var favoritesOnly = false
     @State private var error: String?
     @State private var loading = false
+    @State private var sharing = false
 
     private var snapshot: GlobalSnapshot? { try? JSONDecoder().decode(GlobalSnapshot.self, from: stored) }
     private var favorites: Set<String> {
@@ -111,6 +112,7 @@ struct GlobalMarketView: View {
                 Toggle("按涨跌排序", isOn: $sortChange)
                 Toggle("仅收藏", isOn: $favoritesOnly)
                 Spacer()
+                Button("分享", systemImage: "square.and.arrow.up") { sharing = true }.disabled(rows.isEmpty)
                 Button("刷新", systemImage: "arrow.clockwise") { Task { await refresh() } }
                     .disabled(loading)
             }
@@ -151,6 +153,14 @@ struct GlobalMarketView: View {
             }
         }
         .padding(24)
+        .sheet(isPresented: $sharing) {
+            let exported = rows.map {
+                WatchlistExportRow(id: $0.id, name: $0.name, change: $0.change.map { $0 / 100 },
+                                   value: $0.value.formatted(), held: false)
+            }
+            WatchlistExportView(origin: .market, rows: exported,
+                                subtitle: (region?.title ?? "全部地区") + " · 最近行情")
+        }
         .task {
             if snapshot == nil { await refresh() }
         }

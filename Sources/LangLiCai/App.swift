@@ -83,6 +83,7 @@ struct PortfolioView: View {
     @State private var loadingQuotes = false
     @State private var history: HistorySelection?
     @State private var showsHoldingsShare = false
+    @State private var showsPicksShare = false
     @State private var stockShare: StockShare?
     @State private var showMissingShare = false
 
@@ -98,12 +99,12 @@ struct PortfolioView: View {
             switch self {
             case .overview: return "总览"
             case .picks: return "自选"
-            case .holdings: return "持仓"
-            case .markets: return "环球市场"
-            case .heatmap: return "美股热力图"
-            case .news: return "财经快讯"
+            case .holdings: return "明细"
+            case .markets: return "市场"
+            case .heatmap: return "热力图"
+            case .news: return "市场消息"
             case .advisor: return "我的理财师"
-            case .ledger: return "账本"
+            case .ledger: return "数据"
             }
         }
 
@@ -116,8 +117,18 @@ struct PortfolioView: View {
             case .heatmap: return "square.grid.3x3.topleft.filled"
             case .news: return "newspaper"
             case .advisor: return "message.badge.waveform"
-            case .ledger: return "list.bullet.rectangle"
+            case .ledger: return "slider.horizontal.3"
             }
+        }
+    }
+
+    private var dockSections: [Section] { [.overview, .holdings, .markets, .heatmap, .news, .ledger] }
+
+    private var activeDockSection: Section {
+        switch section {
+        case .picks: return .overview
+        case .advisor: return .ledger
+        default: return section
         }
     }
 
@@ -151,6 +162,21 @@ struct PortfolioView: View {
                            amount: (ledger.cash[currency] ?? 0) + marks.reduce(0) { $0 + $1.value })
         }
         if let data = try? JSONEncoder().encode(updated), data != trendData { trendData = data }
+    }
+
+    private func sharePickRows() -> [WatchlistExportRow] {
+        let visible = displayedQuotes
+        return portfolio.map { pick in
+            let symbol = Currency.normalize(pick.symbol)
+            let held = ledgerStore.ledger?.positions[symbol]
+            let quote = visible[symbol]
+            let basis = held.map { $0.cost / $0.shares } ?? pick.addedPrice
+            let change = quote.flatMap { item in
+                basis.flatMap { $0 > 0 ? (item.price - $0) / $0 : nil }
+            }
+            return WatchlistExportRow(id: symbol, name: quote?.name, change: change, value: quote?.price.formatted(),
+                                      held: held != nil)
+        }
     }
 
     private func shareStock(_ rawSymbol: String, from origin: StockShareOrigin) {
@@ -192,7 +218,23 @@ struct PortfolioView: View {
         return (try? JSONDecoder().decode([Security].self, from: stored)) ?? []
     }
 
-    var body: some View {
+    private var dock: some View {
+        HStack(spacing: 4) {
+            ForEach(dockSections, id: \.self) { item in
+                LiteDockButton(icon: item.symbol, title: item.title, isSelected: activeDockSection == item) {
+                    section = item
+                    selection = nil
+                }
+            }
+        }
+        .padding(6)
+        .background(.regularMaterial, in: Capsule())
+        .overlay { Capsule().strokeBorder(LitePalette(scheme).stroke) }
+        .shadow(color: .black.opacity(scheme == .dark ? 0.22 : 0.09), radius: 14, y: 6)
+        .padding(.bottom, 14)
+    }
+
+    private var content: some View {
         Group {
             switch section {
             case .overview:
@@ -215,83 +257,68 @@ struct PortfolioView: View {
             case .ledger:
                 LedgerView(store: ledgerStore)
             case .picks, .holdings:
-                let rows = holdingsOnly ? portfolio.filter { $0.quantity > 0 } : portfolio
-                VStack(alignment: .leading) {
-                    Text(holdingsOnly ? "我的持仓" : "我的自选")
-                        .liteHeading()
-                    Text(quoteStatus ?? "腾讯盘中快照 · 以报价时间为准")
-                        .foregroundStyle(.secondary)
-                    if holdingsOnly {
-                        HoldingsView(positions: positions, quotes: displayedQuotes, showHistory: {
-                            history = HistorySelection(symbol: $0)
-                        }, shareHolding: {
-                            shareStock($0, from: .holdings)
-                        })
-                        if !rows.isEmpty {
-                            DisclosureGroup("旧版手动持仓") {
-                                ForEach(rows) { row in
-                                    Text("\(row.symbol) · \(row.quantity.formatted()) 股")
-                                }
-                            }
-                        }
-                    } else if rows.isEmpty {
-                        ContentUnavailableView("暂无证券", systemImage: "chart.line.uptrend.xyaxis",
-                                               description: Text("使用工具栏添加证券。"))
-                    } else {
-                        Table(rows, selection: $selection) {
-                            TableColumn("代码") { row in
-                                Button(row.symbol) { history = HistorySelection(symbol: row.symbol) }
-                                    .buttonStyle(.link)
-                            }
-                            TableColumn("加入日期") { Text($0.added, style: .date) }
-                            TableColumn("现价") { row in
-                                Text((displayedQuotes[Currency.normalize(row.symbol)]?.price ?? row.price)?.formatted() ?? "—")
-                            }
-                            TableColumn("盘中涨跌") { row in
-                                Text(displayedQuotes[Currency.normalize(row.symbol)]?.change?.formatted(.percent.precision(.fractionLength(2))) ?? "—")
-                            }
-                            TableColumn("分享") { row in
-                                Button { shareStock(row.symbol, from: .picks) } label: {
-                                    Image(systemName: "square.and.arrow.up")
-                                }
-                                .buttonStyle(.plain)
-                                .disabled(displayedQuotes[Currency.normalize(row.symbol)] == nil)
-                                .accessibilityLabel("分享 " + row.symbol + " 自选")
-                            }.width(45)
-                            TableColumn("报价时间") { row in
-                                if let quote = displayedQuotes[Currency.normalize(row.symbol)] {
-                                    Text(quote.sessionLabel + " · " + quote.timestamp.formatted(.dateTime.month().day().hour().minute()))
-                                } else {
-                                    Text(row.price == nil ? "—" : "手动")
-                                }
-                            }
-                        }
-                    }
-                }
-                .padding()
-                .toolbar {
-                    Button("刷新行情", systemImage: "arrow.clockwise") {
-                        Task { await refreshQuotes() }
-                    }.disabled(loadingQuotes || quoteSymbols.isEmpty)
-                    if holdingsOnly {
-                        Button("分享持仓", systemImage: "square.and.arrow.up") { showsHoldingsShare = true }
-                            .disabled(positions.isEmpty)
-                    } else {
-                        Button("添加", systemImage: "plus") { editing = nil; editor = true }
-                        Button("编辑", systemImage: "pencil") {
-                            editing = portfolio.first { $0.id == selection }
-                            editor = editing != nil
-                        }
-                        .disabled(selection == nil)
-                        Button("移除", systemImage: "trash") {
-                            save(portfolio.filter { $0.id != selection })
-                            selection = nil
-                        }
-                        .disabled(selection == nil)
-                    }
-                }
+                portfolioList
             }
         }
+    }
+
+    private var portfolioList: some View {
+        let rows = holdingsOnly ? portfolio.filter { $0.quantity > 0 } : portfolio
+        VStack(alignment: .leading) {
+            Text(holdingsOnly ? "我的持仓" : "我的自选")
+                .liteHeading()
+            Text(quoteStatus ?? "腾讯盘中快照 · 以报价时间为准")
+                .foregroundStyle(.secondary)
+            if holdingsOnly {
+                HoldingsView(positions: positions, quotes: displayedQuotes, showHistory: {
+                    history = HistorySelection(symbol: $0)
+                }, shareHolding: {
+                    shareStock($0, from: .holdings)
+                })
+                if !rows.isEmpty {
+                    DisclosureGroup("旧版手动持仓") {
+                        ForEach(rows) { row in
+                            Text("\(row.symbol) · \(row.quantity.formatted()) 股")
+                        }
+                    }
+                }
+            } else if rows.isEmpty {
+                ContentUnavailableView("暂无证券", systemImage: "chart.line.uptrend.xyaxis",
+                                       description: Text("使用工具栏添加证券。"))
+            } else {
+                PicksTable(rows: rows, quotes: displayedQuotes, selection: $selection,
+                           showHistory: { history = HistorySelection(symbol: $0) },
+                           share: { shareStock($0, from: .picks) })
+            }
+        }
+        .padding()
+        .toolbar {
+            Button("刷新行情", systemImage: "arrow.clockwise") {
+                Task { await refreshQuotes() }
+            }.disabled(loadingQuotes || quoteSymbols.isEmpty)
+            if holdingsOnly {
+                Button("分享持仓", systemImage: "square.and.arrow.up") { showsHoldingsShare = true }
+                    .disabled(positions.isEmpty)
+            } else {
+                Button("分享自选", systemImage: "square.and.arrow.up") { showsPicksShare = true }
+                    .disabled(portfolio.isEmpty)
+                Button("添加", systemImage: "plus") { editing = nil; editor = true }
+                Button("编辑", systemImage: "pencil") {
+                    editing = portfolio.first { $0.id == selection }
+                    editor = editing != nil
+                }
+                .disabled(selection == nil)
+                Button("移除", systemImage: "trash") {
+                    save(portfolio.filter { $0.id != selection })
+                    selection = nil
+                }
+                .disabled(selection == nil)
+            }
+        }
+    }
+
+    var body: some View {
+        content
         .task(id: quoteSymbols) {
             while !Task.isCancelled && !quoteSymbols.isEmpty {
                 await refreshQuotes()
@@ -300,24 +327,22 @@ struct PortfolioView: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .safeAreaInset(edge: .bottom, spacing: 12) {
-            HStack(spacing: 4) {
-                ForEach(Section.allCases, id: \.self) { item in
-                    LiteDockButton(icon: item.symbol, title: item.title, isSelected: section == item) {
-                        section = item
-                        selection = nil
-                    }
-                }
-            }
-            .padding(6)
-            .background(.regularMaterial, in: Capsule())
-            .overlay { Capsule().strokeBorder(LitePalette(scheme).stroke) }
-            .shadow(color: .black.opacity(scheme == .dark ? 0.22 : 0.09), radius: 14, y: 6)
-            .padding(.bottom, 14)
-        }
+        .safeAreaInset(edge: .bottom, spacing: 12) { dock }
         .background(LitePalette(scheme).window.ignoresSafeArea())
         .tint(LitePalette(scheme).ink)
         .toolbar {
+            if activeDockSection == .overview {
+                Picker("总览", selection: $section) {
+                    Text("资产").tag(Section.overview)
+                    Text("MyPicks").tag(Section.picks)
+                }.pickerStyle(.segmented)
+            }
+            if activeDockSection == .ledger {
+                Picker("数据", selection: $section) {
+                    Text("账本").tag(Section.ledger)
+                    Text("理财师").tag(Section.advisor)
+                }.pickerStyle(.segmented)
+            }
             if section == .overview || section == .holdings || section == .picks {
                 Toggle("智能时段", isOn: $smartSession)
                     .onChange(of: smartSession) {
@@ -335,6 +360,9 @@ struct PortfolioView: View {
             Button("好", role: .cancel) {}
         } message: {
             Text("刷新行情后再试。")
+        }
+        .sheet(isPresented: $showsPicksShare) {
+            WatchlistExportView(origin: .picks, rows: sharePickRows(), subtitle: "加入或开仓至今 · 等权统计")
         }
         .sheet(isPresented: $showsHoldingsShare) {
             HoldingsShare(positions: positions, quotes: quotes)

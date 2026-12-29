@@ -89,3 +89,33 @@ struct LiteMark: View {
         })
     }
 }
+struct LiteDockButton: View {
+    let icon: String
+    let title: String
+    let isSelected: Bool
+    let action: () -> Void
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var hovering = false
+
+    var body: some View {
+        let palette = LitePalette(scheme)
+        Button(action: action) {
+            Image(systemName: icon)
+                .font(.system(size: 16, weight: isSelected ? .semibold : .medium))
+                .foregroundStyle(isSelected || hovering ? palette.ink : palette.muted)
+                .frame(width: 44, height: 35)
+                .background {
+                    Capsule().fill(palette.ink.opacity(isSelected ? 0.12 : hovering ? 0.06 : 0))
+                }
+                .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering = $0 }
+        .animation(reduceMotion ? nil : .snappy(duration: 0.22), value: hovering)
+        .animation(reduceMotion ? nil : .snappy(duration: 0.22), value: isSelected)
+        .accessibilityLabel(title)
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
+        .help(title)
+    }
+}

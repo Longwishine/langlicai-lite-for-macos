@@ -19,3 +19,9 @@
 | Lite 视觉与无障碍 | 待实现 | 与 Android 截图逐页对照并验证 Mac 键盘、窗口缩放和深浅主题 |
 
 开发期 GitHub Actions 只运行测试和编译。通过编译无法替代功能和真实环境验收。
+
+## Android 源码对照
+
+- `MainActivity.tabTitles` 定义总览、明细、市场、热力图、市场消息、数据六个底栏入口。MyPicks 属于总览，理财师和账本从数据进入。Mac 用顶栏分段切换保留相同的归属。
+- `WatchlistShare.showSingle` 固定传入 MyPicks 标签，`HoldingShareArtwork.render` 的单股调用使用 MyHoldings，`MarketShare` 使用 MarketIndex。同一标的的持仓状态不会改变入口来源。
+- `MainActivity.buildWatchlistPickCard` 和 `WatchlistStore.positionOpenTimes` 规定自选卡的收益口径。已持仓用当前持仓均价和本轮开仓时间，未持仓用加入价格和日期，缺少参考价时退到可用时段涨跌。单股分享按 `StockReturnArt` 使用 1080 × 1920、品牌页首、中段徽章与轨迹、底部入口标识。
