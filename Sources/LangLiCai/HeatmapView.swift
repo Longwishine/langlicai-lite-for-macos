@@ -1,3 +1,4 @@
+import LedgerCore
 import SwiftUI
 
 private struct HeatmapStock: Identifiable {
@@ -34,10 +35,19 @@ struct HeatmapView: View {
     @State private var loading = false
     @State private var highlight = false
     @State private var turnover = false
+    @State private var showsIndividuals = true
+    @State private var grouping = Grouping.secondary
+
+    private enum Grouping: String, CaseIterable {
+        case primary = "一级行业"
+        case secondary = "二级行业"
+        case flat = "不分行业"
+    }
 
     private struct Route: Equatable {
         let id: String
         let title: String
+        let depth: Int
     }
 
     private struct Tile {
@@ -47,6 +57,8 @@ struct HeatmapView: View {
         let weight: Double
         let change: Double?
         let highlighted: Bool
+        var children: [Tile] = []
+        var depth: Int = 0
     }
 
     private struct Placement {
@@ -60,8 +72,14 @@ struct HeatmapView: View {
             HStack {
                 Text("美股热力图").liteHeading()
                 Spacer()
+                if route.isEmpty {
+                    Picker("行业", selection: $grouping) {
+                        ForEach(Grouping.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                    }.fixedSize()
+                }
                 Toggle("高亮自选", isOn: $highlight)
                 Toggle("成交额", isOn: $turnover)
+                Toggle("个股", isOn: $showsIndividuals)
                 Button("刷新", systemImage: "arrow.clockwise") { Task { await refresh() } }.disabled(loading)
             }
             HStack {
@@ -82,35 +100,10 @@ struct HeatmapView: View {
                     let placements = layout(tiles[...], in: rect)
                     Canvas { context, _ in
                         for item in placements {
-                            let tile = item.tile
-                            let cell = item.rect.insetBy(dx: 1, dy: 1)
-                            guard cell.width > 0, cell.height > 0 else { continue }
-                            let color = tile.change.map { value in
-                                (value >= 0 ? Color.green : Color.red)
-                                    .opacity(0.26 + min(abs(value) * 14, 0.65))
-                            } ?? .gray.opacity(0.36)
-                            context.fill(Path(cell), with: .color(color))
-                            if highlight && tile.highlighted {
-                                context.stroke(Path(cell.insetBy(dx: 1, dy: 1)),
-                                               with: .color(.white.opacity(0.85)), lineWidth: 1.5)
-                            }
-                            let iconSize = min(27, min(cell.width * 0.45, cell.height * 0.38))
-                            let icon = iconSize >= 12 ? tile.stock.flatMap { HeatmapArtwork.icon(for: $0.id) } : nil
-                            if let icon {
-                                let origin = CGPoint(x: cell.midX - iconSize / 2,
-                                                     y: cell.midY - iconSize / 2 - (cell.height > 44 ? 12 : 0))
-                                HeatmapArtwork.draw(icon, in: CGRect(origin: origin,
-                                                    size: CGSize(width: iconSize, height: iconSize)), context: context)
-                            }
-                            if cell.width > 42, cell.height > 22, icon == nil || cell.height > 44 {
-                                let offset: CGFloat = icon == nil ? (cell.height > 44 ? -7 : 0) : 12
-                                context.draw(Text(tile.title).font(.system(size: min(16, cell.width / 8), weight: .semibold))
-                                    .foregroundColor(.white), at: CGPoint(x: cell.midX, y: cell.midY + offset))
-                                if cell.width > 58, cell.height > (icon == nil ? 44 : 64) {
-                                    let change = tile.change?.formatted(.percent.precision(.fractionLength(2))) ?? "—"
-                                    context.draw(Text(change).font(.caption.monospacedDigit()).foregroundColor(.white),
-                                                 at: CGPoint(x: cell.midX, y: cell.midY + (icon == nil ? 11 : 27)))
-                                }
+                            if showsIndividuals, !item.tile.children.isEmpty, item.rect.width >= 40, item.rect.height >= 34 {
+                                drawGroup(item, context: context)
+                            } else {
+                                drawCell(item, context: context)
                             }
                         }
                     }
@@ -134,6 +127,54 @@ struct HeatmapView: View {
         }
     }
 
+    private func drawGroup(_ item: Placement, context: GraphicsContext) {
+        let cell = item.rect.insetBy(dx: 1, dy: 1)
+        context.fill(Path(cell), with: .color(.white.opacity(0.075)))
+        let trim = cell.divided(atDistance: 15, from: .minYEdge)
+        var header = context
+        header.clip(to: Path(trim.slice))
+        header.draw(Text(item.tile.title).font(.system(size: 10, weight: .semibold)).foregroundColor(.white),
+                    at: CGPoint(x: trim.slice.minX + 4, y: trim.slice.midY), anchor: .leading)
+        for child in layout(item.tile.children[...], in: trim.remainder) {
+            drawCell(child, context: context)
+        }
+    }
+
+    private func drawCell(_ item: Placement, context: GraphicsContext) {
+        let tile = item.tile
+        let cell = item.rect.insetBy(dx: 0.7, dy: 0.7)
+        guard cell.width > 0, cell.height > 0 else { return }
+        let color = tile.change.map { value in
+            (value >= 0 ? Color.green : Color.red).opacity(0.26 + min(abs(value) * 14, 0.65))
+        } ?? .gray.opacity(0.36)
+        context.fill(Path(cell), with: .color(color))
+        if highlight && tile.highlighted {
+            context.stroke(Path(cell.insetBy(dx: 1, dy: 1)), with: .color(.white.opacity(0.85)), lineWidth: 1.5)
+        }
+        let iconSize = min(27, min(cell.width * 0.46, cell.height * 0.42))
+        let icon = iconSize >= 12 ? tile.stock.flatMap { HeatmapArtwork.icon(for: $0.id) } : nil
+        let hasTitle = cell.width > 36 && cell.height > 22 && (icon == nil || cell.height > 39)
+        let hasChange = cell.width > 53 && cell.height > (icon == nil ? 42 : 60)
+        var content = context
+        content.clip(to: Path(cell))
+        if let icon {
+            let lift: CGFloat = hasChange ? 14 : hasTitle ? 7 : 0
+            let logo = CGRect(x: cell.midX - iconSize / 2, y: cell.midY - iconSize / 2 - lift,
+                              width: iconSize, height: iconSize)
+            HeatmapArtwork.draw(icon, in: logo, context: content)
+        }
+        if hasTitle {
+            let offset: CGFloat = icon == nil ? (hasChange ? -7 : 0) : (hasChange ? 7 : 11)
+            content.draw(Text(tile.title).font(.system(size: min(16, cell.width / 7), weight: .semibold))
+                .foregroundColor(.white), at: CGPoint(x: cell.midX, y: cell.midY + offset))
+        }
+        if hasChange {
+            let change = tile.change?.formatted(.percent.precision(.fractionLength(2))) ?? "—"
+            content.draw(Text(change).font(.caption.monospacedDigit()).foregroundColor(.white),
+                         at: CGPoint(x: cell.midX, y: cell.midY + (icon == nil ? 10 : 22)))
+        }
+    }
+
     private func refresh() async {
         guard !catalog.isEmpty, !loading else { return }
         loading = true
@@ -149,7 +190,7 @@ struct HeatmapView: View {
     }
 
     private func currentTiles() -> [Tile] {
-        let level = route.count
+        let level = route.last?.depth ?? (grouping == .secondary ? 1 : 0)
         let selected = catalog.filter { stock in
             guard let current = route.last else { return true }
             switch level {
@@ -159,13 +200,9 @@ struct HeatmapView: View {
             }
         }
         let known = selected.compactMap(weight)
-        let unknown = known.min().map { max(1, $0 / 5) } ?? 1
-        if level >= 3 {
-            return selected.map { stock in
-                Tile(id: stock.id, title: stock.id, stock: stock, weight: weight(stock) ?? unknown,
-                     change: quotes[stock.id]?.change.map { NSDecimalNumber(decimal: $0).doubleValue },
-                     highlighted: picks.contains(stock.id))
-            }.sorted(by: larger)
+        let unknown = known.min().map { $0 / 4 } ?? 1
+        if level >= 3 || (route.isEmpty && grouping == .flat) {
+            return stockTiles(selected, unknown: unknown)
         }
         let grouped = Dictionary(grouping: selected) { stock in
             switch level {
@@ -191,7 +228,16 @@ struct HeatmapView: View {
             }
             return Tile(id: id, title: title, stock: nil, weight: total,
                         change: measured > 0 ? changeSum / measured : nil,
-                        highlighted: stocks.contains { picks.contains($0.id) })
+                        highlighted: stocks.contains { picks.contains($0.id) },
+                        children: stockTiles(stocks, unknown: unknown), depth: level + 1)
+        }.sorted(by: larger)
+    }
+
+    private func stockTiles(_ stocks: [HeatmapStock], unknown: Double) -> [Tile] {
+        stocks.map { stock in
+            Tile(id: stock.id, title: stock.id, stock: stock, weight: weight(stock) ?? unknown,
+                 change: quotes[stock.id]?.change.map { NSDecimalNumber(decimal: $0).doubleValue },
+                 highlighted: picks.contains(stock.id))
         }.sorted(by: larger)
     }
 
@@ -210,22 +256,12 @@ struct HeatmapView: View {
 
     private func open(_ tile: Tile) {
         if let stock = tile.stock { showHistory(stock.id) }
-        else { route.append(Route(id: tile.id, title: tile.title)) }
+        else { route.append(Route(id: tile.id, title: tile.title, depth: tile.depth)) }
     }
 
     private func layout(_ tiles: ArraySlice<Tile>, in rect: CGRect) -> [Placement] {
-        guard let first = tiles.first else { return [] }
-        guard tiles.count > 1 else { return [Placement(tile: first, rect: rect)] }
-        let total = tiles.reduce(0) { $0 + $1.weight }
-        var left = first.weight
-        var split = tiles.index(after: tiles.startIndex)
-        while split < tiles.index(before: tiles.endIndex), left + tiles[split].weight / 2 < total / 2 {
-            left += tiles[split].weight
-            split = tiles.index(after: split)
+        zip(tiles, Treemap.layout(tiles.map(\.weight), in: rect)).map {
+            Placement(tile: $0.0, rect: $0.1)
         }
-        let fraction = left / total
-        let division = rect.divided(atDistance: (rect.width >= rect.height ? rect.width : rect.height) * fraction,
-                                    from: rect.width >= rect.height ? .minXEdge : .minYEdge)
-        return layout(tiles[..<split], in: division.slice) + layout(tiles[split...], in: division.remainder)
     }
 }

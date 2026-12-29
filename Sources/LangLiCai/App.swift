@@ -264,7 +264,7 @@ struct PortfolioView: View {
 
     private var portfolioList: some View {
         let rows = holdingsOnly ? portfolio.filter { $0.quantity > 0 } : portfolio
-        VStack(alignment: .leading) {
+        return VStack(alignment: .leading) {
             Text(holdingsOnly ? "我的持仓" : "我的自选")
                 .liteHeading()
             Text(quoteStatus ?? "腾讯盘中快照 · 以报价时间为准")
