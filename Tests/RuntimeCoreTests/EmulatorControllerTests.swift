@@ -104,4 +104,92 @@ final class EmulatorControllerTests: XCTestCase {
             ["emulator-5554", "emulator-5558"]
         )
     }
+
+    func testAndroid14VirtualDisplayRootMainActivityLightAndDarkBlockBack() {
+        for activity in ["MainActivityLight", "MainActivityDark"] {
+            let dump = """
+            Display: mDisplayId=0
+              mCurrentFocus=null
+              mFocusedApp=null
+            Display: mDisplayId=6
+              mCurrentFocus=Window{1111111 u0 com.langlicai.portfolio/com.langlicai.portfolio.\(activity)}
+              mFocusedApp=ActivityRecord{aaaa u0 com.langlicai.portfolio/.\(activity) t12}
+            ---WINDOWS---
+            WINDOW MANAGER WINDOWS (dumpsys window windows)
+              mTopFocusedDisplayId=6
+              Window #0 Window{1111111 u0 com.langlicai.portfolio/com.langlicai.portfolio.\(activity)}:
+                mDisplayId=6
+                mViewVisibility=0x0 mHasSurface=true isOnScreen=true isVisible=true
+                mAttrs={(0,0)(fillxfill) sim={adjust=resize} ty=BASE_APPLICATION fmt=OPAQUE}
+              Window #1 Window{9999999 u0 com.android.launcher3/com.android.launcher3.Launcher}:
+                mDisplayId=0
+                mViewVisibility=0x0 mHasSurface=true isOnScreen=true isVisible=true
+                mAttrs={(0,0)(fillxfill) ty=BASE_APPLICATION}
+            """
+            let decision = EmulatorController.evaluateBackSafety(dumpsysWindowOutput: dump)
+            XCTAssertFalse(decision.allow, "\(activity) root should block Back")
+            XCTAssertEqual(decision.targetDisplayId, 6)
+            XCTAssertTrue(EmulatorController.isTargetPackageFocusedOrVisible(dumpsysOutput: dump))
+        }
+    }
+
+    func testAndroid14VirtualDisplayModalApplicationWindowAllowsBack() {
+        let modalDump = """
+        Display: mDisplayId=0
+          mCurrentFocus=null
+        Display: mDisplayId=6
+          mCurrentFocus=Window{2222222 u0 com.langlicai.portfolio/com.langlicai.portfolio.MainActivityLight}
+          mFocusedApp=ActivityRecord{aaaa u0 com.langlicai.portfolio/.MainActivityLight t12}
+        ---WINDOWS---
+        WINDOW MANAGER WINDOWS (dumpsys window windows)
+          mTopFocusedDisplayId=6
+          Window #0 Window{2222222 u0 com.langlicai.portfolio/com.langlicai.portfolio.MainActivityLight}:
+            mDisplayId=6
+            mViewVisibility=0x0 mHasSurface=true isOnScreen=true isVisible=true
+            mAttrs={(0,0)(fillxfill) ty=APPLICATION fmt=TRANSLUCENT}
+          Window #1 Window{1111111 u0 com.langlicai.portfolio/com.langlicai.portfolio.MainActivityLight}:
+            mDisplayId=6
+            mViewVisibility=0x0 mHasSurface=true isOnScreen=true isVisible=true
+            mAttrs={(0,0)(fillxfill) ty=BASE_APPLICATION fmt=OPAQUE}
+        """
+        let decision = EmulatorController.evaluateBackSafety(dumpsysWindowOutput: modalDump)
+        XCTAssertTrue(decision.allow)
+        XCTAssertEqual(decision.targetDisplayId, 6)
+    }
+
+    func testMissingFocusOrLauncherFocusFailsClosed() {
+        // dumpsys window windows 缺少 mCurrentFocus= 时必须 fail-closed
+        let windowsOnlyNoFocus = """
+        WINDOW MANAGER WINDOWS (dumpsys window windows)
+          mTopFocusedDisplayId=6
+          Window #0 Window{1111111 u0 com.langlicai.portfolio/com.langlicai.portfolio.MainActivityLight}:
+            mDisplayId=6
+            mViewVisibility=0x0 mHasSurface=true isOnScreen=true isVisible=true
+            mAttrs={(0,0)(fillxfill) ty=BASE_APPLICATION}
+        """
+        XCTAssertFalse(EmulatorController.shouldAllowBack(dumpsysWindowOutput: windowsOnlyNoFocus))
+
+        // Display 6 焦点为 null 时必须 fail-closed
+        let nullFocusDump = """
+        Display: mDisplayId=6
+          mCurrentFocus=null
+        ---WINDOWS---
+          mTopFocusedDisplayId=6
+        """
+        XCTAssertFalse(EmulatorController.shouldAllowBack(dumpsysWindowOutput: nullFocusDump))
+
+        // Launcher 桌面时必须拦截，且 isTargetPackageFocusedOrVisible 为 false
+        let launcherDump = """
+        Display: mDisplayId=6
+          mCurrentFocus=Window{9999 u0 com.android.launcher3/com.android.launcher3.Launcher}
+        ---WINDOWS---
+          mTopFocusedDisplayId=6
+          Window #0 Window{9999 u0 com.android.launcher3/com.android.launcher3.Launcher}:
+            mDisplayId=6
+            mViewVisibility=0x0 mHasSurface=true isOnScreen=true isVisible=true
+            mAttrs={(0,0)(fillxfill) ty=BASE_APPLICATION}
+        """
+        XCTAssertFalse(EmulatorController.shouldAllowBack(dumpsysWindowOutput: launcherDump))
+        XCTAssertFalse(EmulatorController.isTargetPackageFocusedOrVisible(dumpsysOutput: launcherDump))
+    }
 }

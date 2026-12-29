@@ -576,23 +576,54 @@ struct StageView: View {
                     // 主动作区
                     HStack(spacing: 10) {
                         if viewModel.lifecycleState.isActive || viewModel.isEmulatorAlive {
-                            Button {
-                                Task { await viewModel.relaunchScrcpyWindow() }
-                            } label: {
-                                Label(
-                                    viewModel.isReconnectingMirror
-                                        ? "正在重连投屏…"
-                                        : (viewModel.lifecycleState.isMirroringDisconnected ? "重连投屏" : "聚焦 / 重连投屏"),
-                                    systemImage: "macwindow.on.rectangle"
-                                )
-                                .font(.system(size: 12.5, weight: .semibold))
-                                .padding(.horizontal, 14)
-                                .padding(.vertical, 8)
-                                .background(palette.accent, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-                                .foregroundStyle(.white)
+                            if !viewModel.isTargetAPKInstalled {
+                                Button {
+                                    Task { await viewModel.performSilentUpgrade() }
+                                } label: {
+                                    Label(
+                                        viewModel.isUpgrading ? "正在安装 APK…" : "安装最新版 APK",
+                                        systemImage: "arrow.down.circle.fill"
+                                    )
+                                    .font(.system(size: 12.5, weight: .semibold))
+                                    .padding(.horizontal, 14)
+                                    .padding(.vertical, 8)
+                                    .background(palette.accent, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                                    .foregroundStyle(.white)
+                                }
+                                .buttonStyle(.plain)
+                                .disabled(viewModel.isUpgrading)
+
+                                Button {
+                                    Task { await viewModel.installLocalAPK() }
+                                } label: {
+                                    Label("选择本地 APK…", systemImage: "folder")
+                                        .font(.system(size: 12.5, weight: .medium))
+                                        .padding(.horizontal, 12)
+                                        .padding(.vertical, 8)
+                                        .background(palette.raised, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                                        .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(palette.stroke, lineWidth: 1))
+                                }
+                                .buttonStyle(.plain)
+                                .disabled(viewModel.isUpgrading)
+                            } else {
+                                Button {
+                                    Task { await viewModel.relaunchScrcpyWindow() }
+                                } label: {
+                                    Label(
+                                        viewModel.isReconnectingMirror
+                                            ? "正在重连投屏…"
+                                            : (viewModel.lifecycleState.isMirroringDisconnected ? "重连投屏" : "聚焦 / 重连投屏"),
+                                        systemImage: "macwindow.on.rectangle"
+                                    )
+                                    .font(.system(size: 12.5, weight: .semibold))
+                                    .padding(.horizontal, 14)
+                                    .padding(.vertical, 8)
+                                    .background(palette.accent, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                                    .foregroundStyle(.white)
+                                }
+                                .buttonStyle(.plain)
+                                .disabled(viewModel.isReconnectingMirror)
                             }
-                            .buttonStyle(.plain)
-                            .disabled(viewModel.isReconnectingMirror)
 
                             Button {
                                 Task { await viewModel.captureScreenshot() }

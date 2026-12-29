@@ -43,6 +43,7 @@ final class RuntimeViewModel: ObservableObject {
     @Published var statusMessage: String = "等待启动沙箱"
     @Published var toolchainStatus: ToolchainStatus = ToolchainLocator.detect()
     @Published var isEmulatorAlive: Bool = false
+    @Published var isTargetAPKInstalled: Bool = true
     @Published var mirroringPhase: ScrcpyConnectionPhase = .idle
     @Published var isReconnectingMirror: Bool = false
 
@@ -168,6 +169,21 @@ final class RuntimeViewModel: ObservableObject {
                 appendLog("[Emulator] 检测到已在运行的 AVD (\(reusedSerial))，直接复用，不启动第二个模拟器")
             }
 
+            // 检查目标 APK 是否已安装（缺 APK 时不得报就绪并呈现系统桌面）
+            let pkgInstalled = await emulatorController.isPackageInstalled(
+                adbPath: adbPath,
+                package: config.targetPackage,
+                serial: serial
+            )
+            isTargetAPKInstalled = pkgInstalled
+            guard pkgInstalled else {
+                let msg = "沙箱内尚未安装浪理财Lite (\(config.targetPackage))，请点击「安装最新版 APK」或选择本地 APK 安装到当前 AVD"
+                lifecycleState = .mirrorDisconnected(msg)
+                statusMessage = "未安装浪理财Lite APK"
+                appendLog("[Warning] \(msg)")
+                return
+            }
+
             // 预授权应用内 .llpatch 增量热升级
             if config.hotUpdate.allowInAppOverlayUpdate {
                 do {
@@ -194,8 +210,8 @@ final class RuntimeViewModel: ObservableObject {
                 appendLog("[HotUpdate] 沙箱内应用版本: \(installedVersion.versionName) (\(installedVersion.versionCode))")
             }
 
-            // 启动原生单窗口渲染（仅一个原生 macOS 窗口 + 顶部 Toolbar，VideoToolbox 硬解）
-            statusMessage = "正在连接画面…"
+            // 启动原生单窗口渲染（先绑定渲染视图，再有界等待首帧并确认目标应用已在虚拟屏上）
+            statusMessage = "正在连接画面并等待首帧…"
             do {
                 try await launchNativeDisplayWindow(adbPath: adbPath, scrcpyPath: scrcpyPath)
                 lifecycleState = .running
@@ -229,6 +245,16 @@ final class RuntimeViewModel: ObservableObject {
 
     private func launchNativeDisplayWindow(adbPath: String, scrcpyPath: String) async throws {
         let activeSerial = await emulatorController.activeSerial
+        let pkgInstalled = await emulatorController.isPackageInstalled(
+            adbPath: adbPath,
+            package: config.targetPackage,
+            serial: activeSerial
+        )
+        isTargetAPKInstalled = pkgInstalled
+        guard pkgInstalled else {
+            throw ScrcpyNativeClient.ClientError.firstFrameFailed("沙箱内未安装浪理财Lite (\(config.targetPackage))，无法投屏")
+        }
+
         if let serverPath = toolchainStatus.scrcpyServerPath {
             let serverVersion = toolchainStatus.scrcpyVersion ?? "5.2"
             nativeClient.onPhaseChanged = { [weak self] phase in
@@ -257,6 +283,11 @@ final class RuntimeViewModel: ObservableObject {
                     self.appendLog("[Error] \(msg)")
                 }
             }
+
+            // 1. 先绑定原生渲染窗口与回调，确保首帧到达时立即可显示
+            navHUDController.show(client: nativeClient, viewModel: self)
+
+            // 2. 启动 scrcpy-server 并有界等待当前会话的首个可显示帧
             try await nativeClient.start(
                 adbPath: adbPath,
                 scrcpyServerPath: serverPath,
@@ -269,7 +300,18 @@ final class RuntimeViewModel: ObservableObject {
                     }
                 }
             )
-            navHUDController.show(client: nativeClient, viewModel: self)
+
+            // 3. 确认目标应用已实际显示在投屏虚拟屏上（而非停留在系统桌面）
+            let visible = await emulatorController.verifyTargetPackageVisible(
+                adbPath: adbPath,
+                package: config.targetPackage,
+                serial: activeSerial,
+                timeout: 4.0
+            )
+            guard visible else {
+                await nativeClient.stopAsync()
+                throw ScrcpyNativeClient.ClientError.firstFrameFailed("虚拟屏未检测到浪理财Lite 窗口（当前可能为系统桌面）")
+            }
         } else {
             try await scrcpyController.start(
                 scrcpyPath: scrcpyPath,
@@ -404,8 +446,7 @@ final class RuntimeViewModel: ObservableObject {
         relaunchGeneration &+= 1
         guard !isLiveResizingSandbox else { return }
         isLiveResizingSandbox = true
-        nativeClient.stop()
-        appendLog("[Window] 开始调整窗口尺寸，已冻结画面…")
+        appendLog("[Window] 开始调整窗口尺寸，已冻结画面（保持当前虚拟屏与页面）…")
     }
 
     func endLiveResize(windowSize: CGSize, windowOrigin: CGPoint, backingScale: CGFloat) {
@@ -429,8 +470,11 @@ final class RuntimeViewModel: ObservableObject {
         updated.display.height = pxH
         config = updated
         persistConfig()
-        appendLog("[Window] 调整完成，按最终像素 \(pxW)×\(pxH)/\(updated.display.dpi)dpi 单次重绘…")
-        if isEmulatorAlive || lifecycleState.isActive {
+
+        if nativeClient.resizeDisplay(width: pxW, height: pxH) {
+            appendLog("[Window] 松手已发送 TYPE_RESIZE_DISPLAY(21) -> \(pxW)×\(pxH)/\(updated.display.dpi)dpi（同屏同页无重启）")
+        } else if isEmulatorAlive || lifecycleState.isActive {
+            appendLog("[Window] 调整完成，当前未在运行中，按 \(pxW)×\(pxH)/\(updated.display.dpi)dpi 重连投屏…")
             Task { await relaunchScrcpyWindow() }
         }
     }
@@ -442,6 +486,7 @@ final class RuntimeViewModel: ObservableObject {
         displayHeight: Int,
         dpi: Int
     ) async {
+        let oldDPI = config.display.dpi
         var updated = config
         let clampedW = max(WindowGeometry.minimumWidth, windowWidth)
         let clampedH = max(WindowGeometry.minimumHeight, windowHeight)
@@ -458,7 +503,16 @@ final class RuntimeViewModel: ObservableObject {
         persistConfig()
         navHUDController.resizeWindow(to: NSSize(width: clampedW, height: clampedH))
         appendLog("[Window] 更新独立窗口参数: \(Int(clampedW))×\(Int(clampedH)) · \(updated.display.width)×\(updated.display.height)/\(updated.display.dpi)dpi")
+
+        if updated.display.dpi == oldDPI,
+           nativeClient.resizeDisplay(width: updated.display.width, height: updated.display.height) {
+            appendLog("[Window] PPI 未变化，已通过 TYPE_RESIZE_DISPLAY(21) 原位热调整宽高")
+            return
+        }
         if isEmulatorAlive || lifecycleState.isActive {
+            if updated.display.dpi != oldDPI {
+                appendLog("[Window] PPI 从 \(oldDPI) 变更为 \(updated.display.dpi)（scrcpy 5.2 TYPE_RESIZE_DISPLAY 仅支持宽高），重建显示流以应用新 PPI…")
+            }
             await relaunchScrcpyWindow()
         }
     }
@@ -588,23 +642,88 @@ final class RuntimeViewModel: ObservableObject {
                 )
             }
             guard let release = latestRelease else { return }
+            let serial = await emulatorController.activeSerial
 
-            appendLog("[HotUpdate] 开始宿主静默覆盖升级至 \(release.latest)（保留 SQLite 账本与登录态）…")
+            appendLog("[HotUpdate] 开始安装/升级浪理财Lite 至 \(release.latest)（目标 AVD: \(serial ?? "default")，保留 SQLite 账本与登录态）…")
             try await HotUpdateEngine.performHostSilentUpgrade(
                 adbPath: adbPath,
+                serial: serial,
                 apkURL: release.apkURL,
                 package: config.targetPackage,
                 ensureHotUpdatePermission: config.hotUpdate.allowInAppOverlayUpdate,
                 proxy: config.network.proxyAddress
             )
             inAppHotUpdateAuthorized = config.hotUpdate.allowInAppOverlayUpdate
+            isTargetAPKInstalled = await emulatorController.isPackageInstalled(
+                adbPath: adbPath,
+                package: config.targetPackage,
+                serial: serial
+            )
             installedVersion = try? await HotUpdateEngine.queryInstalledVersion(
                 adbPath: adbPath,
+                serial: serial,
                 package: config.targetPackage
             )
-            appendLog("[HotUpdate] 静默覆盖升级完成！当前版本: \(installedVersion?.versionName ?? release.latest)")
+            appendLog("[HotUpdate] 安装/升级完成！当前版本: \(installedVersion?.versionName ?? release.latest)")
+
+            if isTargetAPKInstalled && isEmulatorAlive && lifecycleState.isMirroringDisconnected {
+                await relaunchScrcpyWindow()
+            }
         } catch {
-            appendLog("[Error] 静默升级失败: \(error.localizedDescription)")
+            appendLog("[Error] 安装/升级失败: \(error.localizedDescription)")
+        }
+    }
+
+    func installLocalAPK() async {
+        guard let adbPath = toolchainStatus.adbPath else { return }
+        guard !isUpgrading else { return }
+
+        let panel = NSOpenPanel()
+        panel.title = "选择浪理财Lite APK 安装到当前 AVD"
+        panel.allowedContentTypes = [.init(filenameExtension: "apk")].compactMap { $0 }
+        panel.allowsMultipleSelection = false
+        panel.canChooseDirectories = false
+        guard panel.runModal() == .OK, let apkURL = panel.url else { return }
+
+        isUpgrading = true
+        defer { isUpgrading = false }
+
+        do {
+            let serial = await emulatorController.activeSerial
+            appendLog("[HotUpdate] 正在安装本地 APK 到目标 AVD (\(serial ?? "default")): \(apkURL.lastPathComponent)…")
+            let args = EmulatorController.adbArguments(
+                serial: serial,
+                command: ["install", "-r", "-d", apkURL.path]
+            )
+            let result = try await ProcessRunner.run(executable: adbPath, arguments: args, timeout: 120)
+            guard result.succeeded else {
+                let detail = result.stderr.isEmpty ? result.stdout : result.stderr
+                throw HotUpdateError.installFailed(detail)
+            }
+            if config.hotUpdate.allowInAppOverlayUpdate {
+                try? await HotUpdateEngine.ensureInAppHotUpdatePermission(
+                    adbPath: adbPath,
+                    serial: serial,
+                    package: config.targetPackage
+                )
+            }
+            isTargetAPKInstalled = await emulatorController.isPackageInstalled(
+                adbPath: adbPath,
+                package: config.targetPackage,
+                serial: serial
+            )
+            installedVersion = try? await HotUpdateEngine.queryInstalledVersion(
+                adbPath: adbPath,
+                serial: serial,
+                package: config.targetPackage
+            )
+            appendLog("[HotUpdate] 本地 APK 安装完成！当前版本: \(installedVersion?.versionName ?? "已安装")")
+
+            if isTargetAPKInstalled && isEmulatorAlive && lifecycleState.isMirroringDisconnected {
+                await relaunchScrcpyWindow()
+            }
+        } catch {
+            appendLog("[Error] 本地 APK 安装失败: \(error.localizedDescription)")
         }
     }
 

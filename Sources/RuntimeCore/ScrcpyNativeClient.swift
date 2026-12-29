@@ -9,6 +9,7 @@ public enum ScrcpyProtocol {
     public static let controlTypeInjectTouchEvent: UInt8 = 2
     public static let controlTypeInjectScrollEvent: UInt8 = 3
     public static let controlTypeStartApp: UInt8 = 16
+    public static let controlTypeResizeDisplay: UInt8 = 21
 
     public static let touchActionDown: UInt8 = 0
     public static let touchActionUp: UInt8 = 1
@@ -94,6 +95,15 @@ public enum ScrcpyProtocol {
         data.append(controlTypeStartApp)
         data.append(UInt8(nameBytes.count))
         data.append(contentsOf: nameBytes)
+        return data
+    }
+
+    /// 编码 TYPE_RESIZE_DISPLAY (5 字节: 1 字节 type=21 + 2 字节大端宽 + 2 字节大端高)
+    public static func encodeResizeDisplay(width: UInt16, height: UInt16) -> Data {
+        var data = Data(capacity: 5)
+        data.append(controlTypeResizeDisplay)
+        appendBigEndian(width, to: &data)
+        appendBigEndian(height, to: &data)
         return data
     }
 
@@ -215,6 +225,8 @@ public final class ScrcpyNativeClient: @unchecked Sendable {
     private var isStopped = false
     private var currentPhase: ScrcpyConnectionPhase = .idle
     private var hasReceivedFirstFrame = false
+    private var firstFrameContinuation: CheckedContinuation<Void, Error>?
+    private var firstFrameGeneration: UInt64 = 0
 
     public private(set) var videoWidth: Int = 1600
     public private(set) var videoHeight: Int = 1200
@@ -303,6 +315,7 @@ public final class ScrcpyNativeClient: @unchecked Sendable {
             "send_dummy_byte=true",
             "send_stream_meta=false",
             "send_frame_meta=true",
+            "flex_display=true",
             "new_display=\(videoWidth)x\(videoHeight)/\(max(120, config.display.dpi))"
         ].joined(separator: " ")
 
@@ -352,8 +365,9 @@ public final class ScrcpyNativeClient: @unchecked Sendable {
             let startAppPacket = ScrcpyProtocol.encodeStartApp(config.targetPackage)
             sendControlPacket(startAppPacket, generation: generation)
 
-            // 6. 开启后台视频流解码读取循环
+            // 6. 开启后台视频流解码读取循环，并有界等待当前会话的首个可显示帧
             startVideoReadLoop(fd: vfd, generation: generation)
+            try await waitForFirstFrame(generation: generation, timeout: 12.0)
         } catch {
             let serverTail = serverOutputBuffer.summary()
             await stopAsync()
@@ -368,6 +382,23 @@ public final class ScrcpyNativeClient: @unchecked Sendable {
             }
             throw error
         }
+    }
+
+    /// 通过 scrcpy 5.2 TYPE_RESIZE_DISPLAY=21 在同一虚拟屏上热调整宽高（不重启服务端与 Activity）
+    @discardableResult
+    public func resizeDisplay(width: Int, height: Int) -> Bool {
+        let evenW = max(640, width % 2 == 0 ? width : width + 1)
+        let evenH = max(640, height % 2 == 0 ? height : height + 1)
+        let snapshot = withStateLock { (controlFD, sessionGeneration, isStopped, currentPhase) }
+        guard !snapshot.2, snapshot.0 >= 0, snapshot.3 == .running else { return false }
+
+        let packet = ScrcpyProtocol.encodeResizeDisplay(
+            width: UInt16(clamping: evenW),
+            height: UInt16(clamping: evenH)
+        )
+        sendControlPacket(packet, generation: snapshot.1)
+        RuntimeLog.info(RuntimeLog.scrcpy, "Sent TYPE_RESIZE_DISPLAY(21): \(evenW)x\(evenH) (gen=\(snapshot.1))")
+        return true
     }
 
     public func sendTouch(
@@ -535,11 +566,14 @@ public final class ScrcpyNativeClient: @unchecked Sendable {
     }
 
     private func invalidateAndTakeResources() -> CleanupResources {
-        withStateLock {
+        let (cleanup, pendingCont) = withStateLock { () -> (CleanupResources, CheckedContinuation<Void, Error>?) in
             sessionGeneration &+= 1
             isStopped = true
             currentPhase = .idle
             hasReceivedFirstFrame = false
+            let cont = firstFrameContinuation
+            firstFrameContinuation = nil
+            firstFrameGeneration = 0
             if videoFD >= 0 {
                 Darwin.shutdown(videoFD, SHUT_RDWR)
                 Darwin.close(videoFD)
@@ -556,7 +590,52 @@ public final class ScrcpyNativeClient: @unchecked Sendable {
             let serial = serialForCleanup
             let fwdPort = activeForwardPort
             activeForwardPort = nil
-            return CleanupResources(process: proc, adbPath: adb, serial: serial, forwardPort: fwdPort)
+            return (
+                CleanupResources(process: proc, adbPath: adb, serial: serial, forwardPort: fwdPort),
+                cont
+            )
+        }
+        pendingCont?.resume(throwing: CancellationError())
+        return cleanup
+    }
+
+    /// 有界等待当前会话的首个可显示帧；旧会话或已停止会话无法越权触发
+    public func waitForFirstFrame(generation: UInt64, timeout: TimeInterval = 12.0) async throws {
+        try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Void, Error>) in
+            let immediateResult: Result<Void, Error>? = withStateLock {
+                if isStopped || sessionGeneration != generation {
+                    return .failure(CancellationError())
+                }
+                if hasReceivedFirstFrame {
+                    return .success(())
+                }
+                firstFrameContinuation = cont
+                firstFrameGeneration = generation
+                return nil
+            }
+            if let immediateResult {
+                cont.resume(with: immediateResult)
+                return
+            }
+
+            Task.detached { [weak self] in
+                let ns = UInt64(max(0.05, timeout) * 1_000_000_000)
+                try? await Task.sleep(nanoseconds: ns)
+                guard let self else { return }
+                let timeoutCont = self.takeFirstFrameContinuation(generation: generation)
+                timeoutCont?.resume(throwing: ClientError.firstFrameFailed("超过 \(Int(timeout.rounded()))s 未收到首个可显示视频帧"))
+            }
+        }
+    }
+
+    private func takeFirstFrameContinuation(generation: UInt64) -> CheckedContinuation<Void, Error>? {
+        withStateLock {
+            guard firstFrameGeneration == generation, let cont = firstFrameContinuation else {
+                return nil
+            }
+            firstFrameContinuation = nil
+            firstFrameGeneration = 0
+            return cont
         }
     }
 
@@ -746,6 +825,10 @@ public final class ScrcpyNativeClient: @unchecked Sendable {
     }
 
     private func handleVideoStreamFailure(generation: UInt64, detail: String) {
+        if let pendingFirstFrame = takeFirstFrameContinuation(generation: generation) {
+            pendingFirstFrame.resume(throwing: ClientError.firstFrameFailed(detail))
+            return
+        }
         let phaseLabel = withStateLock { () -> String? in
             guard !isStopped, sessionGeneration == generation else { return nil }
             return currentPhase.rawValue
@@ -797,15 +880,23 @@ public final class ScrcpyNativeClient: @unchecked Sendable {
         }
         guard isSessionActive(generation) else { return }
 
-        let shouldMarkRunning = withStateLock { () -> Bool in
-            guard !isStopped, sessionGeneration == generation, !hasReceivedFirstFrame else { return false }
+        onSampleBuffer?(sampleBuffer)
+
+        let (shouldMarkRunning, pendingCont) = withStateLock { () -> (Bool, CheckedContinuation<Void, Error>?) in
+            guard !isStopped, sessionGeneration == generation else { return (false, nil) }
+            let mark = !hasReceivedFirstFrame
             hasReceivedFirstFrame = true
-            return true
+            let cont = firstFrameGeneration == generation ? firstFrameContinuation : nil
+            if cont != nil {
+                firstFrameContinuation = nil
+                firstFrameGeneration = 0
+            }
+            return (mark, cont)
         }
         if shouldMarkRunning {
             updatePhase(.running, generation: generation)
         }
-        onSampleBuffer?(sampleBuffer)
+        pendingCont?.resume(returning: ())
     }
 
     private func rebuildFormatDescription(sps: Data, pps: Data, generation: UInt64) {

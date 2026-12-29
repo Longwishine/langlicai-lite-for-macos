@@ -85,6 +85,26 @@ final class ScrcpyProtocolTests: XCTestCase {
         XCTAssertEqual(parsedKey?.packetSize, 8192)
     }
 
+    func testEncodeResizeDisplay52() {
+        let packet = ScrcpyProtocol.encodeResizeDisplay(width: 1388, height: 1200)
+        XCTAssertEqual(packet.count, 5)
+        XCTAssertEqual(packet[0], 21)
+        XCTAssertEqual(Array(packet), [21, 0x05, 0x6C, 0x04, 0xB0])
+    }
+
+    func testWaitForFirstFrameTimeoutAndStopCancellation() async {
+        let client = ScrcpyNativeClient()
+        // 未启动会话（generation 0 != 1）时直接等待应立即因非活跃会话取消
+        do {
+            try await client.waitForFirstFrame(generation: 1, timeout: 0.15)
+            XCTFail("Expected CancellationError when session is not active")
+        } catch is CancellationError {
+            // expected
+        } catch {
+            XCTFail("Unexpected error: \(error)")
+        }
+    }
+
     func testForwardHandshakeRetriesEarlyEOFAndConsumesDummyByte() async throws {
         let (listenFD, port) = try Self.bindEphemeralLoopbackServer()
         defer { Darwin.close(listenFD) }

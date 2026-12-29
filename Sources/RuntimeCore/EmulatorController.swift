@@ -320,24 +320,76 @@ public actor EmulatorController {
         RuntimeLog.info(RuntimeLog.emulator, "Emulator stopped")
     }
 
-    /// 注入 Android 系统导航键事件（返回 / 主页 / 多任务等）
-    public func sendKeyEvent(_ keyCode: AndroidKeyCode, adbPath: String, serial: String? = nil) async throws {
+    /// 检查目标 APK 是否已安装在当前沙箱中
+    public func isPackageInstalled(
+        adbPath: String,
+        package: String = "com.langlicai.portfolio",
+        serial: String? = nil
+    ) async -> Bool {
         let args = Self.adbArguments(
             serial: serial ?? activeSerial,
-            command: ["shell", "input", "keyevent", String(keyCode.rawValue)]
+            command: ["shell", "pm", "path", package]
+        )
+        guard let result = try? await ProcessRunner.run(executable: adbPath, arguments: args, timeout: 8),
+              result.succeeded else {
+            return false
+        }
+        return result.stdout.contains("package:")
+    }
+
+    /// 验证目标应用是否已实际显示/聚焦在投屏虚拟屏上（而非停留在 Android Launcher 桌面）
+    public func verifyTargetPackageVisible(
+        adbPath: String,
+        package: String = "com.langlicai.portfolio",
+        serial: String? = nil,
+        timeout: TimeInterval = 5.0
+    ) async -> Bool {
+        let deadline = Date().addingTimeInterval(max(0.5, timeout))
+        let targetSerial = serial ?? activeSerial
+        while Date() < deadline {
+            if Task.isCancelled { return false }
+            let dumpArgs = Self.adbArguments(
+                serial: targetSerial,
+                command: ["shell", "dumpsys window displays && echo '---WINDOWS---' && dumpsys window windows"]
+            )
+            if let result = try? await ProcessRunner.run(executable: adbPath, arguments: dumpArgs, timeout: 8),
+               result.succeeded,
+               Self.isTargetPackageFocusedOrVisible(dumpsysOutput: result.stdout, package: package) {
+                return true
+            }
+            try? await Task.sleep(for: .milliseconds(200))
+        }
+        return false
+    }
+
+    /// 注入 Android 系统导航键事件（支持指定虚拟屏 displayId）
+    public func sendKeyEvent(
+        _ keyCode: AndroidKeyCode,
+        adbPath: String,
+        displayId: Int? = nil,
+        serial: String? = nil
+    ) async throws {
+        var inputCmd = ["shell", "input"]
+        if let displayId {
+            inputCmd.append(contentsOf: ["-d", String(displayId)])
+        }
+        inputCmd.append(contentsOf: ["keyevent", String(keyCode.rawValue)])
+
+        let args = Self.adbArguments(
+            serial: serial ?? activeSerial,
+            command: inputCmd
         )
         let result = try await ProcessRunner.run(executable: adbPath, arguments: args, timeout: 10)
         guard result.succeeded else {
             throw EmulatorError.commandFailed(
-                command: "adb shell input keyevent \(keyCode.rawValue)",
+                command: "adb \(inputCmd.joined(separator: " "))",
                 message: result.stderr
             )
         }
-        RuntimeLog.info(RuntimeLog.adb, "Injected Android keyevent: \(keyCode.displayName) (\(keyCode.rawValue))")
+        RuntimeLog.info(RuntimeLog.adb, "Injected Android keyevent: \(keyCode.displayName) (\(keyCode.rawValue)) displayId=\(displayId.map(String.init) ?? "default")")
     }
 
-    /// 安全返回：当检测到处于根 MainActivity 且无弹窗/子页面（返回会退出应用）时，不执行点击
-    /// 返回 true 表示已执行返回，false 表示拦截未执行
+    /// 安全返回：在 Android 14 多屏环境下精确核对虚拟屏焦点与窗口栈，缺少焦点/取错屏/根页面均拦截不退出
     @discardableResult
     public func sendSafeBackIfNotExiting(
         adbPath: String,
@@ -345,55 +397,438 @@ public actor EmulatorController {
         rootActivity: String = "MainActivity",
         serial: String? = nil
     ) async throws -> Bool {
+        let targetSerial = serial ?? activeSerial
         let dumpArgs = Self.adbArguments(
-            serial: serial ?? activeSerial,
-            command: ["shell", "dumpsys", "window", "windows"]
+            serial: targetSerial,
+            command: ["shell", "dumpsys window displays && echo '---WINDOWS---' && dumpsys window windows"]
         )
         let result = try await ProcessRunner.run(executable: adbPath, arguments: dumpArgs, timeout: 8)
-        if result.succeeded && !Self.shouldAllowBack(dumpsysWindowOutput: result.stdout, package: package, rootActivity: rootActivity) {
-            RuntimeLog.info(RuntimeLog.adb, "Blocked Back keyevent: already at root \(package)/\(rootActivity)")
+        guard result.succeeded else {
+            RuntimeLog.info(RuntimeLog.adb, "Blocked Back keyevent: dumpsys failed (fail-closed)")
             return false
         }
-        try await sendKeyEvent(.back, adbPath: adbPath, serial: serial)
+        let decision = Self.evaluateBackSafety(
+            dumpsysWindowOutput: result.stdout,
+            package: package,
+            rootActivity: rootActivity
+        )
+        guard decision.allow else {
+            RuntimeLog.info(RuntimeLog.adb, "Blocked Back keyevent: \(decision.reason)")
+            return false
+        }
+        try await sendKeyEvent(.back, adbPath: adbPath, displayId: decision.targetDisplayId, serial: targetSerial)
         return true
     }
 
-    /// 解析 `dumpsys window windows` 输出，判断当前按返回是否安全（不会退出应用）
+    /// 判断目标应用是否已在投屏虚拟屏（或活跃屏幕）上获得焦点或可见（且非桌面 Launcher）
+    public static func isTargetPackageFocusedOrVisible(
+        dumpsysOutput: String,
+        package: String = "com.langlicai.portfolio"
+    ) -> Bool {
+        let parsed = parseWindowDump(dumpsysOutput)
+        // 优先检查非 0 虚拟屏
+        let virtualDisplays = parsed.displays.filter { $0.displayId != 0 }
+        for display in virtualDisplays {
+            if let focus = display.currentFocus, !isNullFocus(focus), focus.contains(package) {
+                return true
+            }
+            if let app = display.focusedApp, app.contains(package),
+               let focus = display.currentFocus, !isLauncherFocus(focus) {
+                return true
+            }
+        }
+        // 回退检查可见窗口所在屏幕（包括虚拟屏或主屏）
+        let visiblePkgWindows = parsed.windows.filter {
+            $0.isVisible && !$0.isSplashScreen && $0.title.contains(package)
+        }
+        if let win = visiblePkgWindows.first(where: { ($0.displayId ?? 0) != 0 }) ?? visiblePkgWindows.first {
+            if let displayId = win.displayId,
+               let disp = parsed.displays.first(where: { $0.displayId == displayId }),
+               let focus = disp.currentFocus,
+               isLauncherFocus(focus) {
+                return false
+            }
+            return true
+        }
+        // 兼容无 Display 块但有 mCurrentFocus 的输出
+        if let focus = parsed.fallbackFocus, !isNullFocus(focus), focus.contains(package) {
+            return true
+        }
+        return false
+    }
+
+    /// 解析 Android 14 `dumpsys window displays` + `dumpsys window windows` 输出，判断按返回是否安全
+    /// 缺少焦点、取错屏（如 Launcher）或值不明确时一律 fail-closed（返回 false）
     public static func shouldAllowBack(
         dumpsysWindowOutput: String,
         package: String = "com.langlicai.portfolio",
         rootActivity: String = "MainActivity"
     ) -> Bool {
-        let lines = dumpsysWindowOutput.components(separatedBy: .newlines)
-        let rootToken = "\(package)/\(package).\(rootActivity)"
-        let shortRootToken = "\(package)/.\(rootActivity)"
+        evaluateBackSafety(
+            dumpsysWindowOutput: dumpsysWindowOutput,
+            package: package,
+            rootActivity: rootActivity
+        ).allow
+    }
 
-        var currentFocusLine: String?
-        var packageWindowCount = 0
+    public struct BackSafetyDecision: Sendable, Equatable {
+        public let allow: Bool
+        public let targetDisplayId: Int?
+        public let reason: String
+    }
 
-        for line in lines {
-            let trimmed = line.trimmingCharacters(in: .whitespaces)
+    public static func evaluateBackSafety(
+        dumpsysWindowOutput: String,
+        package: String = "com.langlicai.portfolio",
+        rootActivity: String = "MainActivity"
+    ) -> BackSafetyDecision {
+        let parsed = parseWindowDump(dumpsysWindowOutput)
+
+        // 1. 确定目标应用所在的 displayId（优先 mTopFocusedDisplayId 及非 0 虚拟屏）
+        let targetDisplayId = resolveTargetDisplayId(parsed: parsed, package: package)
+
+        // 2. 确定目标屏幕上的焦点窗口（禁止跨屏误取 Display 0 的 Launcher 或 null）
+        let focusLine: String?
+        if let targetDisplayId,
+           let disp = parsed.displays.first(where: { $0.displayId == targetDisplayId }) {
+            focusLine = disp.currentFocus
+        } else if parsed.displays.isEmpty {
+            focusLine = parsed.fallbackFocus
+        } else {
+            // 有多屏记录但目标应用未在任何屏聚焦/可见
+            return BackSafetyDecision(
+                allow: false,
+                targetDisplayId: targetDisplayId,
+                reason: "未定位到目标应用所在的活跃屏幕或焦点（fail-closed）"
+            )
+        }
+
+        guard let focus = focusLine, !isNullFocus(focus) else {
+            return BackSafetyDecision(
+                allow: false,
+                targetDisplayId: targetDisplayId,
+                reason: "当前屏幕缺少有效焦点 (mCurrentFocus=null/缺失)"
+            )
+        }
+
+        if isLauncherFocus(focus) {
+            return BackSafetyDecision(
+                allow: false,
+                targetDisplayId: targetDisplayId,
+                reason: "当前焦点在系统桌面 Launcher，拦截返回防止误操作"
+            )
+        }
+
+        // 3. 收集目标屏幕上的目标应用可见窗口
+        let visiblePkgWindows = parsed.windows.filter { win in
+            guard win.isVisible, !win.isSplashScreen, win.title.contains(package) else { return false }
+            if let targetDisplayId, let winDisplayId = win.displayId {
+                return winDisplayId == targetDisplayId
+            }
+            return true
+        }
+
+        // 若焦点在目标应用之外的系统浮窗/软键盘/安装器等（非 Launcher），允许返回
+        if !focus.contains(package) {
+            return BackSafetyDecision(
+                allow: true,
+                targetDisplayId: targetDisplayId,
+                reason: "焦点位于子窗口/输入法/系统弹窗: \(focus)"
+            )
+        }
+
+        // 4. 焦点在目标应用内部：检查是否处于子 Activity（非根 MainActivity / MainActivityLight / MainActivityDark）
+        let isRootFocus = isRootActivityFocus(focus, package: package, rootActivity: rootActivity)
+        if !isRootFocus {
+            // 可能是子 Activity 或明确命名的弹层窗口（例如 PopupWindow:xxx）
+            return BackSafetyDecision(
+                allow: true,
+                targetDisplayId: targetDisplayId,
+                reason: "当前焦点为子页面或非根窗口: \(focus)"
+            )
+        }
+
+        // 5. 焦点在根 MainActivity：仅当同屏存在多于 1 个可见应用窗口（弹层/Dialog/BottomSheet/PopupWindow）
+        //    或焦点窗口本身属于子面板/弹窗类型时才允许返回
+        if visiblePkgWindows.count > 1 {
+            return BackSafetyDecision(
+                allow: true,
+                targetDisplayId: targetDisplayId,
+                reason: "同屏检测到 \(visiblePkgWindows.count) 个可见应用窗口（存在弹层/弹窗）"
+            )
+        }
+
+        if let focusedWindow = matchingWindow(forFocus: focus, in: visiblePkgWindows),
+           focusedWindow.isOverlayOrPanelType {
+            return BackSafetyDecision(
+                allow: true,
+                targetDisplayId: targetDisplayId,
+                reason: "焦点窗口为弹窗/面板类型 (\(focusedWindow.windowType ?? "panel"))"
+            )
+        }
+
+        return BackSafetyDecision(
+            allow: false,
+            targetDisplayId: targetDisplayId,
+            reason: "已处于根 \(package)/\(rootActivity) 且无弹层，拦截返回防止退出"
+        )
+    }
+
+    // MARK: - Android 14 dumpsys window 解析器
+
+    private struct ParsedDisplay {
+        var displayId: Int
+        var currentFocus: String?
+        var focusedApp: String?
+    }
+
+    private struct ParsedWindow {
+        var title: String
+        var hashToken: String?
+        var displayId: Int?
+        var isVisible: Bool
+        var isSplashScreen: Bool
+        var windowType: String?
+
+        var isOverlayOrPanelType: Bool {
+            if title.contains("PopupWindow:") { return true }
+            guard let wt = windowType else { return false }
+            return wt.contains("APPLICATION_PANEL")
+                || wt.contains("APPLICATION_SUB_PANEL")
+                || wt.contains("APPLICATION_ATTACHED_DIALOG")
+                || wt == "APPLICATION"
+        }
+    }
+
+    private struct ParsedWindowDump {
+        var displays: [ParsedDisplay]
+        var windows: [ParsedWindow]
+        var fallbackFocus: String?
+        var topFocusedDisplayId: Int?
+    }
+
+    private static func isRootActivityFocus(_ focus: String, package: String, rootActivity: String) -> Bool {
+        let candidates = Set([rootActivity, "MainActivity", "MainActivityLight", "MainActivityDark"])
+        for name in candidates {
+            let full = "\(package)/\(package).\(name)"
+            let short = "\(package)/.\(name)"
+            if focus.contains("\(full)}") || focus.contains("\(full) ") || focus.hasSuffix(full)
+                || focus.contains("\(short)}") || focus.contains("\(short) ") || focus.hasSuffix(short) {
+                return true
+            }
+        }
+        return false
+    }
+
+    private static func parseWindowDump(_ output: String) -> ParsedWindowDump {
+        var displays: [ParsedDisplay] = []
+        var windows: [ParsedWindow] = []
+        var fallbackFocus: String?
+        var topFocusedDisplayId: Int?
+
+        var currentDisplayIndex: Int?
+        var currentWindowIndex: Int?
+
+        // 暂存当前 Window 属性，以便最后判定可见性
+        var winHasExplicitVisibility = false
+        var winExplicitVisible = true
+
+        func flushCurrentWindow() {
+            if let idx = currentWindowIndex {
+                if winHasExplicitVisibility {
+                    windows[idx].isVisible = winExplicitVisible
+                }
+            }
+            currentWindowIndex = nil
+            winHasExplicitVisibility = false
+            winExplicitVisible = true
+        }
+
+        for rawLine in output.components(separatedBy: .newlines) {
+            let trimmed = rawLine.trimmingCharacters(in: .whitespaces)
+            if trimmed.isEmpty { continue }
+
+            if trimmed == "---WINDOWS---" {
+                flushCurrentWindow()
+                currentDisplayIndex = nil
+                continue
+            }
+
+            if trimmed.hasPrefix("mTopFocusedDisplayId="),
+               let topId = extractIntAttribute(named: "mTopFocusedDisplayId=", in: trimmed) {
+                topFocusedDisplayId = topId
+                continue
+            }
+
+            // 匹配 Display: mDisplayId=2 或 Display #2
+            if let dispId = parseDisplayHeaderId(trimmed) {
+                flushCurrentWindow()
+                if let existingIdx = displays.firstIndex(where: { $0.displayId == dispId }) {
+                    currentDisplayIndex = existingIdx
+                } else {
+                    displays.append(ParsedDisplay(displayId: dispId))
+                    currentDisplayIndex = displays.count - 1
+                }
+                continue
+            }
+
+            // 匹配 Window #N Window{hash u0 title}:
+            if trimmed.hasPrefix("Window #") && trimmed.contains("Window{") {
+                flushCurrentWindow()
+                currentDisplayIndex = nil
+                let (hash, title) = parseWindowHeader(trimmed)
+                let isSplash = title.contains("Splash Screen")
+                windows.append(ParsedWindow(
+                    title: title,
+                    hashToken: hash,
+                    displayId: nil,
+                    isVisible: true,
+                    isSplashScreen: isSplash,
+                    windowType: nil
+                ))
+                currentWindowIndex = windows.count - 1
+                continue
+            }
+
             if trimmed.hasPrefix("mCurrentFocus=") {
-                currentFocusLine = trimmed
-            } else if trimmed.hasPrefix("Window #") && trimmed.contains(package) {
-                packageWindowCount += 1
+                if let idx = currentDisplayIndex {
+                    displays[idx].currentFocus = trimmed
+                } else {
+                    fallbackFocus = trimmed
+                }
+                continue
+            }
+
+            if trimmed.hasPrefix("mFocusedApp=") {
+                if let idx = currentDisplayIndex {
+                    displays[idx].focusedApp = trimmed
+                }
+                continue
+            }
+
+            if let idx = currentWindowIndex {
+                if let dispId = extractIntAttribute(named: "mDisplayId=", in: trimmed) {
+                    windows[idx].displayId = dispId
+                }
+                if let wt = extractTokenAttribute(named: "ty=", in: trimmed) {
+                    windows[idx].windowType = wt
+                }
+                if trimmed.contains("mViewVisibility=0x8") || trimmed.contains("mViewVisibility=0x4") {
+                    winHasExplicitVisibility = true
+                    winExplicitVisible = false
+                } else if trimmed.contains("mViewVisibility=0x0") {
+                    winHasExplicitVisibility = true
+                }
+                if trimmed.contains("isVisible=false") || trimmed.contains("isOnScreen=false") || trimmed.contains("mHasSurface=false") {
+                    winHasExplicitVisibility = true
+                    winExplicitVisible = false
+                }
             }
         }
 
-        // 若有多个窗口属于目标应用（如 Dialog / BottomSheet / PopupWindow / 子页面），允许返回
-        if packageWindowCount > 1 {
-            return true
-        }
+        flushCurrentWindow()
+        return ParsedWindowDump(
+            displays: displays,
+            windows: windows,
+            fallbackFocus: fallbackFocus,
+            topFocusedDisplayId: topFocusedDisplayId
+        )
+    }
 
-        // 若当前焦点不是根 MainActivity（例如子 Activity、系统安装器或软键盘），允许返回
-        if let focus = currentFocusLine {
-            if focus.contains(rootToken) || focus.contains(shortRootToken) {
-                return false
+    private static func resolveTargetDisplayId(parsed: ParsedWindowDump, package: String) -> Int? {
+        if let topId = parsed.topFocusedDisplayId, topId != 0 {
+            let hasPkgOnTop = parsed.windows.contains {
+                $0.isVisible && !$0.isSplashScreen && $0.displayId == topId && $0.title.contains(package)
+            } || parsed.displays.contains {
+                $0.displayId == topId && (($0.currentFocus?.contains(package) ?? false) || ($0.focusedApp?.contains(package) ?? false))
             }
-            return true
+            if hasPkgOnTop {
+                return topId
+            }
         }
+        let nonZeroDisplays = parsed.displays.filter { $0.displayId != 0 }
+        if let hit = nonZeroDisplays.first(where: {
+            ($0.currentFocus?.contains(package) ?? false) || ($0.focusedApp?.contains(package) ?? false)
+        }) {
+            return hit.displayId
+        }
+        if let winHit = parsed.windows.first(where: {
+            $0.isVisible && !$0.isSplashScreen && $0.title.contains(package) && ($0.displayId ?? 0) != 0
+        }), let dispId = winHit.displayId {
+            return dispId
+        }
+        if let hit = parsed.displays.first(where: {
+            ($0.currentFocus?.contains(package) ?? false) || ($0.focusedApp?.contains(package) ?? false)
+        }) {
+            return hit.displayId
+        }
+        if let winHit = parsed.windows.first(where: {
+            $0.isVisible && !$0.isSplashScreen && $0.title.contains(package)
+        }), let dispId = winHit.displayId {
+            return dispId
+        }
+        return parsed.topFocusedDisplayId
+    }
 
-        return true
+    private static func matchingWindow(forFocus focus: String, in windows: [ParsedWindow]) -> ParsedWindow? {
+        for win in windows {
+            if let hash = win.hashToken, focus.contains(hash) {
+                return win
+            }
+        }
+        return windows.first
+    }
+
+    private static func isNullFocus(_ focus: String) -> Bool {
+        let lower = focus.lowercased()
+        return lower == "mcurrentfocus=null"
+            || lower.hasSuffix("=null")
+            || !focus.contains("Window{")
+    }
+
+    private static func isLauncherFocus(_ focus: String) -> Bool {
+        focus.contains("com.android.launcher")
+            || focus.contains("NexusLauncher")
+            || focus.contains(".Launcher}")
+            || focus.contains("/com.android.launcher")
+    }
+
+    private static func parseDisplayHeaderId(_ line: String) -> Int? {
+        if line.hasPrefix("Display: mDisplayId=") {
+            return extractIntAttribute(named: "mDisplayId=", in: line)
+        }
+        if line.hasPrefix("Display #") {
+            let after = line.dropFirst("Display #".count)
+            let digits = after.prefix(while: { $0.isNumber })
+            return Int(digits)
+        }
+        return nil
+    }
+
+    private static func parseWindowHeader(_ line: String) -> (hash: String?, title: String) {
+        guard let openBrace = line.range(of: "Window{"),
+              let closeBrace = line.range(of: "}", range: openBrace.upperBound..<line.endIndex) else {
+            return (nil, line)
+        }
+        let inner = String(line[openBrace.upperBound..<closeBrace.lowerBound])
+        let parts = inner.split(separator: " ", maxSplits: 2, omittingEmptySubsequences: true)
+        let hash = parts.first.map(String.init)
+        let title = parts.count >= 3 ? String(parts[2]) : inner
+        return (hash, title)
+    }
+
+    private static func extractIntAttribute(named prefix: String, in line: String) -> Int? {
+        guard let range = line.range(of: prefix) else { return nil }
+        let tail = line[range.upperBound...]
+        let digits = tail.prefix(while: { $0.isNumber || $0 == "-" })
+        return Int(digits)
+    }
+
+    private static func extractTokenAttribute(named prefix: String, in line: String) -> String? {
+        guard let range = line.range(of: prefix) else { return nil }
+        let tail = line[range.upperBound...]
+        let token = tail.prefix(while: { !$0.isWhitespace })
+        return token.isEmpty ? nil : String(token)
     }
 }
 
