@@ -714,6 +714,12 @@ final class RuntimeViewModel: ObservableObject {
         showLocalAPKImporter = true
     }
 
+    func handleLocalAPKImportFailure(_ error: Error) {
+        let message = "选择本地 APK 失败: \(error.localizedDescription)"
+        statusMessage = message
+        appendLog("[Error] \(message)")
+    }
+
     func installLocalAPK(from apkURL: URL) async {
         guard let adbPath = toolchainStatus.adbPath else { return }
         guard !isUpgrading else { return }

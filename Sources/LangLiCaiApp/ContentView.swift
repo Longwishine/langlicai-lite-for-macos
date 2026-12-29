@@ -99,7 +99,7 @@ struct ContentView: View {
                     Task { await viewModel.installLocalAPK(from: url) }
                 }
             case .failure(let error):
-                viewModel.appendLog("[Error] 选择本地 APK 失败: \(error.localizedDescription)")
+                viewModel.handleLocalAPKImportFailure(error)
             }
         }
         .task {
