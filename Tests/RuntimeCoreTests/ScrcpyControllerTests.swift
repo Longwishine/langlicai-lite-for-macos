@@ -7,19 +7,29 @@ final class ScrcpyControllerTests: XCTestCase {
         let args = ScrcpyController.buildArguments(config: .default)
 
         XCTAssertEqual(args, [
-            "--new-display=1080x1920/420",
+            "--new-display=1280x960/200",
             "--start-app=com.langlicai.portfolio",
             "--no-vd-system-decorations",
-            "--max-fps=60",
+            "--video-codec=h264",
+            "--max-fps=30",
+            "--video-bit-rate=6M",
+            "--no-audio",
             "--window-title=浪理财Lite",
-            "--window-width=450",
-            "--window-height=800"
+            "--window-width=800",
+            "--window-height=600"
         ])
+    }
+
+    func testBuildEnvironmentInjectsADBAndPath() {
+        let env = ScrcpyController.buildEnvironment(adbPath: "/opt/homebrew/bin/adb")
+        XCTAssertEqual(env["ADB"], "/opt/homebrew/bin/adb")
+        XCTAssertTrue((env["PATH"] ?? "").contains("/opt/homebrew/bin"))
     }
 
     func testBuildArgumentsWithSerialPositionAndBorderless() {
         var config = RuntimeConfig.default
         config.display.windowGeometry = WindowGeometry(width: 900, height: 1100, x: 100, y: 50)
+        config.display.alwaysOnTop = true
 
         let args = ScrcpyController.buildArguments(
             config: config,
@@ -33,6 +43,7 @@ final class ScrcpyControllerTests: XCTestCase {
         XCTAssertTrue(args.contains("--window-x=100"))
         XCTAssertTrue(args.contains("--window-y=50"))
         XCTAssertTrue(args.contains("--window-borderless"))
+        XCTAssertTrue(args.contains("--always-on-top"))
     }
 
     func testComputeAdaptiveDisplayMetricsFreeformAndEvenAlignment() {
@@ -61,6 +72,6 @@ final class ScrcpyControllerTests: XCTestCase {
 
         let metrics = ScrcpyController.computeDisplayMetrics(for: display, adaptiveResolution: false)
         XCTAssertEqual(metrics.windowWidth, 320)
-        XCTAssertEqual(metrics.windowHeight, 568)
+        XCTAssertEqual(metrics.windowHeight, 320)
     }
 }

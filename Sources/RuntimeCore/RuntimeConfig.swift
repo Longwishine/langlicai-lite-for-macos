@@ -65,11 +65,11 @@ public struct RuntimeConfig: Codable, Sendable, Equatable {
 public struct VMProfile: Codable, Sendable, Equatable {
     /// AVD 虚拟机标识名称
     public var avdName: String
-    /// 分配给虚拟机的 CPU 核心数 (推荐 2 核，兼顾性能与能耗)
+    /// 分配给虚拟机的 CPU 核心数 (推荐 3 核，流畅运行热力图与图表)
     public var cores: Int
-    /// 分配给虚拟机的内存大小 (MB，推荐 2048 MB)
+    /// 分配给虚拟机的内存大小 (MB，推荐 3072 MB)
     public var memoryMB: Int
-    /// GPU 加速模式 (host: 直通主机 GPU，针对 M4 硬件渲染)
+    /// GPU 加速模式 (host: 直通主机 GPU，硬件加速)
     public var gpuMode: String
     /// 是否无窗口后台运行
     public var headless: Bool
@@ -78,8 +78,8 @@ public struct VMProfile: Codable, Sendable, Equatable {
 
     public init(
         avdName: String = "LangLiCaiRuntime",
-        cores: Int = 2,
-        memoryMB: Int = 2048,
+        cores: Int = 3,
+        memoryMB: Int = 3072,
         gpuMode: String = "host",
         headless: Bool = true,
         snapshotName: String? = "QuickBoot"
@@ -116,10 +116,10 @@ public enum WindowScaleMode: String, Codable, Sendable, CaseIterable, Equatable 
     }
 }
 
-/// 窗口几何尺寸与位置记忆（最小 320x568，无上限无极调节）
+/// 窗口几何尺寸与位置记忆（最小 320x320，无上限无极调节）
 public struct WindowGeometry: Codable, Sendable, Equatable {
     public static let minimumWidth: Double = 320
-    public static let minimumHeight: Double = 568
+    public static let minimumHeight: Double = 320
 
     public var width: Double
     public var height: Double
@@ -127,8 +127,8 @@ public struct WindowGeometry: Codable, Sendable, Equatable {
     public var y: Double?
 
     public init(
-        width: Double = 450,
-        height: Double = 800,
+        width: Double = 800,
+        height: Double = 600,
         x: Double? = nil,
         y: Double? = nil
     ) {
@@ -138,18 +138,19 @@ public struct WindowGeometry: Codable, Sendable, Equatable {
         self.y = y
     }
 
-    /// 按缩放模式规范化尺寸（最小 320x568，无上限）
+    /// 按缩放模式规范化尺寸（最小 320x320，无上限）
     public func normalized(for scaleMode: WindowScaleMode) -> WindowGeometry {
         var w = max(Self.minimumWidth, width)
         var h = max(Self.minimumHeight, height)
 
         if case .aspectLocked = scaleMode {
             let ratio = 9.0 / 16.0
+            let minH = max(Self.minimumHeight, 568)
             let candidateH = (w / ratio).rounded()
-            if candidateH >= Self.minimumHeight {
+            if candidateH >= minH {
                 h = candidateH
             } else {
-                h = Self.minimumHeight
+                h = minH
                 w = (h * ratio).rounded()
             }
             if w < Self.minimumWidth {
@@ -170,8 +171,8 @@ public struct WindowGeometry: Codable, Sendable, Equatable {
 
     public init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
-        let w = try container.decodeIfPresent(Double.self, forKey: .width) ?? 450
-        let h = try container.decodeIfPresent(Double.self, forKey: .height) ?? 800
+        let w = try container.decodeIfPresent(Double.self, forKey: .width) ?? 800
+        let h = try container.decodeIfPresent(Double.self, forKey: .height) ?? 600
         let x = try container.decodeIfPresent(Double.self, forKey: .x)
         let y = try container.decodeIfPresent(Double.self, forKey: .y)
         self.init(width: w, height: h, x: x, y: y)
@@ -183,6 +184,9 @@ public struct DisplayProfile: Codable, Sendable, Equatable {
     public var height: Int
     public var dpi: Int
     public var maxFps: Int
+    public var videoBitRate: String
+    public var noAudio: Bool
+    public var alwaysOnTop: Bool
     public var scaleMode: WindowScaleMode
     public var windowGeometry: WindowGeometry
 
@@ -197,12 +201,15 @@ public struct DisplayProfile: Codable, Sendable, Equatable {
     }
 
     public init(
-        width: Int = 1080,
-        height: Int = 1920,
-        dpi: Int = 420,
-        maxFps: Int = 60,
-        windowWidth: Int = 450,
-        windowHeight: Int = 800,
+        width: Int = 1280,
+        height: Int = 960,
+        dpi: Int = 200,
+        maxFps: Int = 30,
+        videoBitRate: String = "6M",
+        noAudio: Bool = true,
+        alwaysOnTop: Bool = false,
+        windowWidth: Int = 800,
+        windowHeight: Int = 600,
         scaleMode: WindowScaleMode = .freeform,
         windowGeometry: WindowGeometry? = nil
     ) {
@@ -210,6 +217,9 @@ public struct DisplayProfile: Codable, Sendable, Equatable {
         self.height = height
         self.dpi = dpi
         self.maxFps = maxFps
+        self.videoBitRate = videoBitRate
+        self.noAudio = noAudio
+        self.alwaysOnTop = alwaysOnTop
         self.scaleMode = scaleMode
         self.windowGeometry = windowGeometry ?? WindowGeometry(
             width: Double(windowWidth),
@@ -222,6 +232,9 @@ public struct DisplayProfile: Codable, Sendable, Equatable {
         case height
         case dpi
         case maxFps
+        case videoBitRate
+        case noAudio
+        case alwaysOnTop
         case scaleMode
         case windowGeometry
         case windowWidth
@@ -230,17 +243,20 @@ public struct DisplayProfile: Codable, Sendable, Equatable {
 
     public init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
-        self.width = try container.decodeIfPresent(Int.self, forKey: .width) ?? 1080
-        self.height = try container.decodeIfPresent(Int.self, forKey: .height) ?? 1920
-        self.dpi = try container.decodeIfPresent(Int.self, forKey: .dpi) ?? 420
-        self.maxFps = try container.decodeIfPresent(Int.self, forKey: .maxFps) ?? 60
+        self.width = try container.decodeIfPresent(Int.self, forKey: .width) ?? 1280
+        self.height = try container.decodeIfPresent(Int.self, forKey: .height) ?? 960
+        self.dpi = try container.decodeIfPresent(Int.self, forKey: .dpi) ?? 200
+        self.maxFps = try container.decodeIfPresent(Int.self, forKey: .maxFps) ?? 30
+        self.videoBitRate = try container.decodeIfPresent(String.self, forKey: .videoBitRate) ?? "6M"
+        self.noAudio = try container.decodeIfPresent(Bool.self, forKey: .noAudio) ?? true
+        self.alwaysOnTop = try container.decodeIfPresent(Bool.self, forKey: .alwaysOnTop) ?? false
         self.scaleMode = try container.decodeIfPresent(WindowScaleMode.self, forKey: .scaleMode) ?? .freeform
 
         if let geometry = try container.decodeIfPresent(WindowGeometry.self, forKey: .windowGeometry) {
             self.windowGeometry = geometry
         } else {
-            let legacyW = try container.decodeIfPresent(Int.self, forKey: .windowWidth) ?? 450
-            let legacyH = try container.decodeIfPresent(Int.self, forKey: .windowHeight) ?? 800
+            let legacyW = try container.decodeIfPresent(Int.self, forKey: .windowWidth) ?? 800
+            let legacyH = try container.decodeIfPresent(Int.self, forKey: .windowHeight) ?? 600
             self.windowGeometry = WindowGeometry(width: Double(legacyW), height: Double(legacyH))
         }
     }
@@ -251,6 +267,9 @@ public struct DisplayProfile: Codable, Sendable, Equatable {
         try container.encode(height, forKey: .height)
         try container.encode(dpi, forKey: .dpi)
         try container.encode(maxFps, forKey: .maxFps)
+        try container.encode(videoBitRate, forKey: .videoBitRate)
+        try container.encode(noAudio, forKey: .noAudio)
+        try container.encode(alwaysOnTop, forKey: .alwaysOnTop)
         try container.encode(scaleMode, forKey: .scaleMode)
         try container.encode(windowGeometry, forKey: .windowGeometry)
         try container.encode(windowWidth, forKey: .windowWidth)

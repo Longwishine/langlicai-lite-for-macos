@@ -106,7 +106,14 @@ public actor ScrcpyController {
         args.append("--new-display=\(metrics.displayWidth)x\(metrics.displayHeight)/\(metrics.dpi)")
         args.append("--start-app=\(config.targetPackage)")
         args.append("--no-vd-system-decorations")
+        args.append("--video-codec=h264")
         args.append("--max-fps=\(max(15, config.display.maxFps))")
+        if !config.display.videoBitRate.isEmpty {
+            args.append("--video-bit-rate=\(config.display.videoBitRate)")
+        }
+        if config.display.noAudio {
+            args.append("--no-audio")
+        }
         args.append("--window-title=\(config.appName)")
         args.append("--window-width=\(metrics.windowWidth)")
         args.append("--window-height=\(metrics.windowHeight)")
@@ -120,12 +127,31 @@ public actor ScrcpyController {
             args.append("--window-borderless")
         }
 
+        if config.display.alwaysOnTop {
+            args.append("--always-on-top")
+        }
+
         return args
+    }
+
+    /// 构造包含 ADB 绝对路径的环境变量，确保从 Finder 启动也能定位 adb
+    public static func buildEnvironment(adbPath: String?) -> [String: String] {
+        var env = ProcessInfo.processInfo.environment
+        if let adbPath, !adbPath.isEmpty {
+            env["ADB"] = adbPath
+            let adbDir = URL(fileURLWithPath: adbPath).deletingLastPathComponent().path
+            let currentPath = env["PATH"] ?? "/usr/bin:/bin:/usr/sbin:/sbin"
+            if !currentPath.split(separator: ":").contains(Substring(adbDir)) {
+                env["PATH"] = "\(adbDir):\(currentPath)"
+            }
+        }
+        return env
     }
 
     /// 启动 scrcpy 投屏流
     public func start(
         scrcpyPath: String,
+        adbPath: String? = nil,
         config: RuntimeConfig,
         serial: String? = nil,
         borderless: Bool = false,
@@ -142,12 +168,14 @@ public actor ScrcpyController {
             borderless: borderless,
             adaptiveResolution: adaptiveResolution
         )
+        let env = Self.buildEnvironment(adbPath: adbPath)
         RuntimeLog.info(RuntimeLog.scrcpy, "Launching scrcpy: \(scrcpyPath) \(args.joined(separator: " "))")
 
         do {
             self.managedProcess = try ProcessRunner.start(
                 executable: scrcpyPath,
                 arguments: args,
+                environment: env,
                 onStdoutLine: onOutput,
                 onStderrLine: onOutput
             )
@@ -159,6 +187,7 @@ public actor ScrcpyController {
     /// 重启 scrcpy 投屏流以应用新的窗口无极尺寸或显示配置
     public func restart(
         scrcpyPath: String,
+        adbPath: String? = nil,
         config: RuntimeConfig,
         serial: String? = nil,
         borderless: Bool = false,
@@ -168,6 +197,7 @@ public actor ScrcpyController {
         await stop()
         try start(
             scrcpyPath: scrcpyPath,
+            adbPath: adbPath,
             config: config,
             serial: serial,
             borderless: borderless,
@@ -182,10 +212,11 @@ public actor ScrcpyController {
         _ geometry: WindowGeometry,
         scaleMode: WindowScaleMode,
         scrcpyPath: String,
+        adbPath: String? = nil,
         config: RuntimeConfig,
         serial: String? = nil,
         borderless: Bool = false,
-        adaptiveResolution: Bool = true,
+        adaptiveResolution: Bool = false,
         onOutput: (@Sendable (String) -> Void)? = nil
     ) async throws -> RuntimeConfig {
         var updated = config
@@ -194,6 +225,7 @@ public actor ScrcpyController {
 
         try await restart(
             scrcpyPath: scrcpyPath,
+            adbPath: adbPath,
             config: updated,
             serial: serial,
             borderless: borderless,

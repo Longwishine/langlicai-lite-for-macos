@@ -10,18 +10,20 @@ final class RuntimeConfigTests: XCTestCase {
         XCTAssertEqual(config.appName, "浪理财Lite")
 
         XCTAssertEqual(config.vm.avdName, "LangLiCaiRuntime")
-        XCTAssertEqual(config.vm.cores, 2)
-        XCTAssertEqual(config.vm.memoryMB, 2048)
+        XCTAssertEqual(config.vm.cores, 3)
+        XCTAssertEqual(config.vm.memoryMB, 3072)
         XCTAssertEqual(config.vm.gpuMode, "host")
         XCTAssertTrue(config.vm.headless)
         XCTAssertEqual(config.vm.snapshotName, "QuickBoot")
 
-        XCTAssertEqual(config.display.width, 1080)
-        XCTAssertEqual(config.display.height, 1920)
-        XCTAssertEqual(config.display.dpi, 420)
-        XCTAssertEqual(config.display.maxFps, 60)
-        XCTAssertEqual(config.display.windowWidth, 450)
-        XCTAssertEqual(config.display.windowHeight, 800)
+        XCTAssertEqual(config.display.width, 1280)
+        XCTAssertEqual(config.display.height, 960)
+        XCTAssertEqual(config.display.dpi, 200)
+        XCTAssertEqual(config.display.maxFps, 30)
+        XCTAssertEqual(config.display.videoBitRate, "6M")
+        XCTAssertTrue(config.display.noAudio)
+        XCTAssertEqual(config.display.windowWidth, 800)
+        XCTAssertEqual(config.display.windowHeight, 600)
         XCTAssertEqual(config.display.scaleMode, .freeform)
 
         XCTAssertEqual(config.network, .direct)
@@ -100,7 +102,7 @@ final class RuntimeConfigTests: XCTestCase {
     func testWindowGeometryMinimumAndFreeformVsAspectLocked() {
         let tooSmall = WindowGeometry(width: 200, height: 300)
         XCTAssertEqual(tooSmall.width, 320)
-        XCTAssertEqual(tooSmall.height, 568)
+        XCTAssertEqual(tooSmall.height, 320)
 
         let hugeFreeform = WindowGeometry(width: 2560, height: 1440).normalized(for: .freeform)
         XCTAssertEqual(hugeFreeform.width, 2560)

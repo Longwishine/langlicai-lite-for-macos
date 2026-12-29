@@ -211,6 +211,25 @@ private struct TopControlBar: View {
             .buttonStyle(.plain)
             .help("切换无极自由缩放 / 9:16 比例锁定")
 
+            // 独立沙盒窗口置顶开关
+            Button {
+                Task { await viewModel.toggleAlwaysOnTop() }
+            } label: {
+                HStack(spacing: 4) {
+                    Image(systemName: viewModel.alwaysOnTop ? "pin.fill" : "pin")
+                        .font(.system(size: 11.5, weight: .medium))
+                    Text("置顶")
+                        .font(.system(size: 11.5, weight: .medium))
+                }
+                .foregroundStyle(viewModel.alwaysOnTop ? palette.accent : palette.muted)
+                .padding(.horizontal, 8)
+                .padding(.vertical, 5)
+                .background(palette.raised, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous).strokeBorder(palette.stroke, lineWidth: 1))
+            }
+            .buttonStyle(.plain)
+            .help("将独立沙盒窗口固定在所有窗口最顶部")
+
             // 一键启动 / 重启沙箱
             Button {
                 Task { await viewModel.startOrRestartRuntime() }

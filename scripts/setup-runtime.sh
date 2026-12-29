@@ -304,16 +304,16 @@ set_avd_prop() {
 }
 
 if [[ -f "${CONFIG_INI}" ]]; then
-    set_avd_prop "hw.cpu.ncore" "2"
-    set_avd_prop "hw.ramSize" "2048"
+    set_avd_prop "hw.cpu.ncore" "3"
+    set_avd_prop "hw.ramSize" "3072"
     set_avd_prop "hw.gpu.enabled" "yes"
     set_avd_prop "hw.gpu.mode" "host"
     set_avd_prop "hw.keyboard" "yes"
-    set_avd_prop "hw.lcd.width" "1080"
-    set_avd_prop "hw.lcd.height" "1920"
-    set_avd_prop "hw.lcd.density" "420"
+    set_avd_prop "hw.lcd.width" "1280"
+    set_avd_prop "hw.lcd.height" "960"
+    set_avd_prop "hw.lcd.density" "200"
     set_avd_prop "fastboot.forceFastBoot" "yes"
-    log_ok "已同步 AVD 硬件配置 (2 cores, 2048MB RAM, gpu=host, keyboard=yes)"
+    log_ok "已同步 AVD 硬件配置 (3 cores, 3072MB RAM, 1280x960/200dpi, gpu=host)"
 fi
 
 # ------------------------------------------------------------------------------

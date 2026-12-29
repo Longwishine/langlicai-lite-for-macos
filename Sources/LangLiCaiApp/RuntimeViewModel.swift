@@ -167,18 +167,25 @@ final class RuntimeViewModel: ObservableObject {
                 appendLog("[HotUpdate] 沙箱内应用版本: \(installedVersion.versionName) (\(installedVersion.versionCode))")
             }
 
-            // 启动 scrcpy 60fps 视窗
+            // 启动 scrcpy 投屏（固定 1280x960 / 200 DPI / 30fps / 6M / 无音频转发，显式注入 ADB 路径）
+            statusMessage = "正在连接画面…"
             try await scrcpyController.start(
                 scrcpyPath: scrcpyPath,
+                adbPath: adbPath,
                 config: config,
                 borderless: false,
-                adaptiveResolution: true,
+                adaptiveResolution: false,
                 onOutput: { [weak self] line in
                     Task { @MainActor [weak self] in
                         self?.appendLog("[scrcpy] \(line)")
                     }
                 }
             )
+
+            try? await Task.sleep(for: .milliseconds(1200))
+            guard await scrcpyController.isRunning else {
+                throw ScrcpyError.launchFailed("投屏窗口启动后意外退出，请检查控制台日志或点击「重连画面」")
+            }
 
             lifecycleState = .running
             statusMessage = "运行中 · \(config.network.description)"
@@ -227,13 +234,15 @@ final class RuntimeViewModel: ObservableObject {
     func relaunchScrcpyWindow() async {
         guard let scrcpyPath = toolchainStatus.scrcpyPath else { return }
         do {
+            statusMessage = "正在重连画面…"
             config = try await scrcpyController.updateWindowGeometry(
                 windowGeometry,
                 scaleMode: scaleMode,
                 scrcpyPath: scrcpyPath,
+                adbPath: toolchainStatus.adbPath,
                 config: config,
                 borderless: false,
-                adaptiveResolution: true,
+                adaptiveResolution: false,
                 onOutput: { [weak self] line in
                     Task { @MainActor [weak self] in
                         self?.appendLog("[scrcpy] \(line)")
@@ -241,8 +250,17 @@ final class RuntimeViewModel: ObservableObject {
                 }
             )
             persistConfig()
-            appendLog("[scrcpy] 已按 \(Int(windowGeometry.width))×\(Int(windowGeometry.height)) (\(scaleMode.displayName)) 重连视窗")
+            try? await Task.sleep(for: .milliseconds(1000))
+            if await scrcpyController.isRunning {
+                lifecycleState = .running
+                statusMessage = "运行中 · \(config.network.description)"
+                appendLog("[scrcpy] 已按 \(Int(windowGeometry.width))×\(Int(windowGeometry.height)) (\(scaleMode.displayName)) 重连视窗")
+            } else {
+                throw ScrcpyError.launchFailed("重连投屏窗口后意外退出")
+            }
         } catch {
+            lifecycleState = .error(error.localizedDescription)
+            statusMessage = "投屏连接失败"
             appendLog("[Error] 重连 scrcpy 失败: \(error.localizedDescription)")
         }
     }
@@ -263,6 +281,17 @@ final class RuntimeViewModel: ObservableObject {
         config.display.windowGeometry = config.display.windowGeometry.normalized(for: mode)
         persistConfig()
         appendLog("[Window] 缩放模式切换为: \(mode.displayName)")
+    }
+
+    var alwaysOnTop: Bool { config.display.alwaysOnTop }
+
+    func toggleAlwaysOnTop() async {
+        config.display.alwaysOnTop.toggle()
+        persistConfig()
+        appendLog("[Window] 独立沙盒窗口置顶: \(config.display.alwaysOnTop ? "已开启" : "已关闭")")
+        if lifecycleState == .running {
+            await relaunchScrcpyWindow()
+        }
     }
 
     func updateWindowGeometry(_ geometry: WindowGeometry) {

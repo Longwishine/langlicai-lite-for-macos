@@ -145,8 +145,8 @@ else
         -no-window
         -no-audio
         -gpu host
-        -cores 2
-        -memory 2048
+        -cores 3
+        -memory 3072
         -no-boot-anim
     )
 
@@ -157,7 +157,7 @@ else
         echo "==> 网络模式: 直连 NAT"
     fi
 
-    echo "==> 启动无窗口模拟器 (${AVD_NAME}, 2 cores, 2048MB, gpu=host)..."
+    echo "==> 启动无窗口模拟器 (${AVD_NAME}, 3 cores, 3072MB, gpu=host)..."
     emulator "${EMU_ARGS[@]}" >/tmp/langlicai-emulator.log 2>&1 &
     EMU_PID=$!
     STARTED_EMU=1
@@ -207,10 +207,13 @@ adb shell appops set "${TARGET_PACKAGE}" REQUEST_INSTALL_PACKAGES allow || true
 # 4. 启动 scrcpy 投屏 (允许无极自由缩放窗口)
 # ------------------------------------------------------------------------------
 SCRCPY_ARGS=(
-    --new-display=1080x1920
+    --new-display=1280x960/200
     --start-app="${TARGET_PACKAGE}"
     --no-vd-system-decorations
-    --max-fps=60
+    --video-codec=h264
+    --max-fps=30
+    --video-bit-rate=6M
+    --no-audio
     --window-title="浪理财Lite"
 )
 
