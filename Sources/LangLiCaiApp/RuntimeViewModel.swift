@@ -168,13 +168,13 @@ final class RuntimeViewModel: ObservableObject {
                 appendLog("[HotUpdate] 沙箱内应用版本: \(installedVersion.versionName) (\(installedVersion.versionCode))")
             }
 
-            // 启动无边框 scrcpy 投屏（视网膜 1600x1200 / 300 DPI / 30fps / 8M / 无音频，顶部集成原生控制栏）
+            // 启动原生 macOS 边框 scrcpy 投屏（保留原生关闭/最小化/全屏与窗口缩放，顶部集成返回键与 Fold6 预设）
             statusMessage = "正在连接画面…"
             try await scrcpyController.start(
                 scrcpyPath: scrcpyPath,
                 adbPath: adbPath,
                 config: config,
-                borderless: true,
+                borderless: false,
                 adaptiveResolution: false,
                 onOutput: { [weak self] line in
                     Task { @MainActor [weak self] in
@@ -259,7 +259,7 @@ final class RuntimeViewModel: ObservableObject {
                 scrcpyPath: scrcpyPath,
                 adbPath: toolchainStatus.adbPath,
                 config: config,
-                borderless: true,
+                borderless: false,
                 adaptiveResolution: false,
                 onOutput: { [weak self] line in
                     Task { @MainActor [weak self] in
