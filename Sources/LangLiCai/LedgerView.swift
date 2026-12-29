@@ -49,7 +49,7 @@ final class LedgerStore: ObservableObject {
         replace(updated, expected: entries)
     }
 
-    func replace(_ updated: [Entry], expected: [Entry]) {
+    func replace(_ updated: [Entry], expected: [Entry], preserveSnapshot: Bool = false) {
         guard ledger != nil else { return }
         guard entries == expected else {
             error = "账本已变更，请重新预览。"
@@ -57,6 +57,7 @@ final class LedgerStore: ObservableObject {
         }
         do {
             let next = try Ledger(entries: updated)
+            if preserveSnapshot, !entries.isEmpty { try writeRecoverySnapshot() }
             let data = try JSONEncoder().encode(updated)
             let statement = try prepare("INSERT OR REPLACE INTO ledger (id, payload) VALUES (1, ?)")
             defer { sqlite3_finalize(statement) }
@@ -72,6 +73,15 @@ final class LedgerStore: ObservableObject {
         } catch {
             self.error = error.localizedDescription
         }
+    }
+
+    private func writeRecoverySnapshot() throws {
+        let support = try FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask,
+                                                 appropriateFor: nil, create: true)
+        let directory = support.appendingPathComponent("LangLiCaiLite/Recovery", isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let snapshot = directory.appendingPathComponent(UUID().uuidString + ".llbackup")
+        try LedgerBackup.encode(entries).write(to: snapshot, options: .atomic)
     }
 
     private func execute(_ sql: String) throws {
@@ -98,6 +108,10 @@ struct LedgerView: View {
     @State private var selection: UUID?
     @State private var importsCSV = false
     @State private var exportsCSV = false
+    @State private var importsBackup = false
+    @State private var exportsBackup = false
+    @State private var backupDocument: BackupDocument?
+    @State private var recovery: ImportPreview?
     @State private var document: LedgerDocument?
     @State private var preview: ImportPreview?
     @State private var transferError: String?
@@ -139,6 +153,15 @@ struct LedgerView: View {
                             exportsCSV = true
                         } catch { transferError = error.localizedDescription }
                     }.disabled(store.entries.isEmpty)
+                    Menu("备份", systemImage: "externaldrive") {
+                        Button("导出 .llbackup") {
+                            do {
+                                backupDocument = BackupDocument(data: try LedgerBackup.encode(store.entries))
+                                exportsBackup = true
+                            } catch { transferError = error.localizedDescription }
+                        }.disabled(store.entries.isEmpty)
+                        Button("恢复 .llbackup") { importsBackup = true }
+                    }
                     if let entry = store.entries.first(where: { $0.id == selection }) {
                         Button("编辑") { draft = entry }
                         Button(entry.voided ? "恢复" : "作废") {
@@ -179,6 +202,41 @@ struct LedgerView: View {
                       defaultFilename: "LangLiCai-Ledger") { result in
             if case .failure(let error) = result { transferError = error.localizedDescription }
         }
+        .fileImporter(isPresented: $importsBackup, allowedContentTypes: [BackupDocument.type]) { result in
+            let original = store.entries
+            Task { @MainActor in
+                do {
+                    let url = try result.get()
+                    let restored = try await Task.detached(priority: .userInitiated) {
+                        let accessed = url.startAccessingSecurityScopedResource()
+                        defer { if accessed { url.stopAccessingSecurityScopedResource() } }
+                        let input = try FileHandle(forReadingFrom: url)
+                        defer { try? input.close() }
+                        let data = try input.read(upToCount: LedgerBackup.maximumBytes + 1) ?? Data()
+                        return try LedgerBackup.decode(data)
+                    }.value
+                    recovery = ImportPreview(original: original, merged: restored)
+                } catch { transferError = error.localizedDescription }
+            }
+        }
+        .fileExporter(isPresented: $exportsBackup, document: backupDocument, contentType: BackupDocument.type,
+                      defaultFilename: "LangLiCai-Ledger") { result in
+            if case .failure(let error) = result { transferError = error.localizedDescription }
+        }
+        .sheet(item: $recovery) { proposed in
+            VStack(alignment: .leading, spacing: 16) {
+                Text("恢复预览").font(.headline)
+                Text("校验已通过。备份中的 \(proposed.merged.count) 条流水会替换当前 \(proposed.original.count) 条流水。现有账本会先写入本地恢复目录。")
+                HStack {
+                    Button("取消") { recovery = nil }.keyboardShortcut(.cancelAction)
+                    Spacer()
+                    Button("替换账本", role: .destructive) {
+                        store.replace(proposed.merged, expected: proposed.original, preserveSnapshot: true)
+                        recovery = nil
+                    }
+                }
+            }.padding(24).frame(width: 420)
+        }
         .sheet(item: $preview) { preview in
             VStack(alignment: .leading, spacing: 16) {
                 Text("合并预览").font(.headline)
@@ -200,6 +258,22 @@ struct LedgerView: View {
         .sheet(item: $draft) { entry in
             LedgerEditor(entry: entry, onSave: store.save)
         }
+    }
+}
+
+private struct BackupDocument: FileDocument {
+    static var type: UTType { UTType(filenameExtension: "llbackup") ?? .data }
+    static var readableContentTypes: [UTType] { [type] }
+    let data: Data
+
+    init(data: Data) { self.data = data }
+    init(configuration: ReadConfiguration) throws {
+        guard let data = configuration.file.regularFileContents else { throw LedgerBackup.Failure.corrupted }
+        self.data = data
+    }
+
+    func fileWrapper(configuration: WriteConfiguration) throws -> FileWrapper {
+        FileWrapper(regularFileWithContents: data)
     }
 }
 

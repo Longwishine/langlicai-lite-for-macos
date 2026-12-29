@@ -62,7 +62,7 @@ struct PortfolioView: View {
     }
 
     private enum Section: CaseIterable {
-        case overview, picks, holdings, markets, heatmap, ledger
+        case overview, picks, holdings, markets, heatmap, news, ledger
 
         var title: String {
             switch self {
@@ -71,6 +71,7 @@ struct PortfolioView: View {
             case .holdings: return "持仓"
             case .markets: return "环球市场"
             case .heatmap: return "美股热力图"
+            case .news: return "财经快讯"
             case .ledger: return "账本"
             }
         }
@@ -82,6 +83,7 @@ struct PortfolioView: View {
             case .holdings: return "chart.pie"
             case .markets: return "globe.asia.australia"
             case .heatmap: return "square.grid.3x3.topleft.filled"
+            case .news: return "newspaper"
             case .ledger: return "list.bullet.rectangle"
             }
         }
@@ -132,6 +134,8 @@ struct PortfolioView: View {
                 HeatmapView(picks: Set(portfolio.map { Currency.normalize($0.symbol) })) {
                     history = HistorySelection(symbol: $0)
                 }
+            case .news:
+                NewsView(holdingSymbols: Set(positions.map(\.symbol)))
             case .ledger:
                 LedgerView(store: ledgerStore)
             case .picks, .holdings:
