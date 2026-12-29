@@ -158,7 +158,7 @@ struct NewsView: View {
         let filtered = results
         VStack(alignment: .leading, spacing: 12) {
             HStack {
-                Text("财经快讯").font(.largeTitle.bold())
+                Text("财经快讯").liteHeading()
                 Spacer()
                 Button("刷新", systemImage: "arrow.clockwise") { Task { await refresh() } }.disabled(loading)
                 Button("关注词", systemImage: "text.magnifyingglass") { showsKeywords = true }

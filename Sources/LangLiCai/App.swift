@@ -25,7 +25,7 @@ struct LangLiCaiApp: App {
         }
     }
     var body: some Scene {
-        WindowGroup("LangLiCai Lite") {
+        WindowGroup("浪理财 Lite") {
             PortfolioView(ledgerStore: ledgerStore)
                 .frame(minWidth: 720, minHeight: 420)
                 .preferredColorScheme(colorScheme)
@@ -44,6 +44,7 @@ struct LangLiCaiApp: App {
 
 struct PortfolioView: View {
     @ObservedObject var ledgerStore: LedgerStore
+    @Environment(\.colorScheme) private var scheme
     @State private var section = Section.overview
     @AppStorage("portfolio.v1") private var stored = Data()
     @State private var editor = false
@@ -78,7 +79,7 @@ struct PortfolioView: View {
     }
 
     private enum Section: CaseIterable {
-        case overview, picks, holdings, markets, heatmap, news, ledger
+        case overview, picks, holdings, markets, heatmap, news, advisor, ledger
 
         var title: String {
             switch self {
@@ -88,6 +89,7 @@ struct PortfolioView: View {
             case .markets: return "环球市场"
             case .heatmap: return "美股热力图"
             case .news: return "财经快讯"
+            case .advisor: return "我的理财师"
             case .ledger: return "账本"
             }
         }
@@ -100,6 +102,7 @@ struct PortfolioView: View {
             case .markets: return "globe.asia.australia"
             case .heatmap: return "square.grid.3x3.topleft.filled"
             case .news: return "newspaper"
+            case .advisor: return "message.badge.waveform"
             case .ledger: return "list.bullet.rectangle"
             }
         }
@@ -176,13 +179,15 @@ struct PortfolioView: View {
                 }
             case .news:
                 NewsView(holdingSymbols: Set(positions.map(\.symbol)))
+            case .advisor:
+                AdvisorView(ledger: ledgerStore.ledger, publicSymbols: quoteSymbols)
             case .ledger:
                 LedgerView(store: ledgerStore)
             case .picks, .holdings:
                 let rows = holdingsOnly ? portfolio.filter { $0.quantity > 0 } : portfolio
                 VStack(alignment: .leading) {
                     Text(holdingsOnly ? "我的持仓" : "我的自选")
-                        .font(.largeTitle.bold())
+                        .liteHeading()
                     Text(quoteStatus ?? "腾讯盘中快照 · 以报价时间为准")
                         .foregroundStyle(.secondary)
                     if holdingsOnly {
@@ -253,31 +258,24 @@ struct PortfolioView: View {
                 catch { break }
             }
         }
-        .safeAreaInset(edge: .bottom, spacing: 0) {
-            HStack(spacing: 12) {
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .safeAreaInset(edge: .bottom, spacing: 12) {
+            HStack(spacing: 4) {
                 ForEach(Section.allCases, id: \.self) { item in
-                    Button {
+                    LiteDockButton(icon: item.symbol, title: item.title, isSelected: section == item) {
                         section = item
                         selection = nil
-                    } label: {
-                        Image(systemName: item.symbol)
-                            .font(.system(size: 17, weight: .semibold))
-                            .frame(width: 48, height: 36)
-                            .background {
-                                if section == item { Capsule().fill(.primary.opacity(0.12)) }
-                            }
                     }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel(item.title)
-                    .accessibilityAddTraits(section == item ? .isSelected : [])
-                    .help(item.title)
                 }
             }
             .padding(6)
             .background(.regularMaterial, in: Capsule())
-            .overlay { Capsule().strokeBorder(.primary.opacity(0.12)) }
-            .padding(.bottom, 12)
+            .overlay { Capsule().strokeBorder(LitePalette(scheme).stroke) }
+            .shadow(color: .black.opacity(scheme == .dark ? 0.22 : 0.09), radius: 14, y: 6)
+            .padding(.bottom, 14)
         }
+        .background(LitePalette(scheme).window.ignoresSafeArea())
+        .tint(LitePalette(scheme).ink)
         .toolbar {
             if section == .overview || section == .holdings || section == .picks {
                 Toggle("智能时段", isOn: $smartSession)

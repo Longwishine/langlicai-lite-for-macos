@@ -2,6 +2,7 @@ import LedgerCore
 import SwiftUI
 
 struct HoldingsView: View {
+    @Environment(\.colorScheme) private var scheme
     let positions: [Position]
     let quotes: [String: MarketQuote]
     let showHistory: (String) -> Void
@@ -18,7 +19,12 @@ struct HoldingsView: View {
         } else {
             Table(positions.map { Row(position: $0) }) {
                 TableColumn("证券") { row in
-                    Button(row.position.symbol) { showHistory(row.position.symbol) }.buttonStyle(.link)
+                    Button { showHistory(row.position.symbol) } label: {
+                        HStack(spacing: 7) {
+                            LiteMark(symbol: row.position.symbol, size: 21)
+                            Text(row.position.symbol).fontWeight(.semibold)
+                        }
+                    }.buttonStyle(.plain)
                 }
                 TableColumn("币种") { Text($0.position.currency.rawValue) }
                 TableColumn("持仓数量") { Text($0.position.shares.formatted()) }
@@ -29,7 +35,7 @@ struct HoldingsView: View {
                 TableColumn("浮动盈亏") { row in
                     if let price = quotes[row.position.symbol]?.price {
                         let profit = price * row.position.shares - row.position.cost
-                        Text(profit.formatted()).foregroundStyle(profit >= 0 ? Color.red : Color.green)
+                        Text(profit.formatted()).foregroundStyle(LitePalette(scheme).movement(profit))
                     } else {
                         Text("—")
                     }

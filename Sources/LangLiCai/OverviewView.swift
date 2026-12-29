@@ -29,7 +29,7 @@ struct OverviewView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 18) {
                 HStack {
-                    Text("资产总览").font(.largeTitle.bold())
+                    Text("资产总览").liteHeading()
                     Spacer()
                     Button {
                         hidesAmounts.toggle()
@@ -68,7 +68,7 @@ struct OverviewView: View {
                             }
                         }
                         .padding(18)
-                        .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 18))
+                        .litePanel(18)
                     }
                 }
                 PortfolioTrendView(trend: trend, hidden: hidesAmounts)

@@ -101,7 +101,7 @@ struct GlobalMarketView: View {
             return $0.id < $1.id
         }
         VStack(alignment: .leading, spacing: 12) {
-            Text("环球市场").font(.largeTitle.bold())
+            Text("环球市场").liteHeading()
             HStack {
                 Picker("地区", selection: $region) {
                     Text("全部").tag(nil as MarketRegion?)
@@ -178,7 +178,7 @@ struct GlobalMarketView: View {
         }
         .font(.callout)
         .padding(12)
-        .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 12))
+        .litePanel(12)
     }
 
     private func refresh() async {

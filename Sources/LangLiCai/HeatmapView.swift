@@ -58,7 +58,7 @@ struct HeatmapView: View {
         let tiles = currentTiles()
         VStack(alignment: .leading, spacing: 10) {
             HStack {
-                Text("美股热力图").font(.largeTitle.bold())
+                Text("美股热力图").liteHeading()
                 Spacer()
                 Toggle("高亮自选", isOn: $highlight)
                 Toggle("成交额", isOn: $turnover)

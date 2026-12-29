@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>CFBundleIdentifier</key>
+  <string>com.longwishine.langlicai.lite.macos</string>
+  <key>CFBundleName</key>
+  <string>浪理财 Lite</string>
+  <key>NSMicrophoneUsageDescription</key>
+  <string>用于语音记账和语音提问，识别文字会先供你编辑。</string>
+  <key>NSSpeechRecognitionUsageDescription</key>
+  <string>把语音转为可编辑文字，供你核对后再提交。</string>
+</dict>
+</plist>

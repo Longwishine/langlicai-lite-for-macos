@@ -105,6 +105,8 @@ final class LedgerStore: ObservableObject {
 struct LedgerView: View {
     @ObservedObject var store: LedgerStore
     @State private var draft: Entry?
+    @State private var voiceDraft: Entry?
+    @State private var showsVoice = false
     @State private var selection: UUID?
     @State private var importsCSV = false
     @State private var exportsCSV = false
@@ -134,7 +136,7 @@ struct LedgerView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
-            Text("账本").font(.largeTitle.bold())
+            Text("账本").liteHeading()
             if let error = store.error {
                 Label(error, systemImage: "exclamationmark.circle").foregroundStyle(.red)
             }
@@ -149,13 +151,14 @@ struct LedgerView: View {
                         }
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(12)
-                        .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 12))
+                        .litePanel(12)
                     }
                 }
                 HStack {
                     Button("新增流水", systemImage: "plus") {
                         draft = Entry(kind: .deposit, currency: .CNY, amount: 0)
                     }
+                    Button("语音记账", systemImage: "mic") { showsVoice = true }
                     Button("导入 CSV", systemImage: "square.and.arrow.down") { importsCSV = true }
                     Button("导出 CSV", systemImage: "square.and.arrow.up") {
                         do {
@@ -302,6 +305,11 @@ struct LedgerView: View {
                                                set: { if !$0 { transferError = nil } })) {
             Button("好") { transferError = nil }
         } message: { Text(transferError ?? "") }
+        .sheet(isPresented: $showsVoice, onDismiss: {
+            if let voiceDraft { draft = voiceDraft; self.voiceDraft = nil }
+        }) {
+            VoiceLedgerDraftView { voiceDraft = $0 }
+        }
         .sheet(item: $draft) { entry in
             LedgerEditor(entry: entry, onSave: store.save)
         }

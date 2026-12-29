@@ -71,6 +71,6 @@ struct PortfolioTrendView: View {
             }
         }
         .padding(18)
-        .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 18))
+        .litePanel(18)
     }
 }
