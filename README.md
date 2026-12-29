@@ -1,20 +1,21 @@
-# 浪理财Lite · macOS
+# 浪理财Lite · macOS (Android App Runtime)
 
 <p align="center">
   <img src="Sources/LangLiCai/Resources/LiteWave.png" width="128" height="128" alt="浪理财Lite Logo" />
 </p>
 
 <p align="center">
-  <strong>独立的原生 Swift + SwiftUI macOS 14+ 投资组合看板</strong>
+  <strong>基于 Apple Silicon Hypervisor.framework 的 macOS 14+ 原生级 Android 运行时外壳</strong>
   <br />
-  零自建后端 ｜ 客户端直连公开行情 ｜ SQLite 独立账本 ｜ 双市场 500/500 高清热力图 ｜ OneDrive 云备份
+  M4 零指令翻译 ｜ 2核 2GB 轻量无头沙箱 ｜ scrcpy + Metal 60fps 视窗 ｜ 100% 兼容 <code>.llpatch</code> 热升级 ｜ 无极自由缩放
 </p>
 
 <p align="center">
   <a href="https://github.com/Longwishine/langlicai-lite-for-macos/actions/workflows/macos.yml"><img src="https://github.com/Longwishine/langlicai-lite-for-macos/actions/workflows/macos.yml/badge.svg" alt="macOS checks" /></a>
   <a href="https://github.com/Longwishine/langlicai-lite-for-macos/releases/latest"><img src="https://img.shields.io/github/v/release/Longwishine/langlicai-lite-for-macos?label=Release&color=3478F6" alt="Latest Release" /></a>
   <img src="https://img.shields.io/badge/Platform-macOS%2014.0%2B-blue" alt="macOS 14+" />
-  <img src="https://img.shields.io/badge/Architecture-Universal%20(arm64%20%2B%20x86__64)-success" alt="Universal Binary" />
+  <img src="https://img.shields.io/badge/Architecture-Apple%20Silicon%20(arm64)-success" alt="Apple Silicon arm64" />
+  <img src="https://img.shields.io/badge/Runtime-Android%2014%20%2B%20scrcpy-34C759" alt="Android 14 + scrcpy" />
   <img src="https://img.shields.io/badge/Swift-5.9%2B-orange" alt="Swift 5.9+" />
 </p>
 
@@ -24,39 +25,24 @@
 
 | 安装包 | 适用架构 | 运行环境 | 下载通道 |
 | --- | --- | --- | --- |
-| **`浪理财Lite-1.3.13-macOS.dmg`**<br />`LangLiCai-Lite-1.3.13-macOS.dmg` | Universal（Apple Silicon M1~M4 / Intel） | macOS 14.0 (Sonoma) 及以上 | [**GitHub Releases 立即下载**](https://github.com/Longwishine/langlicai-lite-for-macos/releases/latest) |
+| **`浪理财Lite-1.3.13-macOS.dmg`**<br />`LangLiCai-Lite-1.3.13-macOS.dmg` | Apple Silicon（M1 ~ M4） | macOS 14.0 (Sonoma) 及以上 | [**GitHub Releases 立即下载**](https://github.com/Longwishine/langlicai-lite-for-macos/releases/latest) |
 
-> **安装提示**：双击打开 DMG 磁盘镜像，将 `浪理财Lite.app` 拖入 `/Applications`（应用程序目录）即可完成安装。已包含通用架构（Universal Binary）优化与 Ad-hoc 签名支持。
+> **安装提示**：双击打开 DMG 磁盘镜像，将 `浪理财Lite.app` 拖入 `/Applications`（应用程序目录）即可使用。首次启动时，若宿主尚未安装 Android SDK / `scrcpy`，应用内置环境自检面板会引导一键执行 `setup-runtime.sh` 完成环境初始化。
 
 ---
 
-## 核心特性
+## 核心架构与特性
+
+详细技术设计请参阅 [架构设计文档 (`docs/runtime-architecture.md`)](docs/runtime-architecture.md)。
 
 | 模块 | 能力概览 |
 | --- | --- |
-| **全市场高清热力图** | 完整覆盖 **标普 500** 与 **沪深全 A 前 500** 及 **我的持仓**；全量内置 **1135 张品牌圆标**，达成双市场 **500/500** 品牌圆标全覆盖；支持 `当天 / 5分钟 / 5日 / 10日 / 年初至今` 多周期直读秒切，后台平滑 **4 秒自动实时刷新**；统一方块自适应压缩层级，A 股永不回退为 6 位数字代码。 |
-| **多时段行情引擎** | 常规盘中直连腾讯行情；美股延长时段遵循 **百度股市通 → 东方财富 → TradingView** 智能接力链条，同轮低优先级报价绝不覆盖高优先级；休市窗口无缝接入 **Trade.xyz → Binance TradFi → Polymarket** 周末永续参考行情，现货与永续清晰分隔。 |
-| **本地独立账本与估值** | 基于独立 SQLite 数据库，全量资产与交易流水（买入/卖出/分红/入金/出金/编辑/作废）本地持久化，严格保证重启无损与幂等重放；支持以 CNY / HKD / USD 统一折算全账户估值采样与折线/K 线组合走势，提供原币历史入口。 |
-| **1080×1920 视觉分享卡** | 遵循 Android Lite 标志性设计语言，支持按 9:16 原生渲染并导出 1080×1920 竖版高清分享 PNG：包含 **我的持仓、MyPicks 自选、市场热力图、已实现收益汇总卡、逐笔交割单以及市场快讯**（默认隐藏持仓与盈亏敏感数字，保护隐私安全）。 |
-| **财经快讯 & 环球市场** | 并发聚合华尔街见闻与财联社快讯，支持持仓标的智能匹配、历史快讯索引与应用内阅读；全球六大洲核心指数行情与市场天气九级健康度评分。 |
-| **OneDrive 端到端云备份** | 支持导出与恢复 `.llbackup` 安全备份包，提供密码加密与签名校验，全面兼容 Android Lite 备份格式，支持跨端账本迁移与同步。 |
-| **理财师与系统原生语音** | 集成 DeepSeek 两阶段公网合规检索理财咨询（仅检索公开证券，绝不出境用户敏感资产与账本信息）；支持 macOS 原生离线语音听写，智能解析交易流水草稿并供用户核对确认入账。 |
-| **设计品味与极致性能** | 忠实还原 Android Lite 极简中性冷灰视觉（零刺眼高亮色），完美适配 macOS 原生深浅外观；集成 **Apple Unified Logging (`LiteLog`)** 统一诊断引擎，秒查网络与账本事件；内存级静态数据缓存，确保 60fps 流畅手势缩放与平移。 |
-
----
-
-## 视觉与交互品味
-
-> *"What matters most is the taste."*
-
-浪理财 Lite macOS 客户端秉持对专业投资者视觉品味的极致追求：
-- **中性低饱和调色板**：采用中性银灰与钛金属质感边框（`LitePalette`），舍弃俗气刺眼的荧光色系，在长时间盯盘时提供克制、专注的视觉体验。
-- **Canvas 原生高性能方块**：热力图基于 SwiftUI `Canvas` 与 `Treemap` 算法直接栅格化绘制，支持无级滚轮缩放、双指捏合（MagnificationGesture）与阻尼平移拖拽。
-- **系统级诊断追踪**：通过 `LiteLog` 与 macOS `os.Logger` 深度绑定。在终端执行：
-  ```bash
-  log stream --predicate 'subsystem == "com.longwishine.langlicai.lite"'
-  ```
-  即可实时观察各行情源的并发耗时、时段接力状态与 SQLite 事务流水，问题定位透明直观。
+| **M4 硬件虚拟化零翻译** | 依托 Apple Silicon `Hypervisor.framework` 直接运行 ARM64 (`arm64-v8a`) Android 14 镜像，零二进制指令翻译损耗；`-gpu host` 直通 Apple GPU / Metal，配合 `scrcpy` + `VideoToolbox` 实现 60fps 流畅渲染。 |
+| **2核 / 2GB 轻量无头沙箱** | 采用 `-no-window -no-audio -cores 2 -memory 2048` 极简配置，彻底去除传统模拟器的冗余 Qt 窗体与高内存占用，支持 **Quick Boot 快照** 秒级唤醒与合盖休眠挂起。 |
+| **无极窗口自由调节** | 去除固定最大/最小尺寸死锁，支持鼠标拖拽窗口边缘**无极自由缩放**（最小 320×568，无上限）与 **9:16 比例锁定**一键切换，配合 `WindowAccessor` 自动记忆上次窗口宽高与位置。 |
+| **三种网络模式秒级切换** | 原生支持 **直连网络（NAT）**、**Clash / Mihomo 代理（`10.0.2.2:7890`）** 以及 **自定义受控代理（Host:Port）**，无需修改宿主机局域网绑定即可在沙箱内安全分流。 |
+| **双通道 `.llpatch` 热升级** | **通道 A**：启动自动执行 `appops set ... REQUEST_INSTALL_PACKAGES allow` 预授权，100% 兼容浪理财应用内 `.llpatch` 增量热更新。<br />**通道 B**：宿主直连 `langlicai-lite-releases` 检测 `latest.json`，一键静默覆盖安装（`adb install -r -d`），完整保留 SQLite 账本与登录态。 |
+| **极简冷灰 / 钛金属控制台** | 沿用浪理财 Lite 标志性的中性冷灰调色板（`LitePalette`），支持 macOS 深浅外观自适应；集成环境自检灯、一键截屏分享、Quick Boot 快照管理与 Apple Unified Logging (`RuntimeLog`) 实时诊断。 |
 
 ---
 
@@ -65,60 +51,70 @@
 ```text
 langlicai-lite-for-macos/
 ├── Config/
-│   └── Info.plist                  # macOS App Bundle 核心配置 (CFBundleName: 浪理财Lite)
+│   └── Info.plist                  # macOS App Bundle 配置 (CFBundleName: 浪理财Lite, LSMinimumSystemVersion: 14.0)
 ├── Sources/
-│   ├── LedgerCore/                 # 跨平台核心业务逻辑 (Swift Package Library)
-│   │   ├── ExtendedQuotePriority.swift # 延长时段报价优先级链条 (百度 > 东财 > TV)
-│   │   ├── HeatmapTileLayout.swift     # 热力图方块自适应压缩排版规范
-│   │   ├── TencentPeriodMetrics.swift  # 腾讯行情多周期直读模型
-│   │   ├── TradingViewBatchParser.swift# TradingView 美股批量报价解析器
-│   │   ├── Ledger.swift                # SQLite 账本底座与流水重放
-│   │   ├── LedgerCSV.swift             # CSV 导入导出与冲突比对
-│   │   ├── MarketCalendar.swift        # 全球交易所日历与交易时段判定
-│   │   ├── PortfolioTrend.swift        # 全账户盘中资产估值与趋势采样
-│   │   └── LiteLog.swift               # Apple Unified Logging 统一系统诊断引擎
-│   └── LangLiCai/                  # macOS 客户端界面与交互实现 (SwiftUI)
-│       ├── App.swift                   # 应用主入口、窗口配置与全局路由
-│       ├── HeatmapView.swift           # 全市场热力图、多周期秒切与 4 秒后台刷新
-│       ├── OverviewView.swift          # 资产总览、持仓走势折线/K 线看板
-│       ├── HoldingsView.swift          # 真实持仓盈亏明细与逐笔交割单
-│       ├── PicksTable.swift            # MyPicks 自选股看板与详情联动
-│       ├── GlobalMarketView.swift      # 全球市场指数与天气晴雨表
-│       ├── NewsView.swift              # 华尔街见闻与财联社快讯聚合
-│       ├── AdvisorView.swift           # DeepSeek 两阶段联网理财师
-│       ├── OneDriveView.swift          # OneDrive 端到端云备份与快照恢复
-│       └── Resources/                  # 1135 枚高清圆标、标的池与品牌原料
+│   ├── RuntimeCore/                # Android App Runtime 核心引擎 (Swift Package Library)
+│   │   ├── RuntimeConfig.swift         # VMProfile / DisplayProfile / NetworkMode / WindowGeometry / HotUpdatePolicy
+│   │   ├── ToolchainLocator.swift      # ARM64 / Hypervisor / ADB / Emulator / scrcpy / AVD 自动探测
+│   │   ├── ProcessRunner.swift         # 异步子进程执行器、实时日志流与优雅终止
+│   │   ├── EmulatorController.swift    # 无头 AVD 启停、Quick Boot 快照与休眠唤醒
+│   │   ├── HotUpdateEngine.swift       # 应用内 .llpatch 预授权与宿主静默覆盖升级
+│   │   ├── ScrcpyController.swift      # 动态虚拟显示 (--new-display) 与 60fps 投屏控制
+│   │   └── RuntimeDiagnostics.swift    # Apple Unified Logging (RuntimeLog)
+│   └── LangLiCaiApp/               # macOS SwiftUI / AppKit 外壳
+│       ├── LangLiCaiRuntimeApp.swift   # @main 入口、无极窗口管理与 WindowAccessor
+│       ├── RuntimeViewModel.swift      # @MainActor 沙箱生命周期、网络模式、热升级与窗口状态管理
+│       └── ContentView.swift           # 中性冷灰控制台、StageView 运行舞台与 ToolchainCheckView 自检面板
 ├── Tests/
-│   └── LedgerCoreTests/            # 完整单元回归测试套件 (与 Android 对照)
+│   └── RuntimeCoreTests/           # RuntimeCore 单元测试套件
 ├── scripts/
-│   └── package-dmg.sh              # 智能出包脚本 (Universal 二进制 + 图标生成 + DMG 封装)
+│   ├── setup-runtime.sh            # 一键探测/安装 Homebrew 依赖、创建 LangLiCaiRuntime AVD 与拉取最新 APK
+│   ├── launch-runtime.sh           # CLI 一键验证启动脚本 (--direct / --clash / --size)
+│   └── package-dmg.sh              # 构建 LangLiCai.app 并封装 DMG 与 .sha256
 ├── docs/
-│   └── android-parity.md           # 与 Android Lite 1.3.13 逐项功能对照与验收记录
+│   ├── runtime-architecture.md     # Android App Runtime for macOS 完整架构设计文档
+│   └── android-parity.md           # 历史原生移植对照记录
 ├── .github/workflows/
-│   ├── macos.yml                   # 日常推送测试、Universal 编译与分享卡验证
-│   └── release.yml                 # 纯云端一键自动化打包与 GitHub Release 发布
+│   ├── macos.yml                   # CI 编译与单元测试
+│   └── release.yml                 # 自动化打包并发布 GitHub Release
 └── Package.swift                   # Swift Package Manager 工程清单
 ```
 
 ---
 
-## 本地构建与验证
+## 快速上手与本地验证
 
-### 1. 运行完整单元测试集
+### 1. 初始化运行时依赖与 AVD（首次运行）
 ```bash
-swift test
+./scripts/setup-runtime.sh --auto-install
+```
+脚本将自动检查 Apple Silicon 环境、`adb`、`emulator`、`scrcpy`，创建 2核/2GB 的 `LangLiCaiRuntime` (Android 14 ARM64) 虚拟设备，并缓存官方最新 APK。
+
+### 2. CLI 一键启动验证
+```bash
+# 直连模式启动，默认无极尺寸
+./scripts/launch-runtime.sh --direct
+
+# 启用宿主机 Clash 代理 (默认 7890) 并指定初始窗口尺寸
+./scripts/launch-runtime.sh --clash 7890 --size 450x800
 ```
 
-### 2. 本地以 Debug 模式启动客户端
+### 3. 运行单元测试与构建应用
 ```bash
+swift test
 swift run LangLiCai
 ```
 
-### 3. 本地一键打包 DMG 镜像
+### 4. 查看系统级诊断日志
+```bash
+log stream --predicate 'subsystem == "com.longwishine.langlicai.runtime"'
+```
+
+### 5. 打包 DMG 镜像
 ```bash
 ./scripts/package-dmg.sh
 ```
-打包成功后，可在 `dist/` 目录下找到生成的 `浪理财Lite-1.3.13-macOS.dmg` 及其 `.sha256` 校验和文件。
+打包产物位于 `dist/` 目录，包含 `浪理财Lite-<ver>-macOS.dmg`、`LangLiCai-Lite-<ver>-macOS.dmg` 及 `.sha256` 校验文件。
 
 ---
 

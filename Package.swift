@@ -9,19 +9,28 @@ let package = Package(
     name: "LangLiCai",
     platforms: [.macOS(.v14)],
     targets: [
-        .target(name: "LedgerCore"),
-        .executableTarget(
-            name: "LangLiCai", dependencies: ["LedgerCore"], resources: [
-                .process("Resources/LiteWave.png"),
-                .process("Resources/heatmap_stocks.json"),
-                .process("Resources/heatmap_csi300.json"),
-                .process("Resources/token_pool_cn.json"),
-                .process("Resources/token_pool_us.json"),
-                .copy("Resources/HeatmapIcons")
-            ],
-            linkerSettings: [.unsafeFlags(["-Xlinker", "-sectcreate", "-Xlinker", "__TEXT",
-                                          "-Xlinker", "__info_plist", "-Xlinker", privacyInfo])]
+        .target(
+            name: "RuntimeCore",
+            path: "Sources/RuntimeCore"
         ),
-        .testTarget(name: "LedgerCoreTests", dependencies: ["LedgerCore"])
+        .executableTarget(
+            name: "LangLiCai",
+            dependencies: ["RuntimeCore"],
+            path: "Sources/LangLiCaiApp",
+            resources: [
+                .process("Resources/LiteWave.png")
+            ],
+            linkerSettings: [
+                .unsafeFlags([
+                    "-Xlinker", "-sectcreate", "-Xlinker", "__TEXT",
+                    "-Xlinker", "__info_plist", "-Xlinker", privacyInfo
+                ])
+            ]
+        ),
+        .testTarget(
+            name: "RuntimeCoreTests",
+            dependencies: ["RuntimeCore"],
+            path: "Tests/RuntimeCoreTests"
+        )
     ]
 )

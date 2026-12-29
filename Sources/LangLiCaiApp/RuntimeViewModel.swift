@@ -1,0 +1,466 @@
+import AppKit
+import Foundation
+import RuntimeCore
+import SwiftUI
+
+enum RuntimeLifecycleState: Equatable {
+    case idle
+    case starting
+    case running
+    case sleeping
+    case error(String)
+
+    var isActive: Bool {
+        switch self {
+        case .running, .sleeping: return true
+        case .idle, .starting, .error: return false
+        }
+    }
+
+    var badgeText: String {
+        switch self {
+        case .idle: return "空闲"
+        case .starting: return "启动中"
+        case .running: return "运行中"
+        case .sleeping: return "休眠"
+        case .error: return "异常"
+        }
+    }
+}
+
+@MainActor
+final class RuntimeViewModel: ObservableObject {
+    @Published var config: RuntimeConfig
+    @Published var lifecycleState: RuntimeLifecycleState = .idle
+    @Published var statusMessage: String = "等待启动沙箱"
+    @Published var toolchainStatus: ToolchainStatus = ToolchainLocator.detect()
+
+    @Published var installedVersion: InstalledAppVersion?
+    @Published var latestRelease: ReleaseInfo?
+    @Published var inAppHotUpdateAuthorized: Bool = false
+    @Published var isCheckingUpdate: Bool = false
+    @Published var isUpgrading: Bool = false
+    @Published var isRunningSetup: Bool = false
+
+    @Published var consoleLogs: [String] = []
+    @Published var lastScreenshotURL: URL?
+
+    private let emulatorController = EmulatorController()
+    private let scrcpyController = ScrcpyController()
+    private var hasAppeared = false
+
+    private static let configDefaultsKey = "com.longwishine.langlicai.runtime.config.v1"
+
+    init() {
+        if let data = UserDefaults.standard.data(forKey: Self.configDefaultsKey),
+           let decoded = try? JSONDecoder().decode(RuntimeConfig.self, from: data) {
+            self.config = decoded
+        } else {
+            self.config = .default
+        }
+    }
+
+    // MARK: - 计算属性
+
+    var networkMode: NetworkMode { config.network }
+    var scaleMode: WindowScaleMode { config.display.scaleMode }
+    var windowGeometry: WindowGeometry { config.display.windowGeometry }
+
+    var installedVersionText: String? {
+        installedVersion?.versionName
+    }
+
+    var latestVersionText: String? {
+        latestRelease?.latest
+    }
+
+    var hasUpdateAvailable: Bool {
+        guard let latestRelease else { return false }
+        return HotUpdateEngine.isUpdateAvailable(installed: installedVersion, latest: latestRelease)
+    }
+
+    // MARK: - 生命周期入口
+
+    func onAppear() async {
+        guard !hasAppeared else { return }
+        hasAppeared = true
+        refreshToolchain()
+        appendLog("[Host] 工具链探测完成：ARM64=\(toolchainStatus.isArm64Host), AVDs=\(toolchainStatus.existingAVDs.joined(separator: ", "))")
+
+        if config.hotUpdate.autoCheckOnLaunch {
+            await checkForUpdates()
+        }
+    }
+
+    func refreshToolchain() {
+        toolchainStatus = ToolchainLocator.detect()
+    }
+
+    // MARK: - 沙箱启停与休眠
+
+    func startOrRestartRuntime() async {
+        if lifecycleState.isActive {
+            await stopRuntime()
+        }
+
+        refreshToolchain()
+        guard let emulatorPath = toolchainStatus.emulatorPath,
+              let adbPath = toolchainStatus.adbPath,
+              let scrcpyPath = toolchainStatus.scrcpyPath else {
+            let missing = toolchainStatus.missingTools.joined(separator: ", ")
+            let msg = "缺少运行时依赖: \(missing.isEmpty ? "请先初始化环境" : missing)"
+            lifecycleState = .error(msg)
+            statusMessage = msg
+            appendLog("[Error] \(msg)")
+            return
+        }
+
+        lifecycleState = .starting
+        statusMessage = "正在启动 Android 14 无头沙箱…"
+        appendLog("[Emulator] 启动 AVD=\(config.vm.avdName), cores=\(config.vm.cores), memory=\(config.vm.memoryMB)MB, network=\(config.network.description)")
+
+        do {
+            try await emulatorController.start(
+                emulatorPath: emulatorPath,
+                adbPath: adbPath,
+                config: config,
+                onOutput: { [weak self] line in
+                    Task { @MainActor [weak self] in
+                        self?.appendLog("[Emulator] \(line)")
+                    }
+                }
+            )
+
+            // 预授权应用内 .llpatch 增量热升级
+            if config.hotUpdate.allowInAppOverlayUpdate {
+                do {
+                    try await HotUpdateEngine.ensureInAppHotUpdatePermission(
+                        adbPath: adbPath,
+                        package: config.targetPackage
+                    )
+                    inAppHotUpdateAuthorized = true
+                    appendLog("[HotUpdate] 已预授权 REQUEST_INSTALL_PACKAGES (.llpatch 就绪)")
+                } catch {
+                    inAppHotUpdateAuthorized = false
+                    appendLog("[HotUpdate] 预授权失败（可在运行后重试）: \(error.localizedDescription)")
+                }
+            }
+
+            // 查询沙箱内已安装版本
+            installedVersion = try? await HotUpdateEngine.queryInstalledVersion(
+                adbPath: adbPath,
+                package: config.targetPackage
+            )
+            if let installedVersion {
+                appendLog("[HotUpdate] 沙箱内应用版本: \(installedVersion.versionName) (\(installedVersion.versionCode))")
+            }
+
+            // 启动 scrcpy 60fps 视窗
+            try await scrcpyController.start(
+                scrcpyPath: scrcpyPath,
+                config: config,
+                borderless: false,
+                adaptiveResolution: true,
+                onOutput: { [weak self] line in
+                    Task { @MainActor [weak self] in
+                        self?.appendLog("[scrcpy] \(line)")
+                    }
+                }
+            )
+
+            lifecycleState = .running
+            statusMessage = "运行中 · \(config.network.description)"
+            appendLog("[Runtime] 浪理财Lite 运行时已就绪")
+        } catch {
+            let msg = error.localizedDescription
+            lifecycleState = .error(msg)
+            statusMessage = "启动失败"
+            appendLog("[Error] \(msg)")
+        }
+    }
+
+    func stopRuntime() async {
+        statusMessage = "正在停止沙箱…"
+        await scrcpyController.stop()
+        await emulatorController.stop(adbPath: toolchainStatus.adbPath)
+        lifecycleState = .idle
+        statusMessage = "已停止"
+        appendLog("[Runtime] 沙箱与 scrcpy 已停止")
+    }
+
+    func pauseForSleep() async {
+        guard let adbPath = toolchainStatus.adbPath else { return }
+        do {
+            try await emulatorController.pauseForSleep(adbPath: adbPath)
+            lifecycleState = .sleeping
+            statusMessage = "已休眠挂起"
+            appendLog("[Emulator] 已执行 avd pause 休眠挂起")
+        } catch {
+            appendLog("[Error] 休眠挂起失败: \(error.localizedDescription)")
+        }
+    }
+
+    func resumeFromWake() async {
+        guard let adbPath = toolchainStatus.adbPath else { return }
+        do {
+            try await emulatorController.resumeFromWake(adbPath: adbPath)
+            lifecycleState = .running
+            statusMessage = "运行中 · \(config.network.description)"
+            appendLog("[Emulator] 已从休眠唤醒恢复")
+        } catch {
+            appendLog("[Error] 唤醒恢复失败: \(error.localizedDescription)")
+        }
+    }
+
+    func relaunchScrcpyWindow() async {
+        guard let scrcpyPath = toolchainStatus.scrcpyPath else { return }
+        do {
+            config = try await scrcpyController.updateWindowGeometry(
+                windowGeometry,
+                scaleMode: scaleMode,
+                scrcpyPath: scrcpyPath,
+                config: config,
+                borderless: false,
+                adaptiveResolution: true,
+                onOutput: { [weak self] line in
+                    Task { @MainActor [weak self] in
+                        self?.appendLog("[scrcpy] \(line)")
+                    }
+                }
+            )
+            persistConfig()
+            appendLog("[scrcpy] 已按 \(Int(windowGeometry.width))×\(Int(windowGeometry.height)) (\(scaleMode.displayName)) 重连视窗")
+        } catch {
+            appendLog("[Error] 重连 scrcpy 失败: \(error.localizedDescription)")
+        }
+    }
+
+    // MARK: - 网络与窗口无极调节
+
+    func setNetworkMode(_ mode: NetworkMode) {
+        config.network = mode
+        persistConfig()
+        appendLog("[Network] 网络模式切换为: \(mode.description)")
+        if lifecycleState == .running {
+            statusMessage = "网络配置已更新，重启沙箱生效"
+        }
+    }
+
+    func setScaleMode(_ mode: WindowScaleMode) {
+        config.display.scaleMode = mode
+        config.display.windowGeometry = config.display.windowGeometry.normalized(for: mode)
+        persistConfig()
+        appendLog("[Window] 缩放模式切换为: \(mode.displayName)")
+    }
+
+    func updateWindowGeometry(_ geometry: WindowGeometry) {
+        let normalized = geometry.normalized(for: scaleMode)
+        guard config.display.windowGeometry != normalized else { return }
+        config.display.windowGeometry = normalized
+        persistConfig()
+    }
+
+    // MARK: - 双通道热升级
+
+    func checkForUpdates() async {
+        guard !isCheckingUpdate else { return }
+        isCheckingUpdate = true
+        defer { isCheckingUpdate = false }
+
+        do {
+            let release = try await HotUpdateEngine.fetchLatestReleaseInfo(
+                manifestURL: config.hotUpdate.releaseManifestURL,
+                proxy: config.network.proxyAddress
+            )
+            latestRelease = release
+            appendLog("[HotUpdate] GitHub 最新版本: \(release.latest) (tag: \(release.tag))")
+
+            if let adbPath = toolchainStatus.adbPath, lifecycleState.isActive {
+                installedVersion = try? await HotUpdateEngine.queryInstalledVersion(
+                    adbPath: adbPath,
+                    package: config.targetPackage
+                )
+            }
+        } catch {
+            appendLog("[HotUpdate] 检查更新失败: \(error.localizedDescription)")
+        }
+    }
+
+    func reauthorizeInAppHotUpdate() async {
+        guard let adbPath = toolchainStatus.adbPath else { return }
+        do {
+            try await HotUpdateEngine.ensureInAppHotUpdatePermission(
+                adbPath: adbPath,
+                package: config.targetPackage
+            )
+            inAppHotUpdateAuthorized = true
+            appendLog("[HotUpdate] 已重新授予 REQUEST_INSTALL_PACKAGES")
+        } catch {
+            appendLog("[HotUpdate] 授权失败: \(error.localizedDescription)")
+        }
+    }
+
+    func performSilentUpgrade() async {
+        guard let adbPath = toolchainStatus.adbPath else { return }
+        guard !isUpgrading else { return }
+        isUpgrading = true
+        defer { isUpgrading = false }
+
+        do {
+            if latestRelease == nil {
+                latestRelease = try await HotUpdateEngine.fetchLatestReleaseInfo(
+                    manifestURL: config.hotUpdate.releaseManifestURL,
+                    proxy: config.network.proxyAddress
+                )
+            }
+            guard let release = latestRelease else { return }
+
+            appendLog("[HotUpdate] 开始宿主静默覆盖升级至 \(release.latest)（保留 SQLite 账本与登录态）…")
+            try await HotUpdateEngine.performHostSilentUpgrade(
+                adbPath: adbPath,
+                apkURL: release.apkURL,
+                package: config.targetPackage,
+                ensureHotUpdatePermission: config.hotUpdate.allowInAppOverlayUpdate,
+                proxy: config.network.proxyAddress
+            )
+            inAppHotUpdateAuthorized = config.hotUpdate.allowInAppOverlayUpdate
+            installedVersion = try? await HotUpdateEngine.queryInstalledVersion(
+                adbPath: adbPath,
+                package: config.targetPackage
+            )
+            appendLog("[HotUpdate] 静默覆盖升级完成！当前版本: \(installedVersion?.versionName ?? release.latest)")
+        } catch {
+            appendLog("[Error] 静默升级失败: \(error.localizedDescription)")
+        }
+    }
+
+    // MARK: - 截屏与环境初始化
+
+    func captureScreenshot() async {
+        guard let adbPath = toolchainStatus.adbPath else { return }
+        let picturesDir = FileManager.default.urls(for: .picturesDirectory, in: .userDomainMask).first
+            ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Pictures")
+        let targetDir = picturesDir.appendingPathComponent("LangLiCaiLite", isDirectory: true)
+        try? FileManager.default.createDirectory(at: targetDir, withIntermediateDirectories: true)
+
+        let formatter = DateFormatter()
+        formatter.dateFormat = "yyyyMMdd-HHmmss"
+        let filename = "LangLiCai-\(formatter.string(from: Date())).png"
+        let localURL = targetDir.appendingPathComponent(filename)
+        let remotePath = "/sdcard/Download/\(filename)"
+
+        do {
+            _ = try await ProcessRunner.run(
+                executable: adbPath,
+                arguments: ["shell", "screencap", "-p", remotePath],
+                timeout: 15
+            )
+            let pullResult = try await ProcessRunner.run(
+                executable: adbPath,
+                arguments: ["pull", remotePath, localURL.path],
+                timeout: 15
+            )
+            _ = try? await ProcessRunner.run(
+                executable: adbPath,
+                arguments: ["shell", "rm", "-f", remotePath],
+                timeout: 10
+            )
+
+            if pullResult.succeeded && FileManager.default.fileExists(atPath: localURL.path) {
+                lastScreenshotURL = localURL
+                appendLog("[Stage] 截屏已保存: \(localURL.path)")
+            } else {
+                appendLog("[Error] 截屏拉取失败: \(pullResult.stderr)")
+            }
+        } catch {
+            appendLog("[Error] 截屏失败: \(error.localizedDescription)")
+        }
+    }
+
+    func runSetupScript() async {
+        guard !isRunningSetup else { return }
+        guard let scriptPath = resolveSetupScriptPath() else {
+            appendLog("[Error] 未找到 scripts/setup-runtime.sh")
+            return
+        }
+
+        isRunningSetup = true
+        defer {
+            isRunningSetup = false
+            refreshToolchain()
+        }
+
+        appendLog("[Setup] 开始执行 \(scriptPath) --auto-install …")
+        do {
+            let result = try await ProcessRunner.run(
+                executable: "/bin/bash",
+                arguments: [scriptPath, "--auto-install"],
+                timeout: 600,
+                onStdoutLine: { [weak self] line in
+                    Task { @MainActor [weak self] in
+                        self?.appendLog("[Setup] \(line)")
+                    }
+                },
+                onStderrLine: { [weak self] line in
+                    Task { @MainActor [weak self] in
+                        self?.appendLog("[Setup] \(line)")
+                    }
+                }
+            )
+            appendLog("[Setup] 执行完成 (exitCode=\(result.exitCode))")
+        } catch {
+            appendLog("[Error] setup-runtime.sh 执行失败: \(error.localizedDescription)")
+        }
+    }
+
+    func copySetupCommand() {
+        let command = "./scripts/setup-runtime.sh --auto-install"
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(command, forType: .string)
+        appendLog("[Host] 已复制初始化命令到剪贴板: \(command)")
+    }
+
+    func openConsoleApp() {
+        let consoleURL = URL(fileURLWithPath: "/System/Applications/Utilities/Console.app")
+        NSWorkspace.shared.open(consoleURL)
+    }
+
+    func clearLogs() {
+        consoleLogs.removeAll()
+    }
+
+    // MARK: - 私有辅助
+
+    private func appendLog(_ line: String) {
+        let timestamp = Self.logTimestampFormatter.string(from: Date())
+        consoleLogs.append("[\(timestamp)] \(line)")
+        if consoleLogs.count > 400 {
+            consoleLogs.removeFirst(consoleLogs.count - 400)
+        }
+        RuntimeLog.info(RuntimeLog.host, line)
+    }
+
+    private func persistConfig() {
+        if let data = try? JSONEncoder().encode(config) {
+            UserDefaults.standard.set(data, forKey: Self.configDefaultsKey)
+        }
+    }
+
+    private func resolveSetupScriptPath() -> String? {
+        if let bundled = Bundle.main.url(forResource: "setup-runtime", withExtension: "sh")?.path,
+           FileManager.default.isExecutableFile(atPath: bundled) {
+            return bundled
+        }
+        let cwdPath = FileManager.default.currentDirectoryPath + "/scripts/setup-runtime.sh"
+        if FileManager.default.fileExists(atPath: cwdPath) {
+            return cwdPath
+        }
+        return nil
+    }
+
+    private static let logTimestampFormatter: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.dateFormat = "HH:mm:ss"
+        return formatter
+    }()
+}

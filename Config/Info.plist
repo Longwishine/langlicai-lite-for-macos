@@ -18,13 +18,22 @@
   <string>137</string>
   <key>CFBundleIconFile</key>
   <string>AppIcon</string>
+  <key>LSApplicationCategoryType</key>
+  <string>public.app-category.finance</string>
   <key>LSMinimumSystemVersion</key>
   <string>14.0</string>
   <key>NSHighResolutionCapable</key>
   <true/>
-  <key>NSMicrophoneUsageDescription</key>
-  <string>用于语音记账和语音提问，识别文字会先供你编辑。</string>
-  <key>NSSpeechRecognitionUsageDescription</key>
-  <string>把语音转为可编辑文字，供你核对后再提交。</string>
+  <key>NSLocalNetworkUsageDescription</key>
+  <string>浪理财Lite 需要通过本地回环网络与 Android 运行时沙箱（ADB / scrcpy）及本地代理服务通信。</string>
+  <key>NSAccessibilityUsageDescription</key>
+  <string>用于协调 scrcpy 沙箱视窗的无极尺寸调节、无边框吸附对齐与键鼠交互透传。</string>
+  <key>NSAppleEventsUsageDescription</key>
+  <string>用于在缺少运行时依赖时引导启动终端执行环境初始化脚本（setup-runtime.sh）。</string>
+  <key>NSAppTransportSecurity</key>
+  <dict>
+    <key>NSAllowsLocalNetworking</key>
+    <true/>
+  </dict>
 </dict>
 </plist>

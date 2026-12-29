@@ -11,23 +11,20 @@ permissions:
   contents: read
 jobs:
   check:
-    runs-on: macos-15-intel
-    steps:
-      - uses: actions/checkout@v4
-      - run: swift test
-      - run: swift build -c release --arch arm64 --arch x86_64
-        if: github.event_name == 'workflow_dispatch'
-
-  visual-review:
+    name: Build & Test (Apple Silicon)
     runs-on: macos-15
-    timeout-minutes: 25
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
-      - name: Render share cards with synthetic data
-        run: swift run LangLiCai --render-stock-share-review "$RUNNER_TEMP/lite-review"
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: share-card-review
-          path: ${{ runner.temp }}/lite-review/*.png
-          if-no-files-found: warn
+      - name: Verify Runtime Scripts Syntax
+        run: |
+          bash -n scripts/setup-runtime.sh
+          bash -n scripts/launch-runtime.sh
+          bash -n scripts/package-dmg.sh
+      - name: Run Swift Tests
+        run: swift test
+      - name: Build Release Binary (arm64)
+        run: swift build -c release --arch arm64
+      - name: Build Universal Binary (manual dispatch)
+        if: github.event_name == 'workflow_dispatch'
+        run: swift build -c release --arch arm64 --arch x86_64
