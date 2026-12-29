@@ -41,6 +41,10 @@ public struct Entry: Codable, Equatable, Identifiable, Sendable {
     public var amount: Decimal
     public var shares: Decimal
     public var price: Decimal
+    public var name: String?
+    public var sourceTimestamp: Decimal?
+    public var sourceMarket: String?
+    public var marketVerified: Bool?
     public var note: String
     public var voided: Bool
 

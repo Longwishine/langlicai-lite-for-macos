@@ -1,5 +1,6 @@
 import Foundation
 import SwiftUI
+import LedgerCore
 
 struct Security: Codable, Identifiable {
     let symbol: String
@@ -34,6 +35,31 @@ struct PortfolioView: View {
     @State private var editing: Security?
     @State private var selection: String?
     @State private var storageError: String?
+    @State private var quotes: [String: MarketQuote] = [:]
+    @State private var quoteStatus: String?
+    @State private var loadingQuotes = false
+
+    private var positions: [Position] {
+        (ledgerStore.ledger?.positions.values.sorted { $0.symbol < $1.symbol }) ?? []
+    }
+
+    private var quoteSymbols: [String] {
+        Array(Set(portfolio.map(\.symbol) + positions.map(\.symbol))).sorted()
+    }
+
+    private func refreshQuotes() async {
+        guard !loadingQuotes, !quoteSymbols.isEmpty else { return }
+        loadingQuotes = true
+        defer { loadingQuotes = false }
+        do {
+            let symbols = Set(quoteSymbols.map(Currency.normalize))
+            let fetched = try await TencentQuotes.fetch(quoteSymbols)
+            quotes.merge(fetched, uniquingKeysWith: { old, new in new.timestamp >= old.timestamp ? new : old })
+            quoteStatus = fetched.isEmpty ? "暂未收到报价" : "本次收到 \(fetched.count)/\(symbols.count) 条报价"
+        } catch {
+            quoteStatus = "刷新失败，保留已有报价"
+        }
+    }
 
     private var portfolio: [Security] {
         guard !stored.isEmpty else { return [] }
@@ -59,16 +85,30 @@ struct PortfolioView: View {
                 VStack(alignment: .leading) {
                     Text(holdingsOnly ? "我的持仓" : "我的自选")
                         .font(.largeTitle.bold())
-                    Text("报价由你录入，可选择证券更新价格或持仓。")
+                    Text(quoteStatus ?? "腾讯盘中快照 · 以报价时间为准")
                         .foregroundStyle(.secondary)
-                    if rows.isEmpty {
+                    if holdingsOnly {
+                        HoldingsView(positions: positions, quotes: quotes)
+                        if !rows.isEmpty {
+                            DisclosureGroup("旧版手动持仓") {
+                                ForEach(rows) { row in
+                                    Text("\(row.symbol) · \(row.quantity.formatted()) 股")
+                                }
+                            }
+                        }
+                    } else if rows.isEmpty {
                         ContentUnavailableView("暂无证券", systemImage: "chart.line.uptrend.xyaxis",
                                                description: Text("使用工具栏添加证券。"))
                     } else {
                         Table(rows, selection: $selection) {
                             TableColumn("代码", value: \.symbol)
                             TableColumn("加入日期") { Text($0.added, style: .date) }
-                            TableColumn("现价") { row in Text(row.price?.formatted() ?? "—") }
+                            TableColumn("现价") { row in
+                                Text((quotes[Currency.normalize(row.symbol)]?.price ?? row.price)?.formatted() ?? "—")
+                            }
+                            TableColumn("盘中涨跌") { row in
+                                Text(quotes[Currency.normalize(row.symbol)]?.change?.formatted(.percent.precision(.fractionLength(2))) ?? "—")
+                            }
                             TableColumn("持仓数量") { Text($0.quantity.formatted()) }
                             TableColumn("持仓盈亏") { row in
                                 Text(row.quantity > 0 ? row.profit?.formatted() ?? "—" : "—")
@@ -78,6 +118,10 @@ struct PortfolioView: View {
                 }
                 .padding()
                 .toolbar {
+                    Button("刷新行情", systemImage: "arrow.clockwise") {
+                        Task { await refreshQuotes() }
+                    }.disabled(loadingQuotes || quoteSymbols.isEmpty)
+                    if !holdingsOnly {
                     Button("添加", systemImage: "plus") { editing = nil; editor = true }
                     Button("编辑", systemImage: "pencil") {
                         editing = portfolio.first { $0.id == selection }
@@ -89,6 +133,7 @@ struct PortfolioView: View {
                         selection = nil
                     }
                     .disabled(selection == nil)
+                    }
                 }
             }
         }

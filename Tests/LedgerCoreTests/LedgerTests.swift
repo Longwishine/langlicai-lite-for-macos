@@ -24,3 +24,16 @@ final class LedgerTests: XCTestCase {
         XCTAssertThrowsError(try Ledger(entries: [sale]))
     }
 }
+
+extension LedgerTests {
+    func testCSVQuotedFieldsAndMerge() throws {
+        let entry = Entry(kind: .deposit, date: Date(timeIntervalSince1970: 1000), currency: .CNY,
+                          amount: 100, note: "备注,\"引号\"\n第二行")
+        let decoded = try LedgerCSV.decode(LedgerCSV.encode([entry]))
+        XCTAssertEqual(decoded.first?.note, entry.note)
+        XCTAssertEqual(try LedgerCSV.merge([entry], with: decoded), [entry])
+        var conflicting = entry
+        conflicting.amount = 200
+        XCTAssertThrowsError(try LedgerCSV.merge([entry], with: [conflicting]))
+    }
+}

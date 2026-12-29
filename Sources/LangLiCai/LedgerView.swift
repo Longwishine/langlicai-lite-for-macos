@@ -2,6 +2,7 @@ import Foundation
 import LedgerCore
 import SwiftUI
 import SQLite3
+import UniformTypeIdentifiers
 
 @MainActor
 final class LedgerStore: ObservableObject {
@@ -45,6 +46,15 @@ final class LedgerStore: ObservableObject {
         } else {
             updated.append(entry)
         }
+        replace(updated, expected: entries)
+    }
+
+    func replace(_ updated: [Entry], expected: [Entry]) {
+        guard ledger != nil else { return }
+        guard entries == expected else {
+            error = "账本已变更，请重新预览。"
+            return
+        }
         do {
             let next = try Ledger(entries: updated)
             let data = try JSONEncoder().encode(updated)
@@ -86,6 +96,17 @@ struct LedgerView: View {
     @ObservedObject var store: LedgerStore
     @State private var draft: Entry?
     @State private var selection: UUID?
+    @State private var importsCSV = false
+    @State private var exportsCSV = false
+    @State private var document: LedgerDocument?
+    @State private var preview: ImportPreview?
+    @State private var transferError: String?
+
+    private struct ImportPreview: Identifiable {
+        let id = UUID()
+        let original: [Entry]
+        let merged: [Entry]
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
@@ -111,6 +132,13 @@ struct LedgerView: View {
                     Button("新增流水", systemImage: "plus") {
                         draft = Entry(kind: .deposit, currency: .CNY, amount: 0)
                     }
+                    Button("导入 CSV", systemImage: "square.and.arrow.down") { importsCSV = true }
+                    Button("导出 CSV", systemImage: "square.and.arrow.up") {
+                        do {
+                            document = LedgerDocument(data: try LedgerCSV.encode(store.entries))
+                            exportsCSV = true
+                        } catch { transferError = error.localizedDescription }
+                    }.disabled(store.entries.isEmpty)
                     if let entry = store.entries.first(where: { $0.id == selection }) {
                         Button("编辑") { draft = entry }
                         Button(entry.voided ? "恢复" : "作废") {
@@ -130,9 +158,63 @@ struct LedgerView: View {
             }
         }
         .padding()
+        .fileImporter(isPresented: $importsCSV, allowedContentTypes: [.commaSeparatedText]) { result in
+            let original = store.entries
+            Task { @MainActor in
+                do {
+                    let url = try result.get()
+                    let merged = try await Task.detached(priority: .userInitiated) {
+                        let accessed = url.startAccessingSecurityScopedResource()
+                        defer { if accessed { url.stopAccessingSecurityScopedResource() } }
+                        let reader = try FileHandle(forReadingFrom: url)
+                        defer { try? reader.close() }
+                        let data = try reader.read(upToCount: LedgerCSV.maximumBytes + 1) ?? Data()
+                        return try LedgerCSV.merge(original, with: LedgerCSV.decode(data))
+                    }.value
+                    preview = ImportPreview(original: original, merged: merged)
+                } catch { transferError = error.localizedDescription }
+            }
+        }
+        .fileExporter(isPresented: $exportsCSV, document: document, contentType: .commaSeparatedText,
+                      defaultFilename: "LangLiCai-Ledger") { result in
+            if case .failure(let error) = result { transferError = error.localizedDescription }
+        }
+        .sheet(item: $preview) { preview in
+            VStack(alignment: .leading, spacing: 16) {
+                Text("合并预览").font(.headline)
+                Text("当前 \(preview.original.count) 条，将新增 \(preview.merged.count - preview.original.count) 条流水。")
+                HStack {
+                    Button("取消") { self.preview = nil }
+                    Spacer()
+                    Button("确认合并") {
+                        store.replace(preview.merged, expected: preview.original)
+                        self.preview = nil
+                    }.keyboardShortcut(.defaultAction)
+                }
+            }.padding(24).frame(width: 360)
+        }
+        .alert("流水传输失败", isPresented: Binding(get: { transferError != nil },
+                                               set: { if !$0 { transferError = nil } })) {
+            Button("好") { transferError = nil }
+        } message: { Text(transferError ?? "") }
         .sheet(item: $draft) { entry in
             LedgerEditor(entry: entry, onSave: store.save)
         }
+    }
+}
+
+private struct LedgerDocument: FileDocument {
+    static var readableContentTypes: [UTType] { [.commaSeparatedText] }
+    let data: Data
+
+    init(data: Data) { self.data = data }
+    init(configuration: ReadConfiguration) throws {
+        guard let data = configuration.file.regularFileContents else { throw LedgerCSV.Failure.invalidFile }
+        self.data = data
+    }
+
+    func fileWrapper(configuration: WriteConfiguration) throws -> FileWrapper {
+        FileWrapper(regularFileWithContents: data)
     }
 }
 
@@ -171,6 +253,9 @@ private struct LedgerEditor: View {
                         entry.shares = 0
                         entry.price = 0
                     }
+                    entry.sourceTimestamp = nil
+                    entry.sourceMarket = nil
+                    entry.marketVerified = nil
                     onSave(entry)
                     dismiss()
                 }

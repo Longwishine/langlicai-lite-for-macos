@@ -1,0 +1,107 @@
+import CoreFoundation
+import Foundation
+import LedgerCore
+
+struct MarketQuote: Sendable {
+    let price: Decimal
+    let previousClose: Decimal?
+    let timestamp: Date
+
+    var change: Decimal? { previousClose.map { (price - $0) / $0 } }
+}
+
+enum TencentQuotes {
+    static func fetch(_ symbols: [String]) async throws -> [String: MarketQuote] {
+        var codes: [String: String] = [:]
+        for symbol in symbols {
+            let code = Currency.normalize(symbol)
+            if let vendor = vendorCode(code) { codes[vendor] = code }
+        }
+        let ordered = codes.keys.sorted()
+        let now = Date()
+        var result: [String: MarketQuote] = [:]
+        var firstFailure: Error?
+        for start in stride(from: 0, to: ordered.count, by: 60) {
+            try Task.checkCancellation()
+            let batch = ordered[start..<min(start + 60, ordered.count)].joined(separator: ",")
+            guard let url = URL(string: "https://qt.gtimg.cn/q=" + batch) else { continue }
+            do {
+                let request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 15)
+                let (bytes, response) = try await URLSession.shared.bytes(for: request)
+                guard (response as? HTTPURLResponse)?.statusCode == 200 else {
+                    throw URLError(.badServerResponse)
+                }
+                var data = Data()
+                for try await byte in bytes {
+                    guard data.count < 1_048_576 else { throw URLError(.dataLengthExceedsMaximum) }
+                    data.append(byte)
+                }
+                let encoding = CFStringConvertEncodingToNSStringEncoding(CFStringEncoding(CFStringEncodings.GB_18030_2000.rawValue))
+                guard let text = String(data: data, encoding: String.Encoding(rawValue: encoding)) else {
+                    throw URLError(.cannotDecodeContentData)
+                }
+                result.merge(parse(text, codes: codes, now: now), uniquingKeysWith: { _, new in new })
+            } catch {
+                try Task.checkCancellation()
+                if firstFailure == nil { firstFailure = error }
+            }
+        }
+        if result.isEmpty, let firstFailure { throw firstFailure }
+        return result
+    }
+
+    private static func vendorCode(_ symbol: String) -> String? {
+        switch Currency.securityCurrency(symbol) {
+        case .HKD:
+            guard symbol.range(of: #"^HK[0-9]{5}$"#, options: .regularExpression) != nil else { return nil }
+            return "hk" + symbol.dropFirst(2)
+        case .CNY:
+            let prefix = symbol.hasPrefix("920") ? "bj" : symbol.first.map { "569".contains($0) } == true ? "sh" : "sz"
+            return prefix + symbol
+        case .USD:
+            guard symbol.range(of: #"^[A-Z][A-Z0-9.\-]{0,19}$"#, options: .regularExpression) != nil else { return nil }
+            return "us" + symbol
+        }
+    }
+
+    private static func parse(_ payload: String, codes: [String: String], now: Date) -> [String: MarketQuote] {
+        let dateFormats: [Currency: (String, String)] = [
+            .USD: ("yyyy-MM-dd HH:mm:ss", "America/New_York"),
+            .HKD: ("yyyy/MM/dd HH:mm:ss", "Asia/Hong_Kong"),
+            .CNY: ("yyyyMMddHHmmss", "Asia/Shanghai")
+        ]
+        let formatters = dateFormats.mapValues { format, zone in
+            let formatter = DateFormatter()
+            formatter.locale = Locale(identifier: "en_US_POSIX")
+            formatter.timeZone = TimeZone(identifier: zone)
+            formatter.dateFormat = format
+            return formatter
+        }
+        let posix = Locale(identifier: "en_US_POSIX")
+        var quotes: [String: MarketQuote] = [:]
+        for line in payload.split(whereSeparator: \.isNewline) {
+            let pair = line.split(separator: "\"", omittingEmptySubsequences: false)
+            guard pair.count >= 3, pair[0].hasPrefix("v_"), pair[0].hasSuffix("="),
+                  let symbol = codes[String(pair[0].dropFirst(2).dropLast())] else { continue }
+            let fields = pair[1].split(separator: "~", omittingEmptySubsequences: false)
+            guard fields.count > 32 else { continue }
+            let currency = Currency.securityCurrency(symbol)
+            var actual = fields[2].uppercased()
+            if currency == .USD {
+                actual = actual.replacingOccurrences(of: #"\.(OQ|N|AM)$"#, with: "", options: .regularExpression)
+            } else if currency == .HKD {
+                actual = Currency.normalize(actual)
+            }
+            guard actual == symbol,
+                  let price = Decimal(string: String(fields[3]), locale: posix), !price.isNaN, price > 0,
+                  let timestamp = formatters[currency]?.date(from: String(fields[30])),
+                  timestamp.timeIntervalSince1970 >= 0, timestamp.timeIntervalSince(now) <= 120
+            else { continue }
+            if symbol == "ANT", (Decimal(string: String(fields[6]), locale: posix) ?? 0) <= 0 { continue }
+            let previous = Decimal(string: String(fields[4]), locale: posix)
+                .flatMap { !$0.isNaN && $0 > 0 ? $0 : nil }
+            quotes[symbol] = MarketQuote(price: price, previousClose: previous, timestamp: timestamp)
+        }
+        return quotes
+    }
+}
