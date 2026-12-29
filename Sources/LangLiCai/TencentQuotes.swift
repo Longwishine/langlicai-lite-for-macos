@@ -6,6 +6,8 @@ struct MarketQuote: Sendable {
     let price: Decimal
     let previousClose: Decimal?
     let timestamp: Date
+    let capitalization: Decimal?
+    let turnover: Decimal?
 
     var change: Decimal? { previousClose.map { (price - $0) / $0 } }
 }
@@ -98,7 +100,15 @@ enum TencentQuotes {
             if symbol == "ANT", (Decimal(string: String(fields[6]), locale: posix) ?? 0) <= 0 { continue }
             let previous = Decimal(string: String(fields[4]), locale: posix)
                 .flatMap { !$0.isNaN && $0 > 0 ? $0 : nil }
-            quotes[symbol] = MarketQuote(price: price, previousClose: previous, timestamp: timestamp)
+            func positiveField(_ index: Int) -> Decimal? {
+                guard fields.indices.contains(index),
+                      let number = Decimal(string: String(fields[index]), locale: posix),
+                      !number.isNaN, number > 0 else { return nil }
+                return number
+            }
+            quotes[symbol] = MarketQuote(price: price, previousClose: previous, timestamp: timestamp,
+                                         capitalization: positiveField(45).map { $0 * 100_000_000 },
+                                         turnover: positiveField(37).map { currency == .CNY ? $0 * 10_000 : $0 })
         }
         return quotes
     }

@@ -62,13 +62,15 @@ struct PortfolioView: View {
     }
 
     private enum Section: CaseIterable {
-        case overview, picks, holdings, ledger
+        case overview, picks, holdings, markets, heatmap, ledger
 
         var title: String {
             switch self {
             case .overview: return "总览"
             case .picks: return "自选"
             case .holdings: return "持仓"
+            case .markets: return "环球市场"
+            case .heatmap: return "美股热力图"
             case .ledger: return "账本"
             }
         }
@@ -78,6 +80,8 @@ struct PortfolioView: View {
             case .overview: return "wallet.pass"
             case .picks: return "star"
             case .holdings: return "chart.pie"
+            case .markets: return "globe.asia.australia"
+            case .heatmap: return "square.grid.3x3.topleft.filled"
             case .ledger: return "list.bullet.rectangle"
             }
         }
@@ -121,6 +125,12 @@ struct PortfolioView: View {
                 } else {
                     ContentUnavailableView("无法读取账本", systemImage: "exclamationmark.circle",
                                            description: Text(ledgerStore.error ?? "请重新打开应用。"))
+                }
+            case .markets:
+                GlobalMarketView()
+            case .heatmap:
+                HeatmapView(picks: Set(portfolio.map { Currency.normalize($0.symbol) })) {
+                    history = HistorySelection(symbol: $0)
                 }
             case .ledger:
                 LedgerView(store: ledgerStore)
