@@ -91,6 +91,10 @@ enum StockShareReview {
                 throw CocoaError(.fileWriteUnknown)
             }
             try png.write(to: destination.appendingPathComponent("heatmap-dark.png"), options: .atomic)
+            guard let heatmapShare = HeatmapView.reviewSharePNG() else {
+                throw CocoaError(.fileWriteUnknown)
+            }
+            try heatmapShare.write(to: destination.appendingPathComponent("heatmap-share-dark.png"), options: .atomic)
             exit(EXIT_SUCCESS)
         } catch {
             FileHandle.standardError.write(Data((error.localizedDescription + "\n").utf8))

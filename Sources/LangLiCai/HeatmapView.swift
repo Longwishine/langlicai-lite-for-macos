@@ -1,3 +1,5 @@
+import AppKit
+import UniformTypeIdentifiers
 import LedgerCore
 import SwiftUI
 
@@ -46,6 +48,14 @@ struct HeatmapView: View {
     @State private var route: [Route] = []
     @State private var status: String?
     @State private var loading = false
+    @State private var share: ShareImage?
+    @State private var shareError: String?
+
+    private struct ShareImage: Identifiable {
+        let id = UUID()
+        let image: NSImage
+        let png: Data
+    }
     @State private var highlight = false
     @State private var turnover = false
     @State private var showsIndividuals = true
@@ -113,6 +123,8 @@ struct HeatmapView: View {
                 if scope == .us {
                     Toggle("休市参考", isOn: $showsWeekendReference)
                 }
+                Button("分享热力图", systemImage: "square.and.arrow.up") { prepareShare(tiles) }
+                    .labelStyle(.iconOnly).disabled(tiles.isEmpty)
                 Button("刷新", systemImage: "arrow.clockwise") { Task { await refresh() } }.disabled(loading)
             }
             HStack {
@@ -134,7 +146,7 @@ struct HeatmapView: View {
             } else {
                 GeometryReader { proxy in
                     let rect = CGRect(origin: .zero, size: proxy.size)
-                    let placements = layout(tiles[...], in: rect).flatMap(visiblePlacements)
+                    let placements = Self.layout(tiles[...], in: rect).flatMap { Self.visiblePlacements($0, individuals: showsIndividuals) }
                     let offset = clamped(pan, scale: zoom, size: proxy.size)
                     Canvas { context, _ in
                         for item in placements {
@@ -144,9 +156,9 @@ struct HeatmapView: View {
                             guard frame.intersects(rect) else { continue }
                             let visible = Placement(tile: item.tile, rect: frame, header: item.header)
                             if visible.header {
-                                drawHeader(visible, context: context)
+                                Self.drawHeader(visible, context: context, scheme: scheme)
                             } else {
-                                drawCell(visible, context: context)
+                                Self.drawCell(visible, context: context, scheme: scheme, highlight: highlight)
                             }
                         }
                     }
@@ -185,6 +197,26 @@ struct HeatmapView: View {
             }
         }
         .padding(24)
+        .sheet(item: $share) { value in
+            VStack(spacing: 12) {
+                Image(nsImage: value.image).resizable().scaledToFit()
+                    .frame(width: 286, height: 508)
+                    .accessibilityLabel("市场热力图分享预览")
+                HStack {
+                    Button("关闭") { share = nil }.keyboardShortcut(.cancelAction)
+                    Spacer()
+                    Button("导出 PNG", systemImage: "square.and.arrow.up") { saveShare(value.png) }
+                        .keyboardShortcut(.defaultAction)
+                }.frame(width: 286)
+                if let shareError { Text(shareError).font(.caption).foregroundStyle(.red) }
+            }.padding(18)
+        }
+        .alert("无法生成热力图分享", isPresented: Binding(
+            get: { shareError != nil && share == nil },
+            set: { if !$0 { shareError = nil } }
+        )) {
+            Button("好", role: .cancel) { }
+        } message: { Text(shareError ?? "") }
         .task(id: scope) {
             status = nil
             weekendReference = nil
@@ -219,18 +251,127 @@ struct HeatmapView: View {
         }
     }
 
-    private func visiblePlacements(_ item: Placement) -> [Placement] {
-        guard showsIndividuals, !item.tile.children.isEmpty, item.rect.width > 0, item.rect.height > 0 else {
+    @MainActor
+    private func prepareShare(_ tiles: [Tile]) {
+        shareError = nil
+        let active = scope == .us && showsWeekendReference
+            ? weekendReference?.retainingFresh(at: .now) : nil
+        let source = active.map { "\($0.sources) 永续参考 / 腾讯现货" } ?? "腾讯盘中"
+        let market = scope == .holdings ? "持仓 · " + holdingsCurrency.rawValue : scope.rawValue
+        let filter = scope == .holdings ? "持仓市值" : turnover ? "成交额" : "总市值"
+        let location = route.isEmpty ? grouping.rawValue : route.map(\.title).joined(separator: " / ")
+        let subtitle = [market, filter, location, source].joined(separator: " · ")
+        share = Self.renderShare(tiles: tiles, subtitle: subtitle, scheme: scheme,
+                                 individuals: showsIndividuals, highlight: highlight)
+        if share == nil { shareError = "请刷新行情后再试。" }
+    }
+
+    @MainActor
+    private func saveShare(_ png: Data) {
+        let dialog = NSSavePanel()
+        dialog.allowedContentTypes = [.png]
+        dialog.nameFieldStringValue = "LangLiCai-Heatmap.png"
+        guard dialog.runModal() == .OK, let url = dialog.url else { return }
+        do {
+            try png.write(to: url, options: .atomic)
+            shareError = nil
+        } catch { shareError = error.localizedDescription }
+    }
+
+    @MainActor
+    private static func renderShare(tiles: [Tile], subtitle: String, scheme: ColorScheme,
+                                    individuals: Bool, highlight: Bool) -> ShareImage? {
+        let renderer = ImageRenderer(content: ShareCard(tiles: tiles, subtitle: subtitle, scheme: scheme,
+                                                        individuals: individuals, highlight: highlight))
+        renderer.scale = 2
+        guard let image = renderer.cgImage, image.width == 1080, image.height == 1920,
+              let png = NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]) else { return nil }
+        return ShareImage(image: NSImage(cgImage: image, size: NSSize(width: 540, height: 960)), png: png)
+    }
+
+    private struct ShareCard: View {
+        let tiles: [Tile]
+        let subtitle: String
+        let scheme: ColorScheme
+        let individuals: Bool
+        let highlight: Bool
+        private let createdAt = Date.now
+
+        var body: some View {
+            let palette = LitePalette(scheme)
+            let stocks = tiles.flatMap { $0.children.isEmpty ? [$0] : $0.children }
+            let changes = stocks.compactMap(\.change)
+            let up = changes.filter { $0 > 0 }.count
+            let flat = changes.filter { $0 == 0 }.count
+            let down = changes.filter { $0 < 0 }.count
+            return VStack(alignment: .leading, spacing: 10) {
+                HStack(spacing: 8) {
+                    LiteMark(size: 31)
+                    Text("市场热力图").font(.system(size: 19, weight: .semibold))
+                    Spacer()
+                    Text(createdAt, format: .dateTime.year().month().day().hour().minute())
+                        .font(.caption.monospacedDigit()).foregroundStyle(palette.muted)
+                }
+                Text(subtitle + " · 共 \(stocks.count) 只")
+                    .font(.caption).foregroundStyle(palette.muted)
+                    .lineLimit(2)
+                GeometryReader { proxy in
+                    HStack(spacing: 0) {
+                        let count = max(1, changes.count)
+                        ForEach(0..<3, id: \.self) { index in
+                            let part = [up, flat, down][index]
+                            if part > 0 {
+                                Rectangle().fill([palette.up, palette.muted, palette.down][index])
+                                    .frame(width: proxy.size.width * CGFloat(part) / CGFloat(count))
+                            }
+                        }
+                    }
+                }.frame(height: 5).background(palette.stroke).clipShape(Capsule())
+                Text("上涨 \(up)   ·   持平 \(flat)   ·   下跌 \(down)")
+                    .font(.caption.monospacedDigit()).foregroundStyle(palette.muted)
+                Canvas { context, size in
+                    let scale = size.width / 360
+                    guard scale > 0 else { return }
+                    let rect = CGRect(x: 0, y: 0, width: 360, height: size.height / scale)
+                    var scaled = context
+                    scaled.scaleBy(x: scale, y: scale)
+                    for item in HeatmapView.layout(tiles[...], in: rect)
+                        .flatMap({ HeatmapView.visiblePlacements($0, individuals: individuals) }) {
+                        if item.header {
+                            HeatmapView.drawHeader(item, context: scaled, scheme: scheme)
+                        } else {
+                            HeatmapView.drawCell(item, context: scaled, scheme: scheme, highlight: highlight)
+                        }
+                    }
+                }
+                .padding(5)
+                .background(palette.surface, in: RoundedRectangle(cornerRadius: 10))
+                .clipShape(RoundedRectangle(cornerRadius: 10))
+                HStack {
+                    Text("浪理财 Lite")
+                    Spacer()
+                    Text("行情数据仅供参考")
+                }.font(.caption).foregroundStyle(palette.muted)
+            }
+            .padding(20)
+            .frame(width: 540, height: 960)
+            .foregroundStyle(palette.ink)
+            .background(palette.window)
+        }
+    }
+
+    private static func visiblePlacements(_ item: Placement, individuals: Bool) -> [Placement] {
+        guard individuals, !item.tile.children.isEmpty, item.rect.width > 0, item.rect.height > 0 else {
             return [item]
         }
         let (header, body) = item.rect.divided(atDistance: min(19, item.rect.height * 0.27), from: .minYEdge)
         return [Placement(tile: item.tile, rect: header, header: true)] + layout(item.tile.children[...], in: body)
     }
 
-    private func drawHeader(_ item: Placement, context: GraphicsContext) {
+    private static func drawHeader(_ item: Placement, context: GraphicsContext, scheme: ColorScheme) {
         let cell = item.rect.insetBy(dx: 0.7, dy: 0.7)
         guard cell.width > 0, cell.height > 0 else { return }
-        context.fill(Path(cell), with: .color(tileColor(item.tile.change)))
+        context.fill(Path(cell), with: .color(tileColor(item.tile.change, scheme: scheme)))
         context.fill(Path(cell), with: .color(.black.opacity(0.21)))
         var header = context
         header.clip(to: Path(cell))
@@ -240,7 +381,7 @@ struct HeatmapView: View {
         }
     }
 
-    private func tileColor(_ change: Double?) -> Color {
+    private static func tileColor(_ change: Double?, scheme: ColorScheme) -> Color {
         let dark = scheme == .dark
         let value: UInt32
         if let change, change.isFinite {
@@ -281,11 +422,11 @@ struct HeatmapView: View {
                height: min(0, max(size.height * (1 - scale), offset.height)))
     }
 
-    private func drawCell(_ item: Placement, context: GraphicsContext) {
+    private static func drawCell(_ item: Placement, context: GraphicsContext, scheme: ColorScheme, highlight: Bool) {
         let tile = item.tile
         let cell = item.rect.insetBy(dx: 0.7, dy: 0.7)
         guard cell.width > 0, cell.height > 0 else { return }
-        context.fill(Path(cell), with: .color(tileColor(tile.change)))
+        context.fill(Path(cell), with: .color(tileColor(tile.change, scheme: scheme)))
         if highlight && tile.highlighted {
             context.stroke(Path(cell.insetBy(dx: 1, dy: 1)), with: .color(.white.opacity(0.85)), lineWidth: 1.5)
         }
@@ -421,7 +562,7 @@ struct HeatmapView: View {
         else { route.append(Route(id: tile.id, title: tile.title, depth: tile.depth)) }
     }
 
-    private func layout(_ tiles: ArraySlice<Tile>, in rect: CGRect) -> [Placement] {
+    private static func layout(_ tiles: ArraySlice<Tile>, in rect: CGRect) -> [Placement] {
         zip(tiles, Treemap.layout(tiles.map(\.weight), in: rect)).map {
             Placement(tile: $0.0, rect: $0.1)
         }
@@ -430,6 +571,13 @@ struct HeatmapView: View {
 
 #if DEBUG
 extension HeatmapView {
+    @MainActor
+    static func reviewSharePNG() -> Data? {
+        let view = reviewFixture()
+        return renderShare(tiles: view.currentTiles(), subtitle: "美股 · 设计预览 · 合成行情",
+                           scheme: .dark, individuals: true, highlight: false)?.png
+    }
+
     static func reviewFixture() -> HeatmapView {
         var view = HeatmapView(picks: ["MSFT", "NVDA", "GOOG"], showHistory: { _, _ in })
         let catalog = HeatmapStock.load()
