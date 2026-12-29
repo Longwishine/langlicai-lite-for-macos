@@ -62,10 +62,10 @@ struct RealizedResultsView: View {
         let rates = self.rates
         let needsRates = sales.contains { $0.entry.currency != currency }
         let canSummarize = !needsRates || rates != nil
-        func converted(_ row: ResultRow) -> Decimal {
+        let converted: (ResultRow) -> Decimal = { row in
             rates?.convert(row.profit, from: row.currency, to: currency) ?? row.profit
         }
-        func ordered(_ entries: [ResultRow]) -> [ResultRow] {
+        let ordered: ([ResultRow]) -> [ResultRow] = { entries in
             entries.sorted {
                 let left = canSummarize ? converted($0) : 0
                 let right = canSummarize ? converted($1) : 0
