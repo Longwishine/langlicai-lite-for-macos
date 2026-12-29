@@ -15,6 +15,8 @@ let package = Package(
                 .process("Resources/LiteWave.png"),
                 .process("Resources/heatmap_stocks.json"),
                 .process("Resources/heatmap_csi300.json"),
+                .process("Resources/token_pool_cn.json"),
+                .process("Resources/token_pool_us.json"),
                 .copy("Resources/HeatmapIcons")
             ],
             linkerSettings: [.unsafeFlags(["-Xlinker", "-sectcreate", "-Xlinker", "__TEXT",

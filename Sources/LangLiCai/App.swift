@@ -240,7 +240,7 @@ struct PortfolioView: View {
             switch section {
             case .overview:
                 if let ledger = ledgerStore.ledger {
-                    OverviewView(ledger: ledger, quotes: displayedQuotes, trend: trend)
+                    OverviewView(ledger: ledger, quotes: displayedQuotes, trend: trend, openToken: openOverviewToken)
                 } else {
                     ContentUnavailableView("无法读取账本", systemImage: "exclamationmark.circle",
                                            description: Text(ledgerStore.error ?? "请重新打开应用。"))
@@ -399,6 +399,19 @@ struct PortfolioView: View {
         } message: {
             Text(storageError ?? "")
         }
+    }
+
+    private func openOverviewToken(_ rawSymbol: String) async {
+        let symbol = Currency.normalize(rawSymbol)
+        if let current = displayedQuotes[symbol] {
+            history = HistorySelection(symbol: symbol, quote: current)
+            return
+        }
+        let regular = (try? await TencentQuotes.fetch([symbol])) ?? [:]
+        guard !Task.isCancelled else { return }
+        let extended = smartSession ? await ExtendedQuotes.fetch(regular) : [:]
+        guard !Task.isCancelled else { return }
+        history = HistorySelection(symbol: symbol, quote: extended[symbol] ?? regular[symbol])
     }
 
     private func setPicked(_ picked: Bool, symbol: String, quote: MarketQuote?) {
