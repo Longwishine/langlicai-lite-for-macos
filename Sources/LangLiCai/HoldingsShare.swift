@@ -172,7 +172,7 @@ private struct HoldingsShareArtwork: View {
             .background(palette.surface, in: RoundedRectangle(cornerRadius: 16))
             .overlay { RoundedRectangle(cornerRadius: 16).strokeBorder(palette.stroke) }
             HStack {
-                Text("MyHoldings · 持仓组合")
+                Label(StockShareOrigin.holdings.rawValue, systemImage: StockShareOrigin.holdings.symbol)
                 Spacer()
                 Text("腾讯行情 · 数据仅供参考")
             }.font(.caption).foregroundStyle(palette.muted)
@@ -220,7 +220,7 @@ private struct HoldingsShareArtwork: View {
     private func token(_ symbol: String, size: CGFloat) -> some View {
         Circle().fill(.white)
             .overlay { Circle().strokeBorder(gold.opacity(0.8), lineWidth: size > 40 ? 3 : 1.5) }
-            .overlay { LiteMark(symbol: symbol, size: size * 0.68).foregroundStyle(Color(white: 0.16)) }
+            .overlay { LiteMark(symbol: symbol, size: size * 0.64, medallion: true).foregroundStyle(Color(white: 0.16)) }
             .frame(width: size, height: size)
             .shadow(color: .black.opacity(0.18), radius: 5, y: size > 40 ? 5 : 1)
     }

@@ -6,6 +6,7 @@ struct HoldingsView: View {
     let positions: [Position]
     let quotes: [String: MarketQuote]
     let showHistory: (String) -> Void
+    let shareHolding: (String) -> Void
 
     private struct Row: Identifiable {
         let position: Position
@@ -40,6 +41,14 @@ struct HoldingsView: View {
                         Text("—")
                     }
                 }
+                TableColumn("分享") { row in
+                    Button { shareHolding(row.position.symbol) } label: {
+                        Image(systemName: "square.and.arrow.up")
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(quotes[row.position.symbol] == nil)
+                    .accessibilityLabel("分享 " + row.position.symbol + " 持仓")
+                }.width(45)
                 TableColumn("报价时间") { row in
                     if let quote = quotes[row.position.symbol] {
                         Text(quote.sessionLabel + " · " + quote.timestamp.formatted(.dateTime.month().day().hour().minute()))

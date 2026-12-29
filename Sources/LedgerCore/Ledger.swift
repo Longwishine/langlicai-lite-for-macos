@@ -69,6 +69,7 @@ public struct Position: Equatable, Sendable {
     public let currency: Currency
     public fileprivate(set) var shares: Decimal = 0
     public fileprivate(set) var cost: Decimal = 0
+    public fileprivate(set) var openedAt: Date?
 }
 
 public struct Sale: Identifiable, Sendable {
@@ -125,6 +126,7 @@ public struct Ledger: Sendable {
         case .buy, .sell:
             var position = positions[entry.symbol] ?? Position(symbol: entry.symbol, currency: entry.currency)
             if entry.kind == .buy {
+                if position.shares == 0 { position.openedAt = entry.date }
                 position.shares += entry.shares
                 position.cost += entry.amount
                 cash[entry.currency, default: 0] -= entry.amount

@@ -8,6 +8,7 @@ struct Security: Codable, Identifiable {
     let quantity: Decimal
     let cost: Decimal
     var price: Decimal?
+    var addedPrice: Decimal?
 
     var id: String { symbol }
 }
@@ -16,6 +17,16 @@ struct Security: Codable, Identifiable {
 struct LangLiCaiApp: App {
     @StateObject private var ledgerStore = LedgerStore()
     @AppStorage("appearance.mode") private var appearance = "system"
+
+    @MainActor
+    init() {
+        #if DEBUG
+        if let flag = CommandLine.arguments.firstIndex(of: "--render-stock-share-review"),
+           CommandLine.arguments.indices.contains(flag + 1) {
+            StockShareReview.run(to: URL(fileURLWithPath: CommandLine.arguments[flag + 1], isDirectory: true))
+        }
+        #endif
+    }
 
     private var colorScheme: ColorScheme? {
         switch appearance {
@@ -72,6 +83,8 @@ struct PortfolioView: View {
     @State private var loadingQuotes = false
     @State private var history: HistorySelection?
     @State private var showsHoldingsShare = false
+    @State private var stockShare: StockShare?
+    @State private var showMissingShare = false
 
     private struct HistorySelection: Identifiable {
         let symbol: String
@@ -140,6 +153,24 @@ struct PortfolioView: View {
         if let data = try? JSONEncoder().encode(updated), data != trendData { trendData = data }
     }
 
+    private func shareStock(_ rawSymbol: String, from origin: StockShareOrigin) {
+        let symbol = Currency.normalize(rawSymbol)
+        let position = ledgerStore.ledger?.positions[symbol]
+        let pick = portfolio.first { Currency.normalize($0.symbol) == symbol }
+        let now = Date.now
+        guard let quote = displayedQuotes[symbol],
+              let metrics = StockShareMetrics(
+                origin: origin, price: quote.price, sessionBasis: quote.previousClose,
+                sessionLabel: quote.session?.rawValue, addedPrice: pick?.addedPrice,
+                addedAt: pick?.added, position: position, now: now
+              ) else {
+            showMissingShare = true
+            return
+        }
+        stockShare = StockShare(symbol: symbol, name: quote.name, currency: Currency.securityCurrency(symbol),
+                                quote: quote, capturedAt: now, metrics: metrics)
+    }
+
     private func refreshQuotes() async {
         guard !loadingQuotes, !quoteSymbols.isEmpty else { return }
         loadingQuotes = true
@@ -191,9 +222,11 @@ struct PortfolioView: View {
                     Text(quoteStatus ?? "腾讯盘中快照 · 以报价时间为准")
                         .foregroundStyle(.secondary)
                     if holdingsOnly {
-                        HoldingsView(positions: positions, quotes: displayedQuotes) {
+                        HoldingsView(positions: positions, quotes: displayedQuotes, showHistory: {
                             history = HistorySelection(symbol: $0)
-                        }
+                        }, shareHolding: {
+                            shareStock($0, from: .holdings)
+                        })
                         if !rows.isEmpty {
                             DisclosureGroup("旧版手动持仓") {
                                 ForEach(rows) { row in
@@ -217,6 +250,14 @@ struct PortfolioView: View {
                             TableColumn("盘中涨跌") { row in
                                 Text(displayedQuotes[Currency.normalize(row.symbol)]?.change?.formatted(.percent.precision(.fractionLength(2))) ?? "—")
                             }
+                            TableColumn("分享") { row in
+                                Button { shareStock(row.symbol, from: .picks) } label: {
+                                    Image(systemName: "square.and.arrow.up")
+                                }
+                                .buttonStyle(.plain)
+                                .disabled(displayedQuotes[Currency.normalize(row.symbol)] == nil)
+                                .accessibilityLabel("分享 " + row.symbol + " 自选")
+                            }.width(45)
                             TableColumn("报价时间") { row in
                                 if let quote = displayedQuotes[Currency.normalize(row.symbol)] {
                                     Text(quote.sessionLabel + " · " + quote.timestamp.formatted(.dateTime.month().day().hour().minute()))
@@ -289,12 +330,22 @@ struct PortfolioView: View {
                 }.disabled(loadingQuotes || quoteSymbols.isEmpty)
             }
         }
+        .sheet(item: $stockShare) { StockShareView(share: $0) }
+        .alert("暂无可分享的行情", isPresented: $showMissingShare) {
+            Button("好", role: .cancel) {}
+        } message: {
+            Text("刷新行情后再试。")
+        }
         .sheet(isPresented: $showsHoldingsShare) {
             HoldingsShare(positions: positions, quotes: quotes)
         }
         .sheet(item: $history) { SecurityHistoryView(symbol: $0.symbol) }
         .sheet(isPresented: $editor) {
-            SecurityEditor(security: editing, symbols: Set(portfolio.map(\.symbol))) { security in
+            SecurityEditor(security: editing, symbols: Set(portfolio.map(\.symbol))) { draft in
+                var security = draft
+                if editing == nil {
+                    security.addedPrice = displayedQuotes[Currency.normalize(security.symbol)]?.price ?? security.price
+                }
                 var updated = portfolio
                 if let index = updated.firstIndex(where: { $0.id == security.id }) {
                     updated[index] = security
@@ -368,7 +419,7 @@ struct SecurityEditor: View {
                 Button("取消") { dismiss() }.keyboardShortcut(.cancelAction)
                 Button("保存") {
                     onSave(Security(symbol: code, added: security?.added ?? .now,
-                                    quantity: quantity, cost: cost, price: price))
+                                    quantity: quantity, cost: cost, price: price, addedPrice: security?.addedPrice))
                     dismiss()
                 }
                 .keyboardShortcut(.defaultAction)

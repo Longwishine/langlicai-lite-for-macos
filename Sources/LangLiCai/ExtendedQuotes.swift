@@ -81,7 +81,7 @@ enum ExtendedQuotes {
         guard agrees, sourcePhase == phase else { return nil }
         return MarketQuote(price: price, previousClose: baseline, timestamp: time,
                            capitalization: regular.capitalization, turnover: regular.turnover,
-                           vendor: regular.vendor, session: phase)
+                           name: regular.name, vendor: regular.vendor, session: phase)
     }
 
     private static func positive(_ field: Any?) -> Decimal? {

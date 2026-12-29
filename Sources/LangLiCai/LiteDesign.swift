@@ -53,10 +53,11 @@ extension View {
 struct LiteMark: View {
     var symbol: String?
     var size: CGFloat
+    var medallion = false
 
     var body: some View {
         Group {
-            if let symbol, let image = Self.logos[symbol] {
+            if let symbol, let image = Self.image(symbol, medallion: medallion) {
                 Image(nsImage: image).resizable().scaledToFit()
             } else if let symbol {
                 Text(String(symbol.prefix(3))).font(.system(size: size * 0.28, weight: .bold, design: .monospaced))
@@ -71,43 +72,20 @@ struct LiteMark: View {
     private static let brand = Bundle.module.url(forResource: "LiteWave", withExtension: "png")
         .flatMap { NSImage(contentsOf: $0) }
 
-    private static let logos: [String: NSImage] = {
-        let symbols = ["AAPL", "MSFT", "NVDA", "GOOG", "AMZN", "AVGO", "META", "TSLA", "LLY", "WMT", "JPM", "V"]
+    private static func image(_ symbol: String, medallion: Bool) -> NSImage? {
+        if medallion, let badge = badges[symbol] ?? (symbol == "GOOG" ? badges["GOOGL"] : nil) { return badge }
+        return logos[symbol]
+    }
+
+    private static let logos = load(prefix: "stock_")
+    private static let badges = load(prefix: "badge_")
+
+    private static func load(prefix: String) -> [String: NSImage] {
+        let symbols = ["AAPL", "MSFT", "NVDA", "GOOG", "GOOGL", "AMZN", "AVGO", "META", "TSLA", "LLY", "WMT", "JPM", "V"]
         return Dictionary(uniqueKeysWithValues: symbols.compactMap { symbol in
-            guard let url = Bundle.module.url(forResource: "stock_" + symbol.lowercased(), withExtension: "png"),
+            guard let url = Bundle.module.url(forResource: prefix + symbol.lowercased(), withExtension: "png"),
                   let image = NSImage(contentsOf: url) else { return nil }
             return (symbol, image)
         })
-    }()
-}
-
-struct LiteDockButton: View {
-    let icon: String
-    let title: String
-    let isSelected: Bool
-    let action: () -> Void
-    @Environment(\.colorScheme) private var scheme
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var hovering = false
-
-    var body: some View {
-        let palette = LitePalette(scheme)
-        Button(action: action) {
-            Image(systemName: icon)
-                .font(.system(size: 16, weight: isSelected ? .semibold : .medium))
-                .foregroundStyle(isSelected || hovering ? palette.ink : palette.muted)
-                .frame(width: 44, height: 35)
-                .background {
-                    Capsule().fill(palette.ink.opacity(isSelected ? 0.12 : hovering ? 0.06 : 0))
-                }
-                .contentShape(Capsule())
-        }
-        .buttonStyle(.plain)
-        .onHover { hovering = $0 }
-        .animation(reduceMotion ? nil : .snappy(duration: 0.22), value: hovering)
-        .animation(reduceMotion ? nil : .snappy(duration: 0.22), value: isSelected)
-        .accessibilityLabel(title)
-        .accessibilityAddTraits(isSelected ? .isSelected : [])
-        .help(title)
     }
 }

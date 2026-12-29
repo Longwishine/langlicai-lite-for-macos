@@ -15,5 +15,12 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: swift test
+      - name: Render share cards with synthetic data
+        run: swift run --skip-build LangLiCai --render-stock-share-review "$RUNNER_TEMP/lite-review"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: share-card-review
+          path: ${{ runner.temp }}/lite-review/*.png
+          if-no-files-found: error
       - run: swift build -c release --arch arm64 --arch x86_64
         if: github.event_name == 'workflow_dispatch'
