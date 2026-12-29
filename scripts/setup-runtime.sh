@@ -23,6 +23,9 @@ FALLBACK_APK_URL="https://github.com/Longwishine/langlicai-lite-releases/release
 AUTO_INSTALL=0
 SKIP_APK=0
 FORCE_APK=0
+PROXY_URL=""
+PROXY_HOST=""
+PROXY_PORT=""
 
 usage() {
     cat <<EOF
@@ -30,6 +33,7 @@ Usage: $0 [options]
 
 Options:
   --auto-install        Automatically install missing tools and system images via Homebrew / sdkmanager
+  --proxy <host:port>   Specify HTTP proxy (e.g. 127.0.0.1:7890) for Homebrew, curl, and sdkmanager
   --skip-apk            Skip downloading the latest official APK
   --force-apk           Force re-download of the latest official APK
   --avd-name <name>     Override AVD name (default: LangLiCaiRuntime)
@@ -43,6 +47,10 @@ while [[ $# -gt 0 ]]; do
         --auto-install)
             AUTO_INSTALL=1
             shift
+            ;;
+        --proxy)
+            PROXY_URL="$2"
+            shift 2
             ;;
         --skip-apk)
             SKIP_APK=1
@@ -65,6 +73,24 @@ while [[ $# -gt 0 ]]; do
             ;;
     esac
 done
+
+# 解析代理配置（优先显式参数，其次环境变量 http_proxy / https_proxy）
+RAW_PROXY="${PROXY_URL:-${https_proxy:-${HTTPS_PROXY:-${http_proxy:-${HTTP_PROXY:-}}}}}"
+SDKMANAGER_PROXY_ARGS=()
+if [[ -n "${RAW_PROXY}" ]]; then
+    CLEAN_PROXY="${RAW_PROXY#http://}"
+    CLEAN_PROXY="${CLEAN_PROXY#https://}"
+    CLEAN_PROXY="${CLEAN_PROXY%%/*}"
+    if [[ "${CLEAN_PROXY}" == *:* ]]; then
+        PROXY_HOST="${CLEAN_PROXY%%:*}"
+        PROXY_PORT="${CLEAN_PROXY##*:}"
+        export http_proxy="http://${PROXY_HOST}:${PROXY_PORT}"
+        export https_proxy="http://${PROXY_HOST}:${PROXY_PORT}"
+        export HTTP_PROXY="${http_proxy}"
+        export HTTPS_PROXY="${https_proxy}"
+        SDKMANAGER_PROXY_ARGS=(--proxy=http --proxy_host="${PROXY_HOST}" --proxy_port="${PROXY_PORT}")
+    fi
+fi
 
 log_info()  { echo "==> $*"; }
 log_ok()    { echo "  [OK] $*"; }
@@ -116,6 +142,7 @@ export ANDROID_HOME="${ANDROID_SDK_ROOT}"
 
 refresh_path() {
     local candidates=(
+        "/opt/homebrew/opt/openjdk@17/bin"
         "/opt/homebrew/bin"
         "/opt/homebrew/share/android-commandlinetools/cmdline-tools/latest/bin"
         "${ANDROID_SDK_ROOT}/platform-tools"
@@ -131,9 +158,27 @@ refresh_path() {
             export PATH="${dir}:${PATH}"
         fi
     done
+    if [[ -z "${JAVA_HOME:-}" && -d "/opt/homebrew/opt/openjdk@17/libexec/openjdk.jdk/Contents/Home" ]]; then
+        export JAVA_HOME="/opt/homebrew/opt/openjdk@17/libexec/openjdk.jdk/Contents/Home"
+    fi
 }
 
 refresh_path
+
+if [[ -n "${PROXY_HOST}" && -n "${PROXY_PORT}" ]]; then
+    log_ok "已启用初始化 HTTP 代理: ${PROXY_HOST}:${PROXY_PORT}"
+fi
+
+if ! java -version >/dev/null 2>&1; then
+    if [[ "${AUTO_INSTALL}" -eq 1 ]]; then
+        log_info "未检测到 Java 运行时，正在通过 Homebrew 安装 OpenJDK 17（sdkmanager 依赖）..."
+        brew install openjdk@17
+        refresh_path
+    else
+        log_err "未检测到 Java 运行时，sdkmanager 需要 JDK 17+。请运行: brew install openjdk@17"
+        exit 1
+    fi
+fi
 
 log_info "2. 检测 Runtime 工具链 (adb, emulator, scrcpy, sdkmanager, avdmanager)..."
 
@@ -173,8 +218,8 @@ if [[ ${#MISSING_TOOLS[@]} -gt 0 ]]; then
 
         if ! command -v emulator >/dev/null 2>&1; then
             if command -v sdkmanager >/dev/null 2>&1; then
-                yes | sdkmanager --sdk_root="${ANDROID_SDK_ROOT}" --licenses >/dev/null 2>&1 || true
-                sdkmanager --sdk_root="${ANDROID_SDK_ROOT}" "platform-tools" "emulator"
+                yes | sdkmanager "${SDKMANAGER_PROXY_ARGS[@]}" --sdk_root="${ANDROID_SDK_ROOT}" --licenses >/dev/null 2>&1 || true
+                sdkmanager "${SDKMANAGER_PROXY_ARGS[@]}" --sdk_root="${ANDROID_SDK_ROOT}" "platform-tools" "emulator"
                 refresh_path
             else
                 log_err "sdkmanager 仍不可用，无法安装 emulator。"
@@ -221,9 +266,9 @@ if [[ "${AVD_EXISTS}" -eq 0 ]]; then
     SYS_IMG_DIR="${ANDROID_SDK_ROOT}/system-images/android-34/google_apis/arm64-v8a"
     if [[ ! -d "${SYS_IMG_DIR}" ]]; then
         if [[ "${AUTO_INSTALL}" -eq 1 ]]; then
-            log_info "正在下载 ARM64 Android 14 (API 34) 系统镜像..."
-            yes | sdkmanager --sdk_root="${ANDROID_SDK_ROOT}" --licenses >/dev/null 2>&1 || true
-            sdkmanager --sdk_root="${ANDROID_SDK_ROOT}" "${SYSTEM_IMAGE}"
+            log_info "正在下载 ARM64 Android 14 (API 34) 系统镜像（约 1.5GB，支持实时进度显示）..."
+            yes | sdkmanager "${SDKMANAGER_PROXY_ARGS[@]}" --sdk_root="${ANDROID_SDK_ROOT}" --licenses >/dev/null 2>&1 || true
+            sdkmanager "${SDKMANAGER_PROXY_ARGS[@]}" --sdk_root="${ANDROID_SDK_ROOT}" "${SYSTEM_IMAGE}"
         else
             log_err "缺少系统镜像 ${SYSTEM_IMAGE}。"
             echo "请运行: sdkmanager --sdk_root=\"${ANDROID_SDK_ROOT}\" \"${SYSTEM_IMAGE}\""

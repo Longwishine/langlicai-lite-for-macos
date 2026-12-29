@@ -82,6 +82,12 @@ struct ContentView: View {
         .sheet(isPresented: $showProxySheet) {
             CustomProxySheet(viewModel: viewModel, palette: palette)
         }
+        .sheet(isPresented: $viewModel.showAISettingsSheet) {
+            AISettingsSheet(viewModel: viewModel, palette: palette)
+        }
+        .sheet(isPresented: $viewModel.showAIDiagnosisSheet) {
+            AIDiagnosisSheet(viewModel: viewModel, palette: palette)
+        }
         .task {
             await viewModel.onAppear()
         }
@@ -963,5 +969,166 @@ struct RuntimeBrandIcon: View {
             }
         }
         return nil
+    }
+}
+
+// MARK: - DeepSeek AI Key 设置与日志诊断弹窗
+
+private struct AISettingsSheet: View {
+    @ObservedObject var viewModel: RuntimeViewModel
+    let palette: RuntimePalette
+    @Environment(\.dismiss) private var dismiss
+
+    @State private var apiKeyInput: String = ""
+    @State private var modelInput: String = RuntimeAIDiagnostician.defaultModel
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack(spacing: 8) {
+                Image(systemName: "key.fill")
+                    .font(.system(size: 15))
+                    .foregroundStyle(palette.accent)
+                Text("DeepSeek AI 日志诊断配置")
+                    .font(.system(size: 15, weight: .semibold))
+            }
+
+            Text("输入你自己的 DeepSeek API Key。Key 仅保存在本地设备偏好设置中，诊断时仅发送控制台日志与运行时环境上下文至 DeepSeek 官方接口，不包含任何个人账本数据。")
+                .font(.system(size: 11.5))
+                .foregroundStyle(palette.muted)
+                .fixedSize(horizontal: false, vertical: true)
+
+            VStack(alignment: .leading, spacing: 6) {
+                Text("DeepSeek API Key")
+                    .font(.system(size: 11.5, weight: .medium))
+                SecureField("sk-...", text: $apiKeyInput)
+                    .textFieldStyle(.roundedBorder)
+            }
+
+            VStack(alignment: .leading, spacing: 6) {
+                Text("诊断模型")
+                    .font(.system(size: 11.5, weight: .medium))
+                Picker("模型", selection: $modelInput) {
+                    Text("deepseek-chat (快速排查推荐)").tag("deepseek-chat")
+                    Text("deepseek-reasoner (深度推理)").tag("deepseek-reasoner")
+                }
+                .pickerStyle(.segmented)
+            }
+
+            HStack {
+                if viewModel.hasDeepSeekAPIKey {
+                    Button("清除 Key", role: .destructive) {
+                        apiKeyInput = ""
+                        viewModel.saveDeepSeekSettings(apiKey: "", model: modelInput)
+                        dismiss()
+                    }
+                    .buttonStyle(.bordered)
+                }
+                Spacer()
+                Button("取消") { dismiss() }
+                Button("保存") {
+                    viewModel.saveDeepSeekSettings(apiKey: apiKeyInput, model: modelInput)
+                    dismiss()
+                }
+                .buttonStyle(.borderedProminent)
+            }
+        }
+        .padding(20)
+        .frame(width: 440)
+        .onAppear {
+            apiKeyInput = viewModel.deepSeekAPIKey
+            modelInput = viewModel.deepSeekModel
+        }
+    }
+}
+
+private struct AIDiagnosisSheet: View {
+    @ObservedObject var viewModel: RuntimeViewModel
+    let palette: RuntimePalette
+    @Environment(\.dismiss) private var dismiss
+
+    @State private var followUpQuestion: String = ""
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 8) {
+                Image(systemName: "sparkles")
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundStyle(palette.accent)
+                Text("DeepSeek 运行时 AI 诊断")
+                    .font(.system(size: 15, weight: .semibold))
+                Spacer()
+                Button("Key 设置") {
+                    dismiss()
+                    viewModel.showAISettingsSheet = true
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+            }
+
+            HStack(spacing: 6) {
+                TextField("可选：补充描述你遇到的问题（如：镜像下载一直不动、scrcpy 黑屏）", text: $followUpQuestion)
+                    .textFieldStyle(.roundedBorder)
+                Button("重新诊断") {
+                    let q = followUpQuestion
+                    Task { await viewModel.runAIDiagnosis(question: q) }
+                }
+                .buttonStyle(.borderedProminent)
+                .disabled(viewModel.isDiagnosing)
+            }
+
+            Divider().overlay(palette.stroke)
+
+            if viewModel.isDiagnosing {
+                VStack(spacing: 12) {
+                    ProgressView()
+                    Text("正在结合项目架构、工具链状态与最近 \(min(viewModel.consoleLogs.count, 120)) 条日志分析原因…")
+                        .font(.system(size: 12))
+                        .foregroundStyle(palette.muted)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else if let error = viewModel.aiDiagnosisError {
+                VStack(alignment: .leading, spacing: 8) {
+                    Label("诊断请求失败", systemImage: "exclamationmark.triangle.fill")
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(palette.error)
+                    Text(error)
+                        .font(.system(size: 12))
+                        .textSelection(.enabled)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            } else if let report = viewModel.aiDiagnosisReport {
+                ScrollView {
+                    Text(report.summary)
+                        .font(.system(size: 12.5))
+                        .textSelection(.enabled)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                HStack {
+                    Text("模型: \(report.model) · Tokens: \(report.promptTokens ?? 0) / \(report.completionTokens ?? 0)")
+                        .font(.system(size: 10.5, design: .monospaced))
+                        .foregroundStyle(palette.muted)
+                    Spacer()
+                    Button("复制报告") {
+                        NSPasteboard.general.clearContents()
+                        NSPasteboard.general.setString(report.summary, forType: .string)
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                }
+            } else {
+                Text("点击「重新诊断」开始分析当前日志。")
+                    .font(.system(size: 12))
+                    .foregroundStyle(palette.muted)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+
+            HStack {
+                Spacer()
+                Button("关闭") { dismiss() }
+                    .keyboardShortcut(.cancelAction)
+            }
+        }
+        .padding(20)
+        .frame(width: 620, height: 460)
     }
 }

@@ -83,11 +83,17 @@ private final class LineStreamBuffer: @unchecked Sendable {
         fullData.append(chunk)
         pendingData.append(chunk)
 
-        while let newlineIndex = pendingData.firstIndex(of: 0x0A) {
-            let lineData = pendingData.subdata(in: pendingData.startIndex..<newlineIndex)
-            pendingData.removeSubrange(pendingData.startIndex...newlineIndex)
+        while let delimiterIndex = pendingData.firstIndex(where: { $0 == 0x0A || $0 == 0x0D }) {
+            let delimiter = pendingData[delimiterIndex]
+            let lineData = pendingData.subdata(in: pendingData.startIndex..<delimiterIndex)
+            pendingData.removeSubrange(pendingData.startIndex...delimiterIndex)
             if let line = decodeLine(lineData) {
-                linesToEmit.append(line)
+                if !(delimiter == 0x0A && line.isEmpty) || !lineData.isEmpty {
+                    let trimmed = line.trimmingCharacters(in: .whitespaces)
+                    if !trimmed.isEmpty {
+                        linesToEmit.append(trimmed)
+                    }
+                }
             }
         }
         lock.unlock()

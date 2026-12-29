@@ -45,11 +45,21 @@ final class RuntimeViewModel: ObservableObject {
     @Published var consoleLogs: [String] = []
     @Published var lastScreenshotURL: URL?
 
+    @Published var deepSeekAPIKey: String
+    @Published var deepSeekModel: String
+    @Published var isDiagnosing: Bool = false
+    @Published var aiDiagnosisReport: RuntimeDiagnosisReport?
+    @Published var aiDiagnosisError: String?
+    @Published var showAISettingsSheet: Bool = false
+    @Published var showAIDiagnosisSheet: Bool = false
+
     private let emulatorController = EmulatorController()
     private let scrcpyController = ScrcpyController()
     private var hasAppeared = false
 
     private static let configDefaultsKey = "com.longwishine.langlicai.runtime.config.v1"
+    private static let deepSeekKeyDefaultsKey = "com.longwishine.langlicai.runtime.deepseek.apikey.v1"
+    private static let deepSeekModelDefaultsKey = "com.longwishine.langlicai.runtime.deepseek.model.v1"
 
     init() {
         if let data = UserDefaults.standard.data(forKey: Self.configDefaultsKey),
@@ -58,6 +68,8 @@ final class RuntimeViewModel: ObservableObject {
         } else {
             self.config = .default
         }
+        self.deepSeekAPIKey = UserDefaults.standard.string(forKey: Self.deepSeekKeyDefaultsKey) ?? ""
+        self.deepSeekModel = UserDefaults.standard.string(forKey: Self.deepSeekModelDefaultsKey) ?? RuntimeAIDiagnostician.defaultModel
     }
 
     // MARK: - 计算属性
@@ -390,12 +402,25 @@ final class RuntimeViewModel: ObservableObject {
             refreshToolchain()
         }
 
+        var args = [scriptPath, "--auto-install"]
+        var env = ProcessInfo.processInfo.environment
+        if let hostProxy = hostProxyAddress() {
+            let proxyValue = "\(hostProxy.host):\(hostProxy.port)"
+            args.append(contentsOf: ["--proxy", proxyValue])
+            env["http_proxy"] = "http://\(proxyValue)"
+            env["https_proxy"] = "http://\(proxyValue)"
+            env["HTTP_PROXY"] = "http://\(proxyValue)"
+            env["HTTPS_PROXY"] = "http://\(proxyValue)"
+            appendLog("[Setup] 已透传宿主机代理: \(proxyValue)")
+        }
+
         appendLog("[Setup] 开始执行 \(scriptPath) --auto-install …")
         do {
             let result = try await ProcessRunner.run(
                 executable: "/bin/bash",
-                arguments: [scriptPath, "--auto-install"],
-                timeout: 600,
+                arguments: args,
+                environment: env,
+                timeout: 1800,
                 onStdoutLine: { [weak self] line in
                     Task { @MainActor [weak self] in
                         self?.appendLog("[Setup] \(line)")
@@ -413,8 +438,79 @@ final class RuntimeViewModel: ObservableObject {
         }
     }
 
+    // MARK: - AI 日志诊断 (DeepSeek)
+
+    var hasDeepSeekAPIKey: Bool {
+        !deepSeekAPIKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    func saveDeepSeekSettings(apiKey: String, model: String) {
+        let trimmedKey = apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmedModel = model.trimmingCharacters(in: .whitespacesAndNewlines)
+        deepSeekAPIKey = trimmedKey
+        deepSeekModel = trimmedModel.isEmpty ? RuntimeAIDiagnostician.defaultModel : trimmedModel
+        UserDefaults.standard.set(deepSeekAPIKey, forKey: Self.deepSeekKeyDefaultsKey)
+        UserDefaults.standard.set(deepSeekModel, forKey: Self.deepSeekModelDefaultsKey)
+        aiDiagnosisError = nil
+        appendLog("[AI] 已更新 DeepSeek 配置 (模型: \(deepSeekModel), Key=\(trimmedKey.isEmpty ? "未配置" : "已保存"))")
+    }
+
+    func runAIDiagnosis(question: String? = nil) async {
+        guard !isDiagnosing else { return }
+        if !hasDeepSeekAPIKey {
+            showAISettingsSheet = true
+            return
+        }
+
+        isDiagnosing = true
+        aiDiagnosisError = nil
+        showAIDiagnosisSheet = true
+        defer { isDiagnosing = false }
+
+        let context = RuntimeDiagnosticContext(
+            lifecycleDescription: lifecycleState.badgeText,
+            statusMessage: statusMessage,
+            toolchain: .init(from: toolchainStatus),
+            config: config,
+            recentLogs: consoleLogs,
+            userQuestion: question
+        )
+
+        appendLog("[AI] 正在调用 DeepSeek (\(deepSeekModel)) 分析最近 \(min(consoleLogs.count, 120)) 条日志…")
+        do {
+            let report = try await RuntimeAIDiagnostician.diagnose(
+                apiKey: deepSeekAPIKey,
+                context: context,
+                model: deepSeekModel
+            )
+            aiDiagnosisReport = report
+            appendLog("[AI] 诊断完成 (tokens: in=\(report.promptTokens ?? 0), out=\(report.completionTokens ?? 0))")
+        } catch {
+            aiDiagnosisError = error.localizedDescription
+            appendLog("[Error] AI 诊断失败: \(error.localizedDescription)")
+        }
+    }
+
+    private func hostProxyAddress() -> (host: String, port: Int)? {
+        switch config.network {
+        case .direct:
+            return nil
+        case .clash(let port):
+            return ("127.0.0.1", port)
+        case .custom(let host, let port):
+            let resolvedHost = host == "10.0.2.2" ? "127.0.0.1" : host
+            return (resolvedHost, port)
+        }
+    }
+
     func copySetupCommand() {
-        let command = "./scripts/setup-runtime.sh --auto-install"
+        let proxySuffix: String
+        if let hostProxy = hostProxyAddress() {
+            proxySuffix = " --proxy \(hostProxy.host):\(hostProxy.port)"
+        } else {
+            proxySuffix = ""
+        }
+        let command = "./scripts/setup-runtime.sh --auto-install\(proxySuffix)"
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(command, forType: .string)
         appendLog("[Host] 已复制初始化命令到剪贴板: \(command)")
