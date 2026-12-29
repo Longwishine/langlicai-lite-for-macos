@@ -37,3 +37,14 @@ extension LedgerTests {
         XCTAssertThrowsError(try LedgerCSV.merge([entry], with: [conflicting]))
     }
 }
+
+extension LedgerTests {
+    func testBackdatedSaleSettlesInCSVSequence() throws {
+        let buy = Entry(kind: .buy, date: Date(timeIntervalSince1970: 2000),
+                        currency: .USD, symbol: "AAPL", amount: 10, shares: 1, price: 10)
+        let sale = Entry(kind: .sell, date: Date(timeIntervalSince1970: 1000),
+                         currency: .USD, symbol: "AAPL", amount: 15, shares: 1, price: 15)
+        let imported = try LedgerCSV.decode(LedgerCSV.encode([buy, sale]))
+        XCTAssertEqual(try Ledger(entries: imported).sales.first?.profit, 5)
+    }
+}

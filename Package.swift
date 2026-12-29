@@ -6,7 +6,7 @@ let package = Package(
     platforms: [.macOS(.v14)],
     targets: [
         .target(name: "LedgerCore"),
-        .executableTarget(name: "LangLiCai", dependencies: ["LedgerCore"]),
+        .executableTarget(name: "LangLiCai", dependencies: ["LedgerCore"], resources: [.process("Resources")]),
         .testTarget(name: "LedgerCoreTests", dependencies: ["LedgerCore"])
     ]
 )

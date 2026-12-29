@@ -4,9 +4,11 @@ import LedgerCore
 import SwiftUI
 
 private enum HistoryPeriod: String, CaseIterable {
-    case day, week, month, season, year
+    case intraday, fiveDays, day, week, month, season, year
     var label: String {
         switch self {
+        case .intraday: return "分时"
+        case .fiveDays: return "五日"
         case .day: return "日 K"
         case .week: return "周 K"
         case .month: return "月 K"
@@ -103,7 +105,8 @@ struct SecurityHistoryView: View {
 
     let symbol: String
     @Environment(\.dismiss) private var dismiss
-    @State private var period = HistoryPeriod.day
+    @State private var period = HistoryPeriod.intraday
+    @State private var intraday: [IntradayPoint] = []
     @State private var series: CandleSeries?
     @State private var error = false
     @State private var retry = 0
@@ -120,7 +123,15 @@ struct SecurityHistoryView: View {
                     Currency.securityCurrency(Currency.normalize(symbol)) == .USD || ($0 != .season && $0 != .year)
                 }, id: \.self) { Text($0.label).tag($0) }
             }.pickerStyle(.segmented)
-            if let series {
+            if !intraday.isEmpty {
+                Chart(intraday) { point in
+                    LineMark(x: .value("时间", point.date), y: .value("价格", point.price),
+                             series: .value("交易日", point.day))
+                        .foregroundStyle(.primary)
+                }
+                .chartYScale(domain: .automatic(includesZero: false))
+                Text("腾讯分时行情 · 仅常规交易时段").font(.caption).foregroundStyle(.secondary)
+            } else if let series {
                 Chart(series.bars.enumerated().map { ChartPoint(id: $0.offset, candle: $0.element) }) { point in
                     let bar = point.candle
                     let color: Color = bar.close >= bar.open ? .red : .green
@@ -156,10 +167,17 @@ struct SecurityHistoryView: View {
         .task(id: "\(period.rawValue)-\(retry)") {
             error = false
             series = nil
+            intraday = []
             do {
-                let next = try await SecurityHistory.fetch(symbol: symbol, period: period)
-                try Task.checkCancellation()
-                series = next
+                if period == .intraday || period == .fiveDays {
+                    let next = try await IntradayHistory.fetch(symbol: symbol, days: period == .intraday ? 1 : 5)
+                    try Task.checkCancellation()
+                    intraday = next
+                } else {
+                    let next = try await SecurityHistory.fetch(symbol: symbol, period: period)
+                    try Task.checkCancellation()
+                    series = next
+                }
             } catch {
                 if !Task.isCancelled { self.error = true }
             }

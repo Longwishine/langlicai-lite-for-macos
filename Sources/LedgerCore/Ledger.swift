@@ -98,23 +98,24 @@ public struct Ledger: Sendable {
 
     public init(entries: [Entry]) throws {
         var seen: Set<UUID> = []
-        let ordered = entries.enumerated().sorted {
-            $0.element.date == $1.element.date ? $0.offset < $1.offset : $0.element.date < $1.element.date
-        }
-        for (_, entry) in ordered {
+        // CSV sequence and insertion order define settlement. Dates are for reporting.
+        for entry in entries {
             guard seen.insert(entry.id).inserted else { throw Failure.duplicateID }
-            guard !entry.amount.isNaN, entry.amount > 0 else { throw Failure.invalidEntry }
-            if entry.kind.isTrade {
-                let gross = entry.shares * entry.price
-                guard entry.symbol.range(of: #"^[A-Z0-9.\-]{1,20}$"#, options: .regularExpression) != nil,
-                      Currency.securityCurrency(entry.symbol) == entry.currency,
-                      !gross.isNaN, entry.shares > 0, entry.price > 0,
-                      abs(gross - entry.amount) <= max(gross / 100_000_000, Decimal(1) / 1_000_000)
-                else { throw Failure.invalidEntry }
-            }
+            try Self.validate(entry)
             guard !entry.voided else { continue }
             try apply(entry)
         }
+    }
+
+    public static func validate(_ entry: Entry) throws {
+        guard !entry.amount.isNaN, entry.amount > 0 else { throw Failure.invalidEntry }
+        guard entry.kind.isTrade else { return }
+        let gross = entry.shares * entry.price
+        guard entry.symbol.range(of: #"^[A-Z0-9.\-]{1,20}$"#, options: .regularExpression) != nil,
+              Currency.securityCurrency(entry.symbol) == entry.currency,
+              !gross.isNaN, entry.shares > 0, entry.price > 0,
+              abs(gross - entry.amount) <= max(gross / 100_000_000, Decimal(1) / 1_000_000)
+        else { throw Failure.invalidEntry }
     }
 
     private mutating func apply(_ entry: Entry) throws {

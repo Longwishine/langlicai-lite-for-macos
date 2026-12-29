@@ -15,10 +15,29 @@ struct Security: Codable, Identifiable {
 @main
 struct LangLiCaiApp: App {
     @StateObject private var ledgerStore = LedgerStore()
+    @AppStorage("appearance.mode") private var appearance = "system"
+
+    private var colorScheme: ColorScheme? {
+        switch appearance {
+        case "light": return .light
+        case "dark": return .dark
+        default: return nil
+        }
+    }
     var body: some Scene {
         WindowGroup("LangLiCai Lite") {
             PortfolioView(ledgerStore: ledgerStore)
                 .frame(minWidth: 720, minHeight: 420)
+                .preferredColorScheme(colorScheme)
+        }
+        .commands {
+            CommandMenu("外观") {
+                Picker("颜色模式", selection: $appearance) {
+                    Text("跟随系统").tag("system")
+                    Text("浅色").tag("light")
+                    Text("深色").tag("dark")
+                }
+            }
         }
     }
 }
@@ -35,6 +54,7 @@ struct PortfolioView: View {
     @State private var quoteStatus: String?
     @State private var loadingQuotes = false
     @State private var history: HistorySelection?
+    @State private var showsHoldingsShare = false
 
     private struct HistorySelection: Identifiable {
         let symbol: String
@@ -153,7 +173,10 @@ struct PortfolioView: View {
                     Button("刷新行情", systemImage: "arrow.clockwise") {
                         Task { await refreshQuotes() }
                     }.disabled(loadingQuotes || quoteSymbols.isEmpty)
-                    if !holdingsOnly {
+                    if holdingsOnly {
+                        Button("分享持仓", systemImage: "square.and.arrow.up") { showsHoldingsShare = true }
+                            .disabled(positions.isEmpty)
+                    } else {
                         Button("添加", systemImage: "plus") { editing = nil; editor = true }
                         Button("编辑", systemImage: "pencil") {
                             editing = portfolio.first { $0.id == selection }
@@ -200,6 +223,9 @@ struct PortfolioView: View {
                     Task { await refreshQuotes() }
                 }.disabled(loadingQuotes || quoteSymbols.isEmpty)
             }
+        }
+        .sheet(isPresented: $showsHoldingsShare) {
+            HoldingsShare(positions: positions, quotes: quotes)
         }
         .sheet(item: $history) { SecurityHistoryView(symbol: $0.symbol) }
         .sheet(isPresented: $editor) {

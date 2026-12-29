@@ -61,12 +61,11 @@ public enum LedgerCSV {
             guard !kind.isTrade || field("market") == market(for: Currency.securityCurrency(symbol)) else {
                 throw Failure.invalidRecord(entries.count + 1)
             }
+            try Ledger.validate(entry)
             entries.append((sequence, entry))
         }
         guard !entries.isEmpty else { throw Failure.invalidFile }
-        let result = entries.sorted { $0.sequence < $1.sequence }.map(\.entry)
-        _ = try Ledger(entries: result)
-        return result
+        return entries.sorted { $0.sequence < $1.sequence }.map(\.entry)
     }
 
     public static func encode(_ entries: [Entry]) throws -> Data {
@@ -95,7 +94,9 @@ public enum LedgerCSV {
         _ = try Ledger(entries: existing)
         var indexed = Dictionary(uniqueKeysWithValues: existing.map { ($0.id, $0) })
         var merged = existing
+        var incomingIDs: Set<UUID> = []
         for entry in incoming {
+            guard incomingIDs.insert(entry.id).inserted else { throw Ledger.Failure.duplicateID }
             if let previous = indexed[entry.id] {
                 guard equivalent(previous, entry) else { throw Failure.conflict(entry.id) }
             } else {
@@ -110,10 +111,11 @@ public enum LedgerCSV {
     private static func equivalent(_ first: Entry, _ second: Entry) -> Bool {
         var first = first
         var second = second
-        guard abs(first.date.timeIntervalSince(second.date)) < 0.00051 else { return false }
+        let lhs = first.sourceTimestamp ?? Decimal((first.date.timeIntervalSince1970 * 1000).rounded()) / 1000
+        let rhs = second.sourceTimestamp ?? Decimal((second.date.timeIntervalSince1970 * 1000).rounded()) / 1000
+        guard abs(lhs - rhs) < Decimal(1) / 1000 else { return false }
         first.date = second.date
-        if let lhs = first.sourceTimestamp, let rhs = second.sourceTimestamp, lhs != rhs { return false }
-        if first.kind.isTrade || (first.marketVerified == true && second.marketVerified == true) {
+        if first.kind.isTrade || (first.marketVerified != false && second.marketVerified != false) {
             guard (first.sourceMarket ?? market(for: first.currency))
                 == (second.sourceMarket ?? market(for: second.currency)) else { return false }
         }
