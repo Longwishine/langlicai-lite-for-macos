@@ -5,7 +5,23 @@
   <key>CFBundleIdentifier</key>
   <string>com.longwishine.langlicai.lite.macos</string>
   <key>CFBundleName</key>
-  <string>浪理财 Lite</string>
+  <string>浪理财Lite</string>
+  <key>CFBundleDisplayName</key>
+  <string>浪理财Lite</string>
+  <key>CFBundleExecutable</key>
+  <string>LangLiCai</string>
+  <key>CFBundlePackageType</key>
+  <string>APPL</string>
+  <key>CFBundleShortVersionString</key>
+  <string>1.3.13</string>
+  <key>CFBundleVersion</key>
+  <string>137</string>
+  <key>CFBundleIconFile</key>
+  <string>AppIcon</string>
+  <key>LSMinimumSystemVersion</key>
+  <string>14.0</string>
+  <key>NSHighResolutionCapable</key>
+  <true/>
   <key>NSMicrophoneUsageDescription</key>
   <string>用于语音记账和语音提问，识别文字会先供你编辑。</string>
   <key>NSSpeechRecognitionUsageDescription</key>

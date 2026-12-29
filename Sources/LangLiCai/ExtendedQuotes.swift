@@ -36,6 +36,7 @@ enum ExtendedQuotes {
                 }
             }
         }
+        LiteLog.extended.debug("ExtendedQuotes resolved \(result.count) quotes for \(candidates.count) USD candidates")
         return result
     }
 

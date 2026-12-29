@@ -14,7 +14,16 @@ private struct HeatmapStock: Identifiable {
 
     var sector: String { String(group.prefix(2)) }
 
+    private static let usCache: [HeatmapStock] = loadFromBundle("heatmap_stocks")
+    private static let chinaCache: [HeatmapStock] = loadFromBundle("heatmap_csi300")
+
     static func load(_ resource: String = "heatmap_stocks") -> [HeatmapStock] {
+        if resource == "heatmap_stocks" { return usCache }
+        if resource == "heatmap_csi300" { return chinaCache }
+        return loadFromBundle(resource)
+    }
+
+    private static func loadFromBundle(_ resource: String) -> [HeatmapStock] {
         guard let url = Bundle.module.url(forResource: resource, withExtension: "json"),
               let data = try? Data(contentsOf: url),
               let rows = try? JSONDecoder().decode([[String]].self, from: data) else { return [] }
@@ -549,6 +558,7 @@ struct HeatmapView: View {
                 }
                 return new.timestamp >= old.timestamp ? new : old
             })
+            LiteLog.heatmap.debug("Heatmap refreshed: \(received.count)/\(self.catalog.count) quotes received (scope: \(self.scope.rawValue), period: \(self.period.rawValue))")
             status = "腾讯盘中 · 本次 \(received.count)/\(catalog.count) · " + Date.now.formatted(.dateTime.hour().minute().second())
             if scope == .us && showsWeekendReference {
                 let reference = try? await WeekendReferenceQuotes.fetch(spot: quotes)
@@ -557,6 +567,7 @@ struct HeatmapView: View {
             }
         } catch {
             if !Task.isCancelled && requestID == id && !isBackground {
+                LiteLog.heatmap.error("Heatmap refresh failed: \(error.localizedDescription, privacy: .public)")
                 status = "刷新失败 · 保留已有报价"
             }
         }

@@ -84,7 +84,11 @@ enum TencentQuotes {
                 if firstFailure == nil { firstFailure = error }
             }
         }
-        if result.isEmpty, let firstFailure { throw firstFailure }
+        if result.isEmpty, let firstFailure {
+            LiteLog.quote.error("TencentQuotes fetch failed: \(firstFailure.localizedDescription, privacy: .public)")
+            throw firstFailure
+        }
+        LiteLog.quote.debug("TencentQuotes fetched \(result.count)/\(ordered.count) quotes")
         return result
     }
 

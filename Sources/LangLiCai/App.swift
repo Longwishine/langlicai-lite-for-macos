@@ -36,7 +36,7 @@ struct LangLiCaiApp: App {
         }
     }
     var body: some Scene {
-        WindowGroup("浪理财 Lite") {
+        WindowGroup("浪理财Lite") {
             PortfolioView(ledgerStore: ledgerStore)
                 .frame(minWidth: 720, minHeight: 420)
                 .preferredColorScheme(colorScheme)
