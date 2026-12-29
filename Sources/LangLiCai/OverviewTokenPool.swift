@@ -7,7 +7,21 @@ struct OverviewTokenPool: View {
     @AppStorage("overview.tokenMarket") private var market = Market.us
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var rows: [[String]] = []
-    @State private var step = 0
+    @State private var distance: Double = 0
+    @State private var startedAt: TimeInterval?
+    @Environment(\.scenePhase) private var scenePhase
+    private let pitch = 74.0
+    private let speed = 14.8
+
+    private var moving: Bool {
+        !preview && !reduceMotion && !hovering && opening == nil && scenePhase == .active
+    }
+
+    private struct Slot: Identifiable {
+        let id: Int
+        let symbol: String
+        let leading: CGFloat
+    }
     @State private var hovering = false
     @State private var opening: String?
 
@@ -52,19 +66,26 @@ struct OverviewTokenPool: View {
                     ForEach(Market.allCases, id: \.self) { Text($0.rawValue).tag($0) }
                 }.pickerStyle(.segmented).fixedSize()
             }
-            GeometryReader { geometry in
-                let count = max(1, Int(geometry.size.width / 55))
-                VStack(spacing: 6) {
-                    ForEach(displayedRows.indices, id: \.self) { index in
-                        HStack(spacing: 6) {
-                            ForEach(visibleSymbols(in: index, count: count), id: \.self) { symbol in
-                                token(symbol)
+            TimelineView(.animation(minimumInterval: 1.0 / 30, paused: !moving)) { _ in
+                GeometryReader { geometry in
+                    let available = displayedRows
+                    let travel = currentDistance
+                    VStack(spacing: 6) {
+                        ForEach(available.indices, id: \.self) { index in
+                            let slots = visibleSlots(row: available[index], rowIndex: index,
+                                                     width: geometry.size.width, travel: travel)
+                            ZStack(alignment: .topLeading) {
+                                ForEach(slots) { slot in
+                                    token(slot.symbol).offset(x: slot.leading)
+                                }
                             }
+                            .frame(maxWidth: .infinity, alignment: .topLeading)
+                            .frame(height: 38)
+                            .clipped()
                         }
-                        .frame(maxWidth: .infinity)
                     }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
                 }
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
             }
             .frame(height: 174)
             .clipped()
@@ -79,12 +100,16 @@ struct OverviewTokenPool: View {
                 next[index % next.count].append(symbol)
             }
             rows = next
-            step = 0
-            while !Task.isCancelled {
-                do { try await Task.sleep(for: .seconds(5)) }
-                catch { break }
-                if !hovering && opening == nil && !reduceMotion { advance() }
-            }
+            distance = 0
+            startedAt = moving ? ProcessInfo.processInfo.systemUptime : nil
+        }
+        .onChange(of: moving) { _, active in
+            distance = currentDistance
+            startedAt = active ? ProcessInfo.processInfo.systemUptime : nil
+        }
+        .onDisappear {
+            distance = currentDistance
+            startedAt = nil
         }
         .task(id: opening) {
             guard let symbol = opening else { return }
@@ -101,12 +126,24 @@ struct OverviewTokenPool: View {
         }
     }
 
-    private func visibleSymbols(in index: Int, count: Int) -> [String] {
-        let row = displayedRows[index]
-        guard !row.isEmpty else { return [] }
-        let direction = index.isMultiple(of: 2) ? 1 : -1
-        let start = ((step * direction) % row.count + row.count) % row.count
-        return (0..<min(row.count, count)).map { row[(start + $0) % row.count] }
+    private var currentDistance: Double {
+        guard let startedAt else { return distance }
+        let elapsed = ProcessInfo.processInfo.systemUptime - startedAt
+        return distance + max(0, elapsed) * speed
+    }
+
+    private func visibleSlots(row: [String], rowIndex: Int, width: CGFloat, travel: Double) -> [Slot] {
+        guard !row.isEmpty, width > 0 else { return [] }
+        let direction = rowIndex.isMultiple(of: 2) ? 1.0 : -1.0
+        let position = travel * direction
+        let first = Int(floor(position / pitch))
+        let leading = Double(first) * pitch - position
+        let count = Int(ceil(Double(width) / pitch)) + 1
+        return (0..<count).map { offset in
+            let index = first + offset
+            let wrapped = (index % row.count + row.count) % row.count
+            return Slot(id: index, symbol: row[wrapped], leading: leading + Double(offset) * pitch)
+        }
     }
 
     private func token(_ symbol: String) -> some View {
@@ -118,7 +155,7 @@ struct OverviewTokenPool: View {
                     .opacity(opening == symbol ? 0.28 : 1)
                 if opening == symbol { ProgressView().controlSize(.mini) }
             }
-            .frame(width: 49, height: 38)
+            .frame(width: 68, height: 38)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -128,6 +165,7 @@ struct OverviewTokenPool: View {
     }
 
     private func advance() {
-        withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.20)) { step += 1 }
+        distance = currentDistance + pitch
+        if moving { startedAt = ProcessInfo.processInfo.systemUptime }
     }
 }
