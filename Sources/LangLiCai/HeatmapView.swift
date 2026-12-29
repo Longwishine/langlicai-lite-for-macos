@@ -28,6 +28,7 @@ private struct HeatmapStock: Identifiable {
 struct HeatmapView: View {
     let picks: Set<String>
     let showHistory: (String) -> Void
+    @Environment(\.colorScheme) private var scheme
     @State private var catalog: [HeatmapStock] = []
     @State private var quotes: [String: MarketQuote] = [:]
     @State private var route: [Route] = []
@@ -118,7 +119,7 @@ struct HeatmapView: View {
                             }
                         }
                     }
-                    .background(.black.opacity(0.85), in: RoundedRectangle(cornerRadius: 8))
+                    .background(LitePalette(scheme).window, in: RoundedRectangle(cornerRadius: 8))
                     .clipShape(RoundedRectangle(cornerRadius: 8))
                     .contentShape(Rectangle())
                     .onTapGesture { location in
@@ -170,7 +171,8 @@ struct HeatmapView: View {
     private func drawHeader(_ item: Placement, context: GraphicsContext) {
         let cell = item.rect.insetBy(dx: 0.7, dy: 0.7)
         guard cell.width > 0, cell.height > 0 else { return }
-        context.fill(Path(cell), with: .color(.white.opacity(0.075)))
+        context.fill(Path(cell), with: .color(tileColor(item.tile.change)))
+        context.fill(Path(cell), with: .color(.black.opacity(0.21)))
         var header = context
         header.clip(to: Path(cell))
         if cell.width >= 24, cell.height >= 9 {
@@ -178,6 +180,28 @@ struct HeatmapView: View {
                         at: CGPoint(x: cell.minX + 4, y: cell.midY), anchor: .leading)
         }
     }
+
+    private func tileColor(_ change: Double?) -> Color {
+        let dark = scheme == .dark
+        let value: UInt32
+        if let change, change.isFinite {
+            let magnitude = abs(change)
+            let band = magnitude == 0 ? 0 : magnitude <= 0.01 ? 1 : magnitude <= 0.02 ? 2 : magnitude <= 0.03 ? 3 : 4
+            let index = 4 + (change >= 0 ? band : -band)
+            value = (dark ? Self.darkTiles : Self.lightTiles)[index]
+        } else {
+            value = dark ? 0x33363b : 0x8f96a2
+        }
+        return Color(red: Double(value >> 16 & 255) / 255, green: Double(value >> 8 & 255) / 255,
+                     blue: Double(value & 255) / 255)
+    }
+
+    private static let darkTiles: [UInt32] = [
+        0xc73d3a, 0xa83e3b, 0x863e3c, 0x5f3b3c, 0x44484e, 0x2f5b47, 0x257350, 0x1d8a59, 0x159f62
+    ]
+    private static let lightTiles: [UInt32] = [
+        0xc93b35, 0xb54742, 0x9b5652, 0x816260, 0x7a828e, 0x4d7e67, 0x2e8a61, 0x1e9962, 0x14a867
+    ]
 
     private func resetZoom() {
         zoom = 1
@@ -202,10 +226,7 @@ struct HeatmapView: View {
         let tile = item.tile
         let cell = item.rect.insetBy(dx: 0.7, dy: 0.7)
         guard cell.width > 0, cell.height > 0 else { return }
-        let color = tile.change.map { value in
-            (value >= 0 ? Color.green : Color.red).opacity(0.26 + min(abs(value) * 14, 0.65))
-        } ?? .gray.opacity(0.36)
-        context.fill(Path(cell), with: .color(color))
+        context.fill(Path(cell), with: .color(tileColor(tile.change)))
         if highlight && tile.highlighted {
             context.stroke(Path(cell.insetBy(dx: 1, dy: 1)), with: .color(.white.opacity(0.85)), lineWidth: 1.5)
         }
@@ -232,7 +253,8 @@ struct HeatmapView: View {
                          at: CGPoint(x: cell.midX, y: cell.midY + (icon == nil ? 10 : 22)))
         }
         if highlight && !tile.highlighted {
-            content.fill(Path(cell), with: .color(.black.opacity(0.40)))
+            let dim = scheme == .dark ? Color(white: 0.04).opacity(0.60) : Color(white: 0.96).opacity(0.53)
+            content.fill(Path(cell), with: .color(dim))
         }
     }
 
@@ -326,3 +348,24 @@ struct HeatmapView: View {
         }
     }
 }
+
+#if DEBUG
+extension HeatmapView {
+    static func reviewFixture() -> HeatmapView {
+        var view = HeatmapView(picks: ["MSFT", "NVDA", "GOOG"], showHistory: { _ in })
+        let catalog = HeatmapStock.load()
+        let timestamp = Date(timeIntervalSince1970: 1_798_516_800)
+        let simulated = Dictionary(uniqueKeysWithValues: catalog.enumerated().map { index, stock in
+            let multiple = Decimal(index % 13 - 6)
+            let capitalization = Decimal(480_000_000_000) / Decimal(index + 1)
+            return (stock.id, MarketQuote(price: 100 + multiple / 2, previousClose: 100, timestamp: timestamp,
+                                          capitalization: capitalization, turnover: capitalization / 20,
+                                          name: stock.name))
+        })
+        view._catalog = State(initialValue: catalog)
+        view._quotes = State(initialValue: simulated)
+        view._status = State(initialValue: "设计预览 · 合成行情")
+        return view
+    }
+}
+#endif

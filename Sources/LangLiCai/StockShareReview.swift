@@ -9,6 +9,9 @@ enum StockShareReview {
         do {
             _ = NSApplication.shared
             try FileManager.default.createDirectory(at: destination, withIntermediateDirectories: true)
+            guard ["MSFT", "GOOG", "601066", "SPY"].allSatisfy({ HeatmapArtwork.icon(for: $0) != nil }) else {
+                throw CocoaError(.fileReadNoSuchFile)
+            }
             let now = Date(timeIntervalSince1970: 1_798_516_800)
             let ledger = try Ledger(entries: [
                 Entry(kind: .buy, date: now.addingTimeInterval(-88 * 86_400), currency: .USD,
@@ -77,6 +80,17 @@ enum StockShareReview {
                 try png.write(to: destination.appendingPathComponent(scheme == .dark ? "overview-dark.png" : "overview-light.png"),
                               options: .atomic)
             }
+            let heatmap = HeatmapView.reviewFixture()
+                .frame(width: 1080, height: 700)
+                .background(LitePalette(.dark).window)
+                .environment(\.colorScheme, .dark)
+            let renderer = ImageRenderer(content: heatmap)
+            renderer.scale = 1
+            guard let image = renderer.cgImage,
+                  let png = NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]) else {
+                throw CocoaError(.fileWriteUnknown)
+            }
+            try png.write(to: destination.appendingPathComponent("heatmap-dark.png"), options: .atomic)
             exit(EXIT_SUCCESS)
         } catch {
             FileHandle.standardError.write(Data((error.localizedDescription + "\n").utf8))
