@@ -235,7 +235,7 @@ private struct SandboxNativeContainerView: View {
         ZStack {
             ScrcpyDisplayRepresentable(displayView: displayView)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .opacity(viewModel.isLiveResizingSandbox ? 0.55 : 1.0)
+                .opacity((viewModel.isLiveResizingSandbox || viewModel.lifecycleState.isMirroringDisconnected) ? 0.55 : 1.0)
 
             if viewModel.isLiveResizingSandbox {
                 VStack(spacing: 6) {
@@ -248,6 +248,34 @@ private struct SandboxNativeContainerView: View {
                 .padding(.horizontal, 14)
                 .padding(.vertical, 10)
                 .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+            } else if case .mirrorDisconnected(let reason) = viewModel.lifecycleState {
+                VStack(spacing: 10) {
+                    Image(systemName: "wifi.exclamationmark")
+                        .font(.system(size: 22, weight: .semibold))
+                        .foregroundStyle(palette.warning)
+                    Text("投屏连接已断开（Android 沙箱仍在运行）")
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(.white)
+                    Text(reason)
+                        .font(.system(size: 11))
+                        .foregroundStyle(.white.opacity(0.8))
+                        .multilineTextAlignment(.center)
+                        .frame(maxWidth: 280)
+                    HStack(spacing: 10) {
+                        Button(viewModel.isReconnectingMirror ? "重连中…" : "重连投屏") {
+                            Task { await viewModel.relaunchScrcpyWindow() }
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .disabled(viewModel.isReconnectingMirror)
+
+                        Button("停止沙箱") {
+                            Task { await viewModel.stopRuntime() }
+                        }
+                        .buttonStyle(.bordered)
+                    }
+                }
+                .padding(18)
+                .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
             }
         }
         .background(Color.black)

@@ -27,11 +27,85 @@ public actor EmulatorController {
     public private(set) var activeSerial: String?
     public private(set) var isPaused: Bool = false
 
+    public enum StartOutcome: Sendable, Equatable {
+        case launchedNew
+        case reusedExisting(serial: String)
+    }
+
     public var isRunning: Bool {
         managedProcess?.isRunning ?? false
     }
 
     public init() {}
+
+    /// 从 `adb devices` 输出中解析在线的 emulator-* 序列号
+    public static func parseOnlineEmulatorSerials(adbDevicesOutput: String) -> [String] {
+        adbDevicesOutput
+            .components(separatedBy: .newlines)
+            .compactMap { line -> String? in
+                let trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !trimmed.isEmpty, !trimmed.hasPrefix("List of devices") else { return nil }
+                let parts = trimmed.split(whereSeparator: { $0.isWhitespace })
+                guard parts.count >= 2, parts[1] == "device" else { return nil }
+                let serial = String(parts[0])
+                return serial.hasPrefix("emulator-") ? serial : nil
+            }
+    }
+
+    /// 查找已在后台运行的同 AVD 模拟器，避免重复拉起第二个模拟器
+    public func findRunningEmulatorSerial(adbPath: String, expectedAVDName: String) async -> String? {
+        guard let devicesRes = try? await ProcessRunner.run(
+            executable: adbPath,
+            arguments: ["devices"],
+            timeout: 8
+        ), devicesRes.succeeded else {
+            return nil
+        }
+
+        let serials = Self.parseOnlineEmulatorSerials(adbDevicesOutput: devicesRes.stdout)
+        for serial in serials {
+            if let nameRes = try? await ProcessRunner.run(
+                executable: adbPath,
+                arguments: ["-s", serial, "emu", "avd", "name"],
+                timeout: 5
+            ), nameRes.succeeded {
+                let firstLine = nameRes.stdout
+                    .components(separatedBy: .newlines)
+                    .first?
+                    .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                if firstLine == expectedAVDName {
+                    return serial
+                }
+            }
+            if let propRes = try? await ProcessRunner.run(
+                executable: adbPath,
+                arguments: ["-s", serial, "shell", "getprop", "ro.boot.qemu.avd_name"],
+                timeout: 5
+            ), propRes.succeeded {
+                let propName = propRes.stdout.trimmingCharacters(in: .whitespacesAndNewlines)
+                if propName == expectedAVDName {
+                    return serial
+                }
+            }
+        }
+        return nil
+    }
+
+    /// 检查当前受管或复用的模拟器是否仍存活
+    public func checkAlive(adbPath: String) async -> Bool {
+        if let managedProcess, managedProcess.isRunning {
+            return true
+        }
+        guard let serial = activeSerial else { return false }
+        guard let res = try? await ProcessRunner.run(
+            executable: adbPath,
+            arguments: ["-s", serial, "get-state"],
+            timeout: 5
+        ) else {
+            return false
+        }
+        return res.succeeded && res.stdout.trimmingCharacters(in: .whitespacesAndNewlines) == "device"
+    }
 
     /// 拼装 emulator 启动参数（支持无窗口、GPU 直通、Clash/自定义代理与 Quick Boot 快照）
     public static func buildArguments(for config: RuntimeConfig) -> [String] {
@@ -98,7 +172,8 @@ public actor EmulatorController {
         self.isPaused = false
     }
 
-    /// 启动无窗口 ARM64 Android 14 AVD 并等待系统完全就绪
+    /// 启动无窗口 ARM64 Android 14 AVD（若同 AVD 已在运行则直接复用）并等待系统完全就绪
+    @discardableResult
     public func start(
         emulatorPath: String,
         adbPath: String,
@@ -106,12 +181,27 @@ public actor EmulatorController {
         serial: String? = nil,
         bootTimeout: TimeInterval = 120,
         onOutput: (@Sendable (String) -> Void)? = nil
-    ) async throws {
+    ) async throws -> StartOutcome {
+        if let managedProcess, managedProcess.isRunning {
+            let targetSerial = serial ?? activeSerial
+            try await waitForBootCompleted(adbPath: adbPath, serial: targetSerial, timeout: bootTimeout)
+            return .reusedExisting(serial: targetSerial ?? "emulator-5554")
+        }
+
+        if let existingSerial = await findRunningEmulatorSerial(adbPath: adbPath, expectedAVDName: config.vm.avdName) {
+            self.activeSerial = existingSerial
+            self.isPaused = false
+            RuntimeLog.info(RuntimeLog.emulator, "Reusing already-running AVD \(config.vm.avdName) on \(existingSerial)")
+            try await waitForBootCompleted(adbPath: adbPath, serial: existingSerial, timeout: bootTimeout)
+            return .reusedExisting(serial: existingSerial)
+        }
+
         try launchProcess(emulatorPath: emulatorPath, config: config, serial: serial, onOutput: onOutput)
 
         do {
             try await waitForDevice(adbPath: adbPath, serial: serial, timeout: min(60, bootTimeout))
             try await waitForBootCompleted(adbPath: adbPath, serial: serial, timeout: bootTimeout)
+            return .launchedNew
         } catch {
             await stop(adbPath: adbPath, serial: serial)
             throw error
@@ -225,6 +315,7 @@ public actor EmulatorController {
             await managedProcess.terminateGracefully(gracePeriod: gracePeriod)
         }
         self.managedProcess = nil
+        self.activeSerial = nil
         self.isPaused = false
         RuntimeLog.info(RuntimeLog.emulator, "Emulator stopped")
     }

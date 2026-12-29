@@ -97,6 +97,27 @@ public enum ScrcpyProtocol {
         return data
     }
 
+    public struct FrameHeader: Sendable, Equatable {
+        public let isConfig: Bool
+        public let isKeyFrame: Bool
+        public let ptsMicroseconds: UInt64
+        public let packetSize: Int
+    }
+
+    /// 解析 scrcpy 12 字节帧头 (8 字节大端 PTS+Flags + 4 字节大端长度)
+    public static func parseFrameHeader(_ data: Data) -> FrameHeader? {
+        guard data.count >= 12 else { return nil }
+        let bytes = [UInt8](data.prefix(12))
+        let ptsAndFlags = ScrcpyNativeClient.readUInt64BE(bytes, offset: 0)
+        let packetSize = Int(ScrcpyNativeClient.readUInt32BE(bytes, offset: 8))
+        return FrameHeader(
+            isConfig: (ptsAndFlags & packetFlagConfig) != 0,
+            isKeyFrame: (ptsAndFlags & packetFlagKeyFrame) != 0,
+            ptsMicroseconds: ptsAndFlags & packetPTSMask,
+            packetSize: packetSize
+        )
+    }
+
     /// 从 H.264 Annex-B 字节流拆分出独立 NALU 单元（不含起始码 00 00 01 / 00 00 00 01）
     public static func splitAnnexBNALUs(_ data: Data) -> [Data] {
         var nalus: [Data] = []
@@ -142,12 +163,22 @@ public enum ScrcpyProtocol {
     }
 }
 
+/// scrcpy 连接阶段，用于区分握手、首帧与运行中状态
+public enum ScrcpyConnectionPhase: String, Sendable, Equatable {
+    case idle = "空闲"
+    case handshake = "握手"
+    case firstFrame = "首帧"
+    case running = "运行中"
+}
+
 /// 原生 scrcpy-server 直连客户端（H.264 硬解输出 CMSampleBuffer + 原生触控/滚轮注入）
 public final class ScrcpyNativeClient: @unchecked Sendable {
-    public enum ClientError: Error, LocalizedError {
+    public enum ClientError: Error, LocalizedError, Equatable {
         case missingScrcpyServer
         case socketCreationFailed
-        case connectionTimeout
+        case handshakeTimeout(String)
+        case handshakeFailed(String)
+        case firstFrameFailed(String)
         case serverExitedEarly(String)
 
         public var errorDescription: String? {
@@ -156,8 +187,12 @@ public final class ScrcpyNativeClient: @unchecked Sendable {
                 return "未找到 scrcpy-server 文件，请确认已安装 scrcpy。"
             case .socketCreationFailed:
                 return "创建本地 TCP Socket 失败。"
-            case .connectionTimeout:
-                return "连接 scrcpy-server 视频流超时。"
+            case .handshakeTimeout(let detail):
+                return "握手阶段超时: \(detail)"
+            case .handshakeFailed(let detail):
+                return "握手阶段失败: \(detail)"
+            case .firstFrameFailed(let detail):
+                return "首帧阶段失败: \(detail)"
             case .serverExitedEarly(let detail):
                 return "scrcpy-server 提前退出: \(detail)"
             }
@@ -166,14 +201,20 @@ public final class ScrcpyNativeClient: @unchecked Sendable {
 
     private let ioQueue = DispatchQueue(label: "com.longwishine.langlicai.scrcpy.io", qos: .userInteractive)
     private let sendQueue = DispatchQueue(label: "com.longwishine.langlicai.scrcpy.send", qos: .userInteractive)
+    private let stateLock = NSLock()
 
+    private var sessionGeneration: UInt64 = 0
     private var serverProcess: ManagedProcess?
     private var videoFD: Int32 = -1
     private var controlFD: Int32 = -1
     private var localPort: Int = 27183
     private var adbPathForCleanup: String?
     private var serialForCleanup: String?
+    private var activeForwardPort: Int?
+    private var pendingCleanupTask: Task<Void, Never>?
     private var isStopped = false
+    private var currentPhase: ScrcpyConnectionPhase = .idle
+    private var hasReceivedFirstFrame = false
 
     public private(set) var videoWidth: Int = 1600
     public private(set) var videoHeight: Int = 1200
@@ -184,9 +225,14 @@ public final class ScrcpyNativeClient: @unchecked Sendable {
 
     public var onSampleBuffer: (@Sendable (CMSampleBuffer) -> Void)?
     public var onVideoDimensionsChanged: (@Sendable (Int, Int) -> Void)?
+    public var onPhaseChanged: (@Sendable (ScrcpyConnectionPhase) -> Void)?
     public var onDisconnected: (@Sendable (String?) -> Void)?
 
     public init() {}
+
+    public var phase: ScrcpyConnectionPhase {
+        withStateLock { currentPhase }
+    }
 
     /// 启动 scrcpy-server 并建立原生视频流与控制流连接
     public func start(
@@ -198,16 +244,16 @@ public final class ScrcpyNativeClient: @unchecked Sendable {
         port: Int = 27183,
         onLog: (@Sendable (String) -> Void)? = nil
     ) async throws {
-        stop()
-        isStopped = false
-        localPort = port
-        adbPathForCleanup = adbPath
-        serialForCleanup = serial
-        videoWidth = max(640, config.display.width)
-        videoHeight = max(640, config.display.height)
-        spsData = nil
-        ppsData = nil
-        formatDescription = nil
+        await stopAsync()
+
+        let generation = beginNewSession(
+            port: port,
+            adbPath: adbPath,
+            serial: serial,
+            width: max(640, config.display.width),
+            height: max(640, config.display.height)
+        )
+        notifyPhase(.handshake, generation: generation)
 
         // 1. 推送 scrcpy-server 到沙箱临时目录
         let pushArgs = EmulatorController.adbArguments(
@@ -215,11 +261,18 @@ public final class ScrcpyNativeClient: @unchecked Sendable {
             command: ["push", scrcpyServerPath, "/data/local/tmp/scrcpy-server.jar"]
         )
         let pushRes = try await ProcessRunner.run(executable: adbPath, arguments: pushArgs, timeout: 15)
+        guard isSessionActive(generation) else { throw CancellationError() }
         guard pushRes.succeeded else {
-            throw ClientError.serverExitedEarly(pushRes.stderr)
+            throw ClientError.handshakeFailed("推送 scrcpy-server 失败: \(pushRes.stderr)")
         }
 
-        // 2. 配置 ADB TCP 端口转发
+        // 2. 配置 ADB TCP 端口转发（先清理残留转发再建立本会话转发）
+        let cleanupArgs = EmulatorController.adbArguments(
+            serial: serial,
+            command: ["forward", "--remove", "tcp:\(port)"]
+        )
+        _ = try? await ProcessRunner.run(executable: adbPath, arguments: cleanupArgs, timeout: 3)
+
         let scid = UInt32.random(in: 0x1000_0000...0x7FFF_FFFF)
         let scidHex = String(format: "%08x", scid)
         let forwardArgs = EmulatorController.adbArguments(
@@ -227,11 +280,13 @@ public final class ScrcpyNativeClient: @unchecked Sendable {
             command: ["forward", "tcp:\(port)", "localabstract:scrcpy_\(scidHex)"]
         )
         let fwdRes = try await ProcessRunner.run(executable: adbPath, arguments: forwardArgs, timeout: 10)
+        guard isSessionActive(generation) else { throw CancellationError() }
         guard fwdRes.succeeded else {
-            throw ClientError.serverExitedEarly(fwdRes.stderr)
+            throw ClientError.handshakeFailed("建立 adb forward 失败: \(fwdRes.stderr)")
         }
+        setActiveForwardPort(port, generation: generation)
 
-        // 3. 启动 scrcpy-server
+        // 3. 启动 scrcpy-server（开启 send_dummy_byte=true 以确认服务端真实监听）
         let bitRate = parseBitRate(config.display.videoBitRate)
         let serverCmd = [
             "CLASSPATH=/data/local/tmp/scrcpy-server.jar",
@@ -245,32 +300,74 @@ public final class ScrcpyNativeClient: @unchecked Sendable {
             "max_fps=\(max(15, config.display.maxFps))",
             "video_bit_rate=\(bitRate)",
             "send_device_meta=false",
-            "send_dummy_byte=false",
+            "send_dummy_byte=true",
             "send_stream_meta=false",
             "send_frame_meta=true",
             "new_display=\(videoWidth)x\(videoHeight)/\(max(120, config.display.dpi))"
         ].joined(separator: " ")
 
         let shellArgs = EmulatorController.adbArguments(serial: serial, command: ["shell", serverCmd])
-        RuntimeLog.info(RuntimeLog.scrcpy, "Starting scrcpy-server: \(serverCmd)")
-        self.serverProcess = try ProcessRunner.start(
+        RuntimeLog.info(RuntimeLog.scrcpy, "Starting scrcpy-server (gen=\(generation)): \(serverCmd)")
+
+        let serverOutputBuffer = LockedLineBuffer()
+        let process = try ProcessRunner.start(
             executable: adbPath,
             arguments: shellArgs,
-            onStdoutLine: onLog,
-            onStderrLine: onLog
+            onStdoutLine: { [weak self] line in
+                serverOutputBuffer.append(line)
+                guard let self, self.isSessionActive(generation) else { return }
+                onLog?(line)
+            },
+            onStderrLine: { [weak self] line in
+                serverOutputBuffer.append(line)
+                guard let self, self.isSessionActive(generation) else { return }
+                onLog?(line)
+            }
         )
+        setServerProcess(process, generation: generation)
 
-        // 4. 连接视频与控制两个 Socket（等待 server 完成 LocalServerSocket 绑定）
-        let (vfd, cfd) = try await connectDualSockets(port: port)
-        self.videoFD = vfd
-        self.controlFD = cfd
+        // 4. 在明确时限内连接视频与控制 Socket，并等待消费 1 字节 dummy byte 握手确认
+        do {
+            let (vfd, cfd) = try await Self.establishForwardDualSockets(
+                port: port,
+                timeout: 12.0,
+                retryInterval: 0.08,
+                isCancelled: { [weak self] in
+                    guard let self else { return true }
+                    return !self.isSessionActive(generation)
+                },
+                isServerAlive: { [weak process] in
+                    process?.isRunning ?? false
+                }
+            )
+            guard isSessionActive(generation) else {
+                Darwin.close(vfd)
+                Darwin.close(cfd)
+                throw CancellationError()
+            }
+            setConnectedSockets(videoFD: vfd, controlFD: cfd, generation: generation)
 
-        // 5. 在新建虚拟屏上拉起浪理财Lite
-        let startAppPacket = ScrcpyProtocol.encodeStartApp(config.targetPackage)
-        sendControlPacket(startAppPacket)
+            // 5. 握手完成，进入首帧等待阶段并在新建虚拟屏上拉起浪理财Lite
+            updatePhase(.firstFrame, generation: generation)
+            let startAppPacket = ScrcpyProtocol.encodeStartApp(config.targetPackage)
+            sendControlPacket(startAppPacket, generation: generation)
 
-        // 6. 开启后台视频流解码读取循环
-        startVideoReadLoop(fd: vfd)
+            // 6. 开启后台视频流解码读取循环
+            startVideoReadLoop(fd: vfd, generation: generation)
+        } catch {
+            let serverTail = serverOutputBuffer.summary()
+            await stopAsync()
+            if let clientErr = error as? ClientError {
+                switch clientErr {
+                case .serverExitedEarly(let detail):
+                    let merged = serverTail.isEmpty ? detail : "\(detail) | \(serverTail)"
+                    throw ClientError.serverExitedEarly(merged)
+                default:
+                    throw clientErr
+                }
+            }
+            throw error
+        }
     }
 
     public func sendTouch(
@@ -280,11 +377,17 @@ public final class ScrcpyNativeClient: @unchecked Sendable {
         viewWidth: Double,
         viewHeight: Double
     ) {
-        guard controlFD >= 0, viewWidth > 0, viewHeight > 0 else { return }
+        let snapshot = withStateLock { (controlFD, sessionGeneration, videoWidth, videoHeight, isStopped) }
+        let fd = snapshot.0
+        let gen = snapshot.1
+        let vw = snapshot.2
+        let vh = snapshot.3
+        guard !snapshot.4, fd >= 0, viewWidth > 0, viewHeight > 0 else { return }
+
         let normX = max(0.0, min(1.0, x / viewWidth))
         let normY = max(0.0, min(1.0, y / viewHeight))
-        let px = Int32((normX * Double(videoWidth)).rounded())
-        let py = Int32((normY * Double(videoHeight)).rounded())
+        let px = Int32((normX * Double(vw)).rounded())
+        let py = Int32((normY * Double(vh)).rounded())
         let pressure: UInt16 = action == ScrcpyProtocol.touchActionUp ? 0 : 0xFFFF
         let buttons: Int32 = action == ScrcpyProtocol.touchActionUp ? 0 : 1
         let packet = ScrcpyProtocol.encodeTouchEvent(
@@ -292,13 +395,13 @@ public final class ScrcpyNativeClient: @unchecked Sendable {
             pointerId: -1,
             x: px,
             y: py,
-            width: UInt16(clamping: videoWidth),
-            height: UInt16(clamping: videoHeight),
+            width: UInt16(clamping: vw),
+            height: UInt16(clamping: vh),
             pressure: pressure,
             actionButton: 1,
             buttons: buttons
         )
-        sendControlPacket(packet)
+        sendControlPacket(packet, generation: gen)
     }
 
     public func sendScroll(
@@ -309,55 +412,191 @@ public final class ScrcpyNativeClient: @unchecked Sendable {
         deltaX: Double,
         deltaY: Double
     ) {
-        guard controlFD >= 0, viewWidth > 0, viewHeight > 0 else { return }
+        let snapshot = withStateLock { (controlFD, sessionGeneration, videoWidth, videoHeight, isStopped) }
+        let fd = snapshot.0
+        let gen = snapshot.1
+        let vw = snapshot.2
+        let vh = snapshot.3
+        guard !snapshot.4, fd >= 0, viewWidth > 0, viewHeight > 0 else { return }
+
         let normX = max(0.0, min(1.0, x / viewWidth))
         let normY = max(0.0, min(1.0, y / viewHeight))
-        let px = Int32((normX * Double(videoWidth)).rounded())
-        let py = Int32((normY * Double(videoHeight)).rounded())
+        let px = Int32((normX * Double(vw)).rounded())
+        let py = Int32((normY * Double(vh)).rounded())
         let packet = ScrcpyProtocol.encodeScrollEvent(
             x: px,
             y: py,
-            width: UInt16(clamping: videoWidth),
-            height: UInt16(clamping: videoHeight),
+            width: UInt16(clamping: vw),
+            height: UInt16(clamping: vh),
             hScrollNormalized: deltaX,
             vScrollNormalized: deltaY,
             buttons: 0
         )
-        sendControlPacket(packet)
+        sendControlPacket(packet, generation: gen)
     }
 
+    /// 立即使当前会话失效并关闭 socket，后台异步清理进程与 adb forward
     public func stop() {
-        isStopped = true
-        if videoFD >= 0 {
-            Darwin.close(videoFD)
-            videoFD = -1
+        let cleanup = invalidateAndTakeResources()
+        let task = Task.detached {
+            await Self.performResourceCleanup(cleanup)
         }
-        if controlFD >= 0 {
-            Darwin.close(controlFD)
-            controlFD = -1
+        storeCleanupTask(task)
+    }
+
+    /// 异步停止并等待进程终止与 adb forward 清理完成（用于重连/重绘前确保零残留）
+    public func stopAsync() async {
+        let priorTask = takePendingCleanupTask()
+        await priorTask?.value
+        let cleanup = invalidateAndTakeResources()
+        await Self.performResourceCleanup(cleanup)
+    }
+
+    // MARK: - 会话状态锁辅助
+
+    private struct CleanupResources: Sendable {
+        let process: ManagedProcess?
+        let adbPath: String?
+        let serial: String?
+        let forwardPort: Int?
+    }
+
+    private func withStateLock<T>(_ body: () -> T) -> T {
+        stateLock.lock()
+        defer { stateLock.unlock() }
+        return body()
+    }
+
+    private func beginNewSession(
+        port: Int,
+        adbPath: String,
+        serial: String?,
+        width: Int,
+        height: Int
+    ) -> UInt64 {
+        withStateLock {
+            sessionGeneration &+= 1
+            isStopped = false
+            localPort = port
+            adbPathForCleanup = adbPath
+            serialForCleanup = serial
+            activeForwardPort = nil
+            videoWidth = width
+            videoHeight = height
+            spsData = nil
+            ppsData = nil
+            formatDescription = nil
+            currentPhase = .handshake
+            hasReceivedFirstFrame = false
+            return sessionGeneration
         }
-        if let serverProcess {
-            Task {
-                await serverProcess.terminateGracefully(gracePeriod: 1.0)
+    }
+
+    private func isSessionActive(_ generation: UInt64) -> Bool {
+        withStateLock { !isStopped && sessionGeneration == generation }
+    }
+
+    private func setActiveForwardPort(_ port: Int, generation: UInt64) {
+        withStateLock {
+            guard sessionGeneration == generation, !isStopped else { return }
+            activeForwardPort = port
+        }
+    }
+
+    private func setServerProcess(_ process: ManagedProcess, generation: UInt64) {
+        withStateLock {
+            guard sessionGeneration == generation, !isStopped else { return }
+            serverProcess = process
+        }
+    }
+
+    private func setConnectedSockets(videoFD: Int32, controlFD: Int32, generation: UInt64) {
+        withStateLock {
+            guard sessionGeneration == generation, !isStopped else { return }
+            self.videoFD = videoFD
+            self.controlFD = controlFD
+        }
+    }
+
+    private func updatePhase(_ newPhase: ScrcpyConnectionPhase, generation: UInt64) {
+        let shouldNotify = withStateLock { () -> Bool in
+            guard sessionGeneration == generation, !isStopped, currentPhase != newPhase else { return false }
+            currentPhase = newPhase
+            return true
+        }
+        if shouldNotify {
+            onPhaseChanged?(newPhase)
+        }
+    }
+
+    private func notifyPhase(_ newPhase: ScrcpyConnectionPhase, generation: UInt64) {
+        guard isSessionActive(generation) else { return }
+        onPhaseChanged?(newPhase)
+    }
+
+    private func invalidateAndTakeResources() -> CleanupResources {
+        withStateLock {
+            sessionGeneration &+= 1
+            isStopped = true
+            currentPhase = .idle
+            hasReceivedFirstFrame = false
+            if videoFD >= 0 {
+                Darwin.shutdown(videoFD, SHUT_RDWR)
+                Darwin.close(videoFD)
+                videoFD = -1
             }
-            self.serverProcess = nil
-        }
-        if let adb = adbPathForCleanup {
-            let port = localPort
+            if controlFD >= 0 {
+                Darwin.shutdown(controlFD, SHUT_RDWR)
+                Darwin.close(controlFD)
+                controlFD = -1
+            }
+            let proc = serverProcess
+            serverProcess = nil
+            let adb = adbPathForCleanup
             let serial = serialForCleanup
-            Task.detached {
-                let args = EmulatorController.adbArguments(serial: serial, command: ["forward", "--remove", "tcp:\(port)"])
-                _ = try? await ProcessRunner.run(executable: adb, arguments: args, timeout: 3)
-            }
+            let fwdPort = activeForwardPort
+            activeForwardPort = nil
+            return CleanupResources(process: proc, adbPath: adb, serial: serial, forwardPort: fwdPort)
+        }
+    }
+
+    private func storeCleanupTask(_ task: Task<Void, Never>) {
+        withStateLock {
+            pendingCleanupTask = task
+        }
+    }
+
+    private func takePendingCleanupTask() -> Task<Void, Never>? {
+        withStateLock {
+            let task = pendingCleanupTask
+            pendingCleanupTask = nil
+            return task
+        }
+    }
+
+    private static func performResourceCleanup(_ res: CleanupResources) async {
+        if let proc = res.process {
+            await proc.terminateGracefully(gracePeriod: 1.0)
+        }
+        if let adb = res.adbPath, let port = res.forwardPort {
+            let args = EmulatorController.adbArguments(
+                serial: res.serial,
+                command: ["forward", "--remove", "tcp:\(port)"]
+            )
+            _ = try? await ProcessRunner.run(executable: adb, arguments: args, timeout: 3)
         }
     }
 
     // MARK: - 私有 Socket & H.264 解码
 
-    private func sendControlPacket(_ data: Data) {
-        let fd = controlFD
-        guard fd >= 0 else { return }
-        sendQueue.async {
+    private func sendControlPacket(_ data: Data, generation: UInt64) {
+        sendQueue.async { [weak self] in
+            guard let self else { return }
+            let fd = self.withStateLock { () -> Int32 in
+                guard !self.isStopped, self.sessionGeneration == generation else { return -1 }
+                return self.controlFD
+            }
+            guard fd >= 0 else { return }
             data.withUnsafeBytes { rawBuffer in
                 guard let base = rawBuffer.baseAddress else { return }
                 var sent = 0
@@ -370,22 +609,82 @@ public final class ScrcpyNativeClient: @unchecked Sendable {
         }
     }
 
-    private func connectDualSockets(port: Int) async throws -> (Int32, Int32) {
-        for _ in 0..<30 {
-            if isStopped { throw ClientError.connectionTimeout }
-            if let vfd = Self.connectLocalhostTCP(port: port) {
-                // 短暂等待确认第二个控制连接也能建立
-                if let cfd = Self.connectLocalhostTCP(port: port) {
-                    return (vfd, cfd)
-                }
-                Darwin.close(vfd)
+    /// forward 模式双 Socket 建立：
+    /// 1. 连接首个视频 Socket 并等待消费 1 字节 dummy byte（`send_dummy_byte=true`），
+    ///    若服务端尚未监听导致 adb forward 立即 EOF / ECONNRESET，则在截止时间内用新 Socket 重试；
+    /// 2. 收到 dummy byte 后立即连接第二个控制 Socket。
+    public static func establishForwardDualSockets(
+        port: Int,
+        host: String = "127.0.0.1",
+        timeout: TimeInterval = 12.0,
+        retryInterval: TimeInterval = 0.08,
+        isCancelled: @Sendable () -> Bool = { false },
+        isServerAlive: @Sendable () -> Bool = { true }
+    ) async throws -> (Int32, Int32) {
+        let deadline = Date().addingTimeInterval(max(0.2, timeout))
+        var lastReason = "尚未建立连接"
+        var attempt = 0
+
+        while Date() < deadline {
+            if isCancelled() {
+                throw CancellationError()
             }
-            try await Task.sleep(for: .milliseconds(100))
+            if !isServerAlive() {
+                throw ClientError.serverExitedEarly("scrcpy-server 在握手完成前退出（\(lastReason)）")
+            }
+
+            attempt += 1
+            if let vfd = connectLocalhostTCP(port: port, host: host) {
+                let remaining = max(0.2, deadline.timeIntervalSinceNow)
+                setSocketRecvTimeout(fd: vfd, seconds: min(1.5, remaining))
+
+                var dummy: UInt8 = 0
+                let n = Darwin.recv(vfd, &dummy, 1, 0)
+                if n == 1 {
+                    // 清除握手接收超时，恢复正常阻塞读取
+                    setSocketRecvTimeout(fd: vfd, seconds: 0)
+                    if let cfd = connectLocalhostTCP(port: port, host: host) {
+                        RuntimeLog.info(RuntimeLog.scrcpy, "scrcpy forward handshake succeeded on attempt #\(attempt) (dummy=\(dummy))")
+                        return (vfd, cfd)
+                    }
+                    lastReason = "控制 Socket 连接失败 (errno=\(errno))"
+                    Darwin.close(vfd)
+                } else {
+                    if n == 0 {
+                        lastReason = "服务端尚未监听（收到早 EOF）"
+                    } else {
+                        lastReason = "读取握手字节失败 (errno=\(errno))"
+                    }
+                    Darwin.close(vfd)
+                }
+            } else {
+                lastReason = "TCP 连接本地转发端口 \(port) 失败 (errno=\(errno))"
+            }
+
+            let sleepDuration = min(retryInterval, max(0.01, deadline.timeIntervalSinceNow))
+            if sleepDuration > 0 {
+                try await Task.sleep(nanoseconds: UInt64(sleepDuration * 1_000_000_000))
+            }
         }
-        throw ClientError.connectionTimeout
+
+        if !isServerAlive() {
+            throw ClientError.serverExitedEarly("scrcpy-server 已退出（\(lastReason)）")
+        }
+        throw ClientError.handshakeTimeout("超过 \(Int(timeout.rounded()))s 未完成 dummy-byte 握手（\(lastReason)）")
     }
 
-    private static func connectLocalhostTCP(port: Int) -> Int32? {
+    private static func setSocketRecvTimeout(fd: Int32, seconds: TimeInterval) {
+        var tv = timeval()
+        if seconds > 0 {
+            let whole = Int(seconds)
+            let usec = Int32(((seconds - Double(whole)) * 1_000_000).rounded())
+            tv.tv_sec = whole
+            tv.tv_usec = __darwin_suseconds_t(max(1, usec))
+        }
+        setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, socklen_t(MemoryLayout<timeval>.size))
+    }
+
+    private static func connectLocalhostTCP(port: Int, host: String = "127.0.0.1") -> Int32? {
         let fd = Darwin.socket(AF_INET, SOCK_STREAM, 0)
         guard fd >= 0 else { return nil }
 
@@ -396,7 +695,7 @@ public final class ScrcpyNativeClient: @unchecked Sendable {
         addr.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
         addr.sin_family = sa_family_t(AF_INET)
         addr.sin_port = UInt16(port).bigEndian
-        addr.sin_addr.s_addr = inet_addr("127.0.0.1")
+        addr.sin_addr.s_addr = inet_addr(host)
 
         let res = withUnsafePointer(to: &addr) {
             $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
@@ -410,40 +709,54 @@ public final class ScrcpyNativeClient: @unchecked Sendable {
         return nil
     }
 
-    private func startVideoReadLoop(fd: Int32) {
+    private func startVideoReadLoop(fd: Int32, generation: UInt64) {
         ioQueue.async { [weak self] in
             var header = [UInt8](repeating: 0, count: 12)
-            while let self, !self.isStopped {
+            while let self, self.isSessionActive(generation) {
                 guard Self.readExact(fd: fd, into: &header, count: 12) else {
-                    if !self.isStopped {
-                        self.onDisconnected?("视频流连接已断开")
-                    }
+                    self.handleVideoStreamFailure(
+                        generation: generation,
+                        detail: "视频流读取帧头中断 (EOF/连接重置)"
+                    )
                     break
                 }
 
                 let ptsAndFlags = Self.readUInt64BE(header, offset: 0)
                 let packetSize = Int(Self.readUInt32BE(header, offset: 8))
                 guard packetSize > 0, packetSize <= 16 * 1024 * 1024 else {
-                    if !self.isStopped {
-                        self.onDisconnected?("无效视频帧长度: \(packetSize)")
-                    }
+                    self.handleVideoStreamFailure(
+                        generation: generation,
+                        detail: "无效视频帧长度: \(packetSize)"
+                    )
                     break
                 }
 
                 var payload = [UInt8](repeating: 0, count: packetSize)
                 guard Self.readExact(fd: fd, into: &payload, count: packetSize) else {
-                    if !self.isStopped {
-                        self.onDisconnected?("读取视频帧数据中断")
-                    }
+                    self.handleVideoStreamFailure(
+                        generation: generation,
+                        detail: "读取视频帧数据中断"
+                    )
                     break
                 }
 
-                self.processH264Packet(Data(payload), ptsAndFlags: ptsAndFlags)
+                self.processH264Packet(Data(payload), ptsAndFlags: ptsAndFlags, generation: generation)
             }
         }
     }
 
-    private func processH264Packet(_ data: Data, ptsAndFlags: UInt64) {
+    private func handleVideoStreamFailure(generation: UInt64, detail: String) {
+        let phaseLabel = withStateLock { () -> String? in
+            guard !isStopped, sessionGeneration == generation else { return nil }
+            return currentPhase.rawValue
+        }
+        guard let phaseLabel else { return }
+        onDisconnected?("[\(phaseLabel)阶段] \(detail)")
+    }
+
+    private func processH264Packet(_ data: Data, ptsAndFlags: UInt64, generation: UInt64) {
+        guard isSessionActive(generation) else { return }
+
         let nalus = ScrcpyProtocol.splitAnnexBNALUs(data)
         var sliceNALUs: [Data] = []
         var configUpdated = false
@@ -466,10 +779,10 @@ public final class ScrcpyNativeClient: @unchecked Sendable {
         }
 
         if configUpdated, let sps = spsData, let pps = ppsData {
-            rebuildFormatDescription(sps: sps, pps: pps)
+            rebuildFormatDescription(sps: sps, pps: pps, generation: generation)
         }
 
-        guard !sliceNALUs.isEmpty, let formatDescription else { return }
+        guard !sliceNALUs.isEmpty, let formatDescription, isSessionActive(generation) else { return }
 
         // 组装 AVCC (4字节大端长度 + NALU)
         var avccData = Data()
@@ -482,10 +795,20 @@ public final class ScrcpyNativeClient: @unchecked Sendable {
         guard let sampleBuffer = createSampleBuffer(avccData: avccData, formatDescription: formatDescription, ptsAndFlags: ptsAndFlags) else {
             return
         }
+        guard isSessionActive(generation) else { return }
+
+        let shouldMarkRunning = withStateLock { () -> Bool in
+            guard !isStopped, sessionGeneration == generation, !hasReceivedFirstFrame else { return false }
+            hasReceivedFirstFrame = true
+            return true
+        }
+        if shouldMarkRunning {
+            updatePhase(.running, generation: generation)
+        }
         onSampleBuffer?(sampleBuffer)
     }
 
-    private func rebuildFormatDescription(sps: Data, pps: Data) {
+    private func rebuildFormatDescription(sps: Data, pps: Data, generation: UInt64) {
         var newDesc: CMVideoFormatDescription?
         let status: OSStatus = sps.withUnsafeBytes { spsBuf in
             pps.withUnsafeBytes { ppsBuf in
@@ -507,11 +830,15 @@ public final class ScrcpyNativeClient: @unchecked Sendable {
         }
 
         if status == noErr, let newDesc {
+            guard isSessionActive(generation) else { return }
             self.formatDescription = newDesc
             let dims = CMVideoFormatDescriptionGetDimensions(newDesc)
             if dims.width > 0 && dims.height > 0 {
-                self.videoWidth = Int(dims.width)
-                self.videoHeight = Int(dims.height)
+                withStateLock {
+                    guard sessionGeneration == generation, !isStopped else { return }
+                    self.videoWidth = Int(dims.width)
+                    self.videoHeight = Int(dims.height)
+                }
                 onVideoDimensionsChanged?(Int(dims.width), Int(dims.height))
             }
         }
@@ -586,7 +913,7 @@ public final class ScrcpyNativeClient: @unchecked Sendable {
         return true
     }
 
-    private static func readUInt64BE(_ bytes: [UInt8], offset: Int) -> UInt64 {
+    public static func readUInt64BE(_ bytes: [UInt8], offset: Int) -> UInt64 {
         var value: UInt64 = 0
         for i in 0..<8 {
             value = (value << 8) | UInt64(bytes[offset + i])
@@ -594,7 +921,7 @@ public final class ScrcpyNativeClient: @unchecked Sendable {
         return value
     }
 
-    private static func readUInt32BE(_ bytes: [UInt8], offset: Int) -> UInt32 {
+    public static func readUInt32BE(_ bytes: [UInt8], offset: Int) -> UInt32 {
         (UInt32(bytes[offset]) << 24)
             | (UInt32(bytes[offset + 1]) << 16)
             | (UInt32(bytes[offset + 2]) << 8)
@@ -610,5 +937,28 @@ public final class ScrcpyNativeClient: @unchecked Sendable {
             return num * 1_000
         }
         return Int(upper) ?? 8_000_000
+    }
+}
+
+private final class LockedLineBuffer: @unchecked Sendable {
+    private let lock = NSLock()
+    private var lines: [String] = []
+
+    func append(_ line: String) {
+        let trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        lock.lock()
+        lines.append(trimmed)
+        if lines.count > 20 {
+            lines.removeFirst(lines.count - 20)
+        }
+        lock.unlock()
+    }
+
+    func summary() -> String {
+        lock.lock()
+        let joined = lines.suffix(6).joined(separator: " | ")
+        lock.unlock()
+        return joined
     }
 }

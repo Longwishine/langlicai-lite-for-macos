@@ -25,15 +25,20 @@ struct LangLiCaiRuntimeApp: App {
         .defaultSize(width: 920, height: 640)
         .commands {
             CommandMenu("沙箱") {
-                Button(viewModel.lifecycleState.isActive ? "重启沙箱" : "启动沙箱") {
+                Button(viewModel.lifecycleState.isActive || viewModel.isEmulatorAlive ? "重启沙箱" : "启动沙箱") {
                     Task { await viewModel.startOrRestartRuntime() }
                 }
                 .keyboardShortcut("r", modifiers: .command)
 
+                Button("重连投屏") {
+                    Task { await viewModel.relaunchScrcpyWindow() }
+                }
+                .disabled(!(viewModel.lifecycleState.isActive || viewModel.isEmulatorAlive) || viewModel.isReconnectingMirror)
+
                 Button("停止沙箱") {
                     Task { await viewModel.stopRuntime() }
                 }
-                .disabled(!viewModel.lifecycleState.isActive)
+                .disabled(!(viewModel.lifecycleState.isActive || viewModel.isEmulatorAlive))
 
                 Divider()
 
@@ -41,7 +46,7 @@ struct LangLiCaiRuntimeApp: App {
                     Task { await viewModel.sendSafeBack() }
                 }
                 .keyboardShortcut("[", modifiers: .command)
-                .disabled(!viewModel.lifecycleState.isActive)
+                .disabled(!(viewModel.lifecycleState.isActive || viewModel.isEmulatorAlive))
             }
 
             CommandMenu("外观") {

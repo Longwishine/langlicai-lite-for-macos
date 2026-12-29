@@ -575,18 +575,24 @@ struct StageView: View {
 
                     // 主动作区
                     HStack(spacing: 10) {
-                        if viewModel.lifecycleState.isActive {
+                        if viewModel.lifecycleState.isActive || viewModel.isEmulatorAlive {
                             Button {
                                 Task { await viewModel.relaunchScrcpyWindow() }
                             } label: {
-                                Label("聚焦 / 重连 scrcpy 视窗", systemImage: "macwindow.on.rectangle")
-                                    .font(.system(size: 12.5, weight: .semibold))
-                                    .padding(.horizontal, 14)
-                                    .padding(.vertical, 8)
-                                    .background(palette.accent, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-                                    .foregroundStyle(.white)
+                                Label(
+                                    viewModel.isReconnectingMirror
+                                        ? "正在重连投屏…"
+                                        : (viewModel.lifecycleState.isMirroringDisconnected ? "重连投屏" : "聚焦 / 重连投屏"),
+                                    systemImage: "macwindow.on.rectangle"
+                                )
+                                .font(.system(size: 12.5, weight: .semibold))
+                                .padding(.horizontal, 14)
+                                .padding(.vertical, 8)
+                                .background(palette.accent, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                                .foregroundStyle(.white)
                             }
                             .buttonStyle(.plain)
+                            .disabled(viewModel.isReconnectingMirror)
 
                             Button {
                                 Task { await viewModel.captureScreenshot() }
@@ -630,8 +636,8 @@ struct StageView: View {
                         }
                     }
 
-                    // Quick Boot 快照与休眠控制条
-                    if viewModel.lifecycleState.isActive || viewModel.lifecycleState == .sleeping {
+                    // Quick Boot 快照与休眠控制条（Android 存活期间始终可用，包括投屏断开时）
+                    if viewModel.lifecycleState.isActive || viewModel.isEmulatorAlive {
                         QuickBootControlBar(viewModel: viewModel, palette: palette)
                     }
                 }
@@ -647,7 +653,9 @@ struct StageView: View {
         case .starting:
             return "正在唤醒 ARM64 沙箱…"
         case .running:
-            return "scrcpy 60fps 无边框视窗运行中"
+            return "原生单窗口投屏运行中"
+        case .mirrorDisconnected:
+            return "投屏连接已断开（Android 沙箱仍在运行）"
         case .sleeping:
             return "沙箱已进入 Quick Boot 休眠"
         case .error(let message):
@@ -658,11 +666,13 @@ struct StageView: View {
     private var stageSubtitle: String {
         switch viewModel.lifecycleState {
         case .idle:
-            return "依托 Apple Silicon Hypervisor.framework 零指令翻译运行 Android 14。可随时拖拽窗口边缘无极自由调整大小。"
+            return "依托 Apple Silicon Hypervisor.framework 零指令翻译运行 Android 14。独立窗口支持原生四边自由调整与 Retina 级画质。"
         case .starting:
-            return "正在等待 sys.boot_completed、预授权 .llpatch 增量热升级并挂载 scrcpy 视频流。"
+            return "正在等待 sys.boot_completed、预授权 .llpatch 增量热升级并建立 scrcpy 握手。"
         case .running:
-            return "拖动当前窗口边缘可无极调节目标视窗尺寸，或切换 9:16 比例锁；支持一键截屏保存与 Quick Boot 快照。"
+            return "拖动独立窗口边缘可冻结画面，松手后按最终像素单次重绘；内置安全返回键与 Fold6 双预设。"
+        case .mirrorDisconnected(let reason):
+            return "\(reason)。可点击「重连投屏」只替换当前投屏会话（保留当前页与账本），或点击「停止沙箱」。"
         case .sleeping:
             return "沙箱已挂起以释放 CPU/内存占用，点击唤醒即可从 Quick Boot 快照恢复。"
         case .error:
@@ -921,6 +931,7 @@ private struct LifecycleBadge: View {
         case .idle: return palette.muted
         case .starting: return palette.warning
         case .running: return palette.ready
+        case .mirrorDisconnected: return palette.warning
         case .sleeping: return palette.accent
         case .error: return palette.error
         }

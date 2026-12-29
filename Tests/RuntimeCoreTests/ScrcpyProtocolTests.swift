@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 import RuntimeCore
 import XCTest
@@ -52,5 +53,168 @@ final class ScrcpyProtocolTests: XCTestCase {
         XCTAssertEqual(nalus[0][0] & 0x1F, 7) // SPS
         XCTAssertEqual(nalus[1][0] & 0x1F, 8) // PPS
         XCTAssertEqual(nalus[2][0] & 0x1F, 5) // IDR
+    }
+
+    func testParseFrameHeader52Compatibility() {
+        // Config packet: bit 62 set, size = 42
+        let configPtsFlags = ScrcpyProtocol.packetFlagConfig
+        var configHeader = Data()
+        var bePts = configPtsFlags.bigEndian
+        var beSize = UInt32(42).bigEndian
+        withUnsafeBytes(of: &bePts) { configHeader.append(contentsOf: $0) }
+        withUnsafeBytes(of: &beSize) { configHeader.append(contentsOf: $0) }
+
+        let parsedConfig = ScrcpyProtocol.parseFrameHeader(configHeader)
+        XCTAssertEqual(parsedConfig?.isConfig, true)
+        XCTAssertEqual(parsedConfig?.isKeyFrame, false)
+        XCTAssertEqual(parsedConfig?.ptsMicroseconds, 0)
+        XCTAssertEqual(parsedConfig?.packetSize, 42)
+
+        // Keyframe packet: bit 61 set, pts = 123_456 us, size = 8192
+        let keyPtsFlags = ScrcpyProtocol.packetFlagKeyFrame | 123_456
+        var keyHeader = Data()
+        var beKeyPts = keyPtsFlags.bigEndian
+        var beKeySize = UInt32(8192).bigEndian
+        withUnsafeBytes(of: &beKeyPts) { keyHeader.append(contentsOf: $0) }
+        withUnsafeBytes(of: &beKeySize) { keyHeader.append(contentsOf: $0) }
+
+        let parsedKey = ScrcpyProtocol.parseFrameHeader(keyHeader)
+        XCTAssertEqual(parsedKey?.isConfig, false)
+        XCTAssertEqual(parsedKey?.isKeyFrame, true)
+        XCTAssertEqual(parsedKey?.ptsMicroseconds, 123_456)
+        XCTAssertEqual(parsedKey?.packetSize, 8192)
+    }
+
+    func testForwardHandshakeRetriesEarlyEOFAndConsumesDummyByte() async throws {
+        let (listenFD, port) = try Self.bindEphemeralLoopbackServer()
+        defer { Darwin.close(listenFD) }
+
+        let serverQueue = DispatchQueue(label: "test.scrcpy.forward.eof-retry")
+        let serverDone = expectation(description: "Mock forward server served dummy byte and control socket")
+
+        serverQueue.async {
+            // 前 3 次连接模拟 adb forward 在 scrcpy-server 未监听时立即返回 EOF
+            for _ in 0..<3 {
+                let c = Darwin.accept(listenFD, nil, nil)
+                if c >= 0 { Darwin.close(c) }
+            }
+
+            // 第 4 次连接：scrcpy-server 就绪，发送 1 字节 dummy byte + 4 字节标记用于验证消费无偏移
+            let videoConn = Darwin.accept(listenFD, nil, nil)
+            XCTAssertGreaterThanOrEqual(videoConn, 0)
+            var payload: [UInt8] = [0x00, 0xAA, 0xBB, 0xCC, 0xDD]
+            _ = Darwin.send(videoConn, &payload, payload.count, 0)
+
+            // 第 5 次连接：控制 Socket
+            let controlConn = Darwin.accept(listenFD, nil, nil)
+            XCTAssertGreaterThanOrEqual(controlConn, 0)
+
+            Darwin.close(controlConn)
+            Darwin.close(videoConn)
+            serverDone.fulfill()
+        }
+
+        let (vfd, cfd) = try await ScrcpyNativeClient.establishForwardDualSockets(
+            port: port,
+            timeout: 3.0,
+            retryInterval: 0.02
+        )
+        defer {
+            Darwin.close(vfd)
+            Darwin.close(cfd)
+        }
+
+        // 验证 dummy byte 已被消费，紧接着读取到的是视频帧首字节 0xAA
+        var nextBytes = [UInt8](repeating: 0, count: 4)
+        let readCount = Darwin.recv(vfd, &nextBytes, 4, 0)
+        XCTAssertEqual(readCount, 4)
+        XCTAssertEqual(nextBytes, [0xAA, 0xBB, 0xCC, 0xDD])
+
+        await fulfillment(of: [serverDone], timeout: 3.0)
+    }
+
+    func testForwardHandshakeFailsWithTimeoutOnRepeatedEOF() async throws {
+        let (listenFD, port) = try Self.bindEphemeralLoopbackServer()
+        defer { Darwin.close(listenFD) }
+
+        let serverQueue = DispatchQueue(label: "test.scrcpy.forward.timeout")
+        serverQueue.async {
+            while true {
+                let c = Darwin.accept(listenFD, nil, nil)
+                if c < 0 { break }
+                Darwin.close(c)
+            }
+        }
+
+        do {
+            let (vfd, cfd) = try await ScrcpyNativeClient.establishForwardDualSockets(
+                port: port,
+                timeout: 0.25,
+                retryInterval: 0.02
+            )
+            Darwin.close(vfd)
+            Darwin.close(cfd)
+            XCTFail("Expected handshakeTimeout when server never sends dummy byte")
+        } catch let error as ScrcpyNativeClient.ClientError {
+            guard case .handshakeTimeout = error else {
+                return XCTFail("Expected handshakeTimeout, got \(error)")
+            }
+        }
+    }
+
+    func testForwardHandshakeFailsEarlyWhenServerExits() async throws {
+        do {
+            let (vfd, cfd) = try await ScrcpyNativeClient.establishForwardDualSockets(
+                port: 59999,
+                timeout: 5.0,
+                retryInterval: 0.02,
+                isServerAlive: { false }
+            )
+            Darwin.close(vfd)
+            Darwin.close(cfd)
+            XCTFail("Expected serverExitedEarly")
+        } catch let error as ScrcpyNativeClient.ClientError {
+            guard case .serverExitedEarly = error else {
+                return XCTFail("Expected serverExitedEarly, got \(error)")
+            }
+        }
+    }
+
+    private static func bindEphemeralLoopbackServer() throws -> (Int32, Int) {
+        let fd = Darwin.socket(AF_INET, SOCK_STREAM, 0)
+        guard fd >= 0 else {
+            throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno))
+        }
+        var yes: Int32 = 1
+        setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &yes, socklen_t(MemoryLayout<Int32>.size))
+
+        var addr = sockaddr_in()
+        addr.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
+        addr.sin_family = sa_family_t(AF_INET)
+        addr.sin_port = 0
+        addr.sin_addr.s_addr = inet_addr("127.0.0.1")
+
+        let bindRes = withUnsafePointer(to: &addr) {
+            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                Darwin.bind(fd, $0, socklen_t(MemoryLayout<sockaddr_in>.size))
+            }
+        }
+        guard bindRes == 0 else {
+            Darwin.close(fd)
+            throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno))
+        }
+        guard Darwin.listen(fd, 8) == 0 else {
+            Darwin.close(fd)
+            throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno))
+        }
+
+        var boundAddr = sockaddr_in()
+        var len = socklen_t(MemoryLayout<sockaddr_in>.size)
+        _ = withUnsafeMutablePointer(to: &boundAddr) {
+            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                Darwin.getsockname(fd, $0, &len)
+            }
+        }
+        return (fd, Int(UInt16(bigEndian: boundAddr.sin_port)))
     }
 }

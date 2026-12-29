@@ -90,4 +90,18 @@ final class EmulatorControllerTests: XCTestCase {
         """
         XCTAssertTrue(EmulatorController.shouldAllowBack(dumpsysWindowOutput: subActivityDump))
     }
+
+    func testParseOnlineEmulatorSerials() {
+        let output = """
+        List of devices attached
+        emulator-5554\tdevice
+        emulator-5556\toffline
+        R3CN90ABCDE\tdevice
+        emulator-5558\tdevice
+        """
+        XCTAssertEqual(
+            EmulatorController.parseOnlineEmulatorSerials(adbDevicesOutput: output),
+            ["emulator-5554", "emulator-5558"]
+        )
+    }
 }

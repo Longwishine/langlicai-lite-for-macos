@@ -7,14 +7,21 @@ enum RuntimeLifecycleState: Equatable {
     case idle
     case starting
     case running
+    case mirrorDisconnected(String)
     case sleeping
     case error(String)
 
+    /// Android 沙箱是否存活（包含投屏断开但沙箱仍在后台运行的状态）
     var isActive: Bool {
         switch self {
-        case .running, .sleeping: return true
+        case .running, .mirrorDisconnected, .sleeping: return true
         case .idle, .starting, .error: return false
         }
+    }
+
+    var isMirroringDisconnected: Bool {
+        if case .mirrorDisconnected = self { return true }
+        return false
     }
 
     var badgeText: String {
@@ -22,6 +29,7 @@ enum RuntimeLifecycleState: Equatable {
         case .idle: return "空闲"
         case .starting: return "启动中"
         case .running: return "运行中"
+        case .mirrorDisconnected: return "投屏断开"
         case .sleeping: return "休眠"
         case .error: return "异常"
         }
@@ -34,6 +42,9 @@ final class RuntimeViewModel: ObservableObject {
     @Published var lifecycleState: RuntimeLifecycleState = .idle
     @Published var statusMessage: String = "等待启动沙箱"
     @Published var toolchainStatus: ToolchainStatus = ToolchainLocator.detect()
+    @Published var isEmulatorAlive: Bool = false
+    @Published var mirroringPhase: ScrcpyConnectionPhase = .idle
+    @Published var isReconnectingMirror: Bool = false
 
     @Published var installedVersion: InstalledAppVersion?
     @Published var latestRelease: ReleaseInfo?
@@ -59,6 +70,8 @@ final class RuntimeViewModel: ObservableObject {
     private let nativeClient = ScrcpyNativeClient()
     private let navHUDController = SandboxNavHUDController()
     private var hasAppeared = false
+    private var relaunchTask: Task<Void, Never>?
+    private var relaunchGeneration: UInt64 = 0
 
     private static let configDefaultsKey = "com.longwishine.langlicai.runtime.config.v3"
     private static let deepSeekKeyDefaultsKey = "com.longwishine.langlicai.runtime.deepseek.apikey.v1"
@@ -114,7 +127,10 @@ final class RuntimeViewModel: ObservableObject {
     // MARK: - 沙箱启停与休眠
 
     func startOrRestartRuntime() async {
-        if lifecycleState.isActive {
+        relaunchTask?.cancel()
+        relaunchTask = nil
+
+        if lifecycleState.isActive || isEmulatorAlive {
             await stopRuntime()
         }
 
@@ -124,6 +140,7 @@ final class RuntimeViewModel: ObservableObject {
               let scrcpyPath = toolchainStatus.scrcpyPath else {
             let missing = toolchainStatus.missingTools.joined(separator: ", ")
             let msg = "缺少运行时依赖: \(missing.isEmpty ? "请先初始化环境" : missing)"
+            isEmulatorAlive = false
             lifecycleState = .error(msg)
             statusMessage = msg
             appendLog("[Error] \(msg)")
@@ -135,7 +152,7 @@ final class RuntimeViewModel: ObservableObject {
         appendLog("[Emulator] 启动 AVD=\(config.vm.avdName), cores=\(config.vm.cores), memory=\(config.vm.memoryMB)MB, network=\(config.network.description)")
 
         do {
-            try await emulatorController.start(
+            let outcome = try await emulatorController.start(
                 emulatorPath: emulatorPath,
                 adbPath: adbPath,
                 config: config,
@@ -145,13 +162,19 @@ final class RuntimeViewModel: ObservableObject {
                     }
                 }
             )
+            isEmulatorAlive = true
+            let serial = await emulatorController.activeSerial
+            if case .reusedExisting(let reusedSerial) = outcome {
+                appendLog("[Emulator] 检测到已在运行的 AVD (\(reusedSerial))，直接复用，不启动第二个模拟器")
+            }
 
             // 预授权应用内 .llpatch 增量热升级
             if config.hotUpdate.allowInAppOverlayUpdate {
                 do {
                     try await HotUpdateEngine.ensureInAppHotUpdatePermission(
                         adbPath: adbPath,
-                        package: config.targetPackage
+                        package: config.targetPackage,
+                        serial: serial
                     )
                     inAppHotUpdateAuthorized = true
                     appendLog("[HotUpdate] 已预授权 REQUEST_INSTALL_PACKAGES (.llpatch 就绪)")
@@ -164,7 +187,8 @@ final class RuntimeViewModel: ObservableObject {
             // 查询沙箱内已安装版本
             installedVersion = try? await HotUpdateEngine.queryInstalledVersion(
                 adbPath: adbPath,
-                package: config.targetPackage
+                package: config.targetPackage,
+                serial: serial
             )
             if let installedVersion {
                 appendLog("[HotUpdate] 沙箱内应用版本: \(installedVersion.versionName) (\(installedVersion.versionCode))")
@@ -172,30 +196,64 @@ final class RuntimeViewModel: ObservableObject {
 
             // 启动原生单窗口渲染（仅一个原生 macOS 窗口 + 顶部 Toolbar，VideoToolbox 硬解）
             statusMessage = "正在连接画面…"
-            try await launchNativeDisplayWindow(adbPath: adbPath, scrcpyPath: scrcpyPath)
-
-            lifecycleState = .running
-            statusMessage = "运行中 · \(config.network.description)"
-            appendLog("[Runtime] 浪理财Lite 运行时已就绪")
+            do {
+                try await launchNativeDisplayWindow(adbPath: adbPath, scrcpyPath: scrcpyPath)
+                lifecycleState = .running
+                statusMessage = "运行中 · \(config.network.description)"
+                appendLog("[Runtime] 浪理财Lite 运行时已就绪")
+            } catch {
+                let alive = await emulatorController.checkAlive(adbPath: adbPath)
+                isEmulatorAlive = alive
+                let msg = error.localizedDescription
+                if alive {
+                    lifecycleState = .mirrorDisconnected(msg)
+                    statusMessage = "投屏连接失败（Android 沙箱仍在运行）"
+                } else {
+                    navHUDController.close()
+                    await nativeClient.stopAsync()
+                    lifecycleState = .error(msg)
+                    statusMessage = "启动失败"
+                }
+                appendLog("[Error] \(msg)")
+            }
         } catch {
             navHUDController.close()
-            nativeClient.stop()
+            await nativeClient.stopAsync()
+            isEmulatorAlive = await emulatorController.checkAlive(adbPath: adbPath)
             let msg = error.localizedDescription
-            lifecycleState = .error(msg)
-            statusMessage = "启动失败"
+            lifecycleState = isEmulatorAlive ? .mirrorDisconnected(msg) : .error(msg)
+            statusMessage = isEmulatorAlive ? "投屏连接失败（Android 沙箱仍在运行）" : "启动失败"
             appendLog("[Error] \(msg)")
         }
     }
 
     private func launchNativeDisplayWindow(adbPath: String, scrcpyPath: String) async throws {
+        let activeSerial = await emulatorController.activeSerial
         if let serverPath = toolchainStatus.scrcpyServerPath {
             let serverVersion = toolchainStatus.scrcpyVersion ?? "5.2"
+            nativeClient.onPhaseChanged = { [weak self] phase in
+                Task { @MainActor [weak self] in
+                    self?.mirroringPhase = phase
+                }
+            }
             nativeClient.onDisconnected = { [weak self] reason in
                 Task { @MainActor [weak self] in
-                    guard let self, self.lifecycleState == .running, !self.isLiveResizingSandbox else { return }
+                    guard let self else { return }
+                    guard !self.isLiveResizingSandbox,
+                          !self.isReconnectingMirror,
+                          self.lifecycleState != .idle else { return }
+
                     let msg = reason ?? "视频流连接已断开"
-                    self.lifecycleState = .error(msg)
-                    self.statusMessage = "投屏连接断开"
+                    let alive = await self.emulatorController.checkAlive(adbPath: adbPath)
+                    self.isEmulatorAlive = alive
+                    self.mirroringPhase = .idle
+                    if alive {
+                        self.lifecycleState = .mirrorDisconnected(msg)
+                        self.statusMessage = "投屏已断开（Android 沙箱仍在运行）"
+                    } else {
+                        self.lifecycleState = .error(msg)
+                        self.statusMessage = "Android 沙箱已退出"
+                    }
                     self.appendLog("[Error] \(msg)")
                 }
             }
@@ -204,6 +262,7 @@ final class RuntimeViewModel: ObservableObject {
                 scrcpyServerPath: serverPath,
                 serverVersion: serverVersion,
                 config: config,
+                serial: activeSerial,
                 onLog: { [weak self] line in
                     Task { @MainActor [weak self] in
                         self?.appendLog("[scrcpy-server] \(line)")
@@ -226,27 +285,38 @@ final class RuntimeViewModel: ObservableObject {
             )
             try? await Task.sleep(for: .milliseconds(1200))
             guard await scrcpyController.isRunning else {
-                throw ScrcpyError.launchFailed("投屏窗口启动后意外退出，请检查控制台日志或点击「重连画面」")
+                throw ScrcpyError.launchFailed("投屏窗口启动后意外退出，请检查控制台日志或点击「重连投屏」")
             }
         }
     }
 
     func stopRuntime() async {
+        relaunchTask?.cancel()
+        relaunchTask = nil
+        relaunchGeneration &+= 1
+        isReconnectingMirror = false
+        isLiveResizingSandbox = false
         statusMessage = "正在停止沙箱…"
         navHUDController.close()
-        nativeClient.stop()
+        await nativeClient.stopAsync()
         await scrcpyController.stop()
         await emulatorController.stop(adbPath: toolchainStatus.adbPath)
+        isEmulatorAlive = false
+        mirroringPhase = .idle
         lifecycleState = .idle
         statusMessage = "已停止"
         appendLog("[Runtime] 沙箱与投屏已停止")
     }
 
     func closeSandboxWindowOnly() async {
+        relaunchTask?.cancel()
+        relaunchTask = nil
         navHUDController.close()
-        nativeClient.stop()
+        await nativeClient.stopAsync()
         await scrcpyController.stop()
-        if lifecycleState == .running {
+        mirroringPhase = .idle
+        if isEmulatorAlive || lifecycleState.isActive {
+            lifecycleState = .mirrorDisconnected("独立窗口已关闭（Android 沙箱仍在后台运行）")
             statusMessage = "独立窗口已关闭（沙箱后台运行中）"
         }
         appendLog("[scrcpy] 已关闭独立沙盒窗口")
@@ -276,25 +346,62 @@ final class RuntimeViewModel: ObservableObject {
         }
     }
 
+    /// 只替换当前投屏会话，不启动第二个模拟器；串行防并发重连
     func relaunchScrcpyWindow() async {
+        relaunchTask?.cancel()
+        relaunchGeneration &+= 1
+        let gen = relaunchGeneration
+
+        let task = Task { @MainActor [weak self] in
+            guard let self else { return }
+            await self.performSerializedRelaunch(generation: gen)
+        }
+        relaunchTask = task
+        await task.value
+    }
+
+    private func performSerializedRelaunch(generation: UInt64) async {
         guard let adbPath = toolchainStatus.adbPath,
               let scrcpyPath = toolchainStatus.scrcpyPath else { return }
+        guard generation == relaunchGeneration else { return }
+
+        isReconnectingMirror = true
+        defer {
+            if generation == relaunchGeneration {
+                isReconnectingMirror = false
+            }
+        }
+
         do {
-            statusMessage = "正在重连画面…"
-            nativeClient.stop()
+            statusMessage = "正在重连投屏…"
+            await nativeClient.stopAsync()
             await scrcpyController.stop()
+            guard !Task.isCancelled, generation == relaunchGeneration else { return }
+
             try await launchNativeDisplayWindow(adbPath: adbPath, scrcpyPath: scrcpyPath)
+            guard !Task.isCancelled, generation == relaunchGeneration else { return }
+
+            isEmulatorAlive = true
             lifecycleState = .running
             statusMessage = "运行中 · \(config.network.description)"
-            appendLog("[scrcpy] 已按 \(Int(windowGeometry.width))×\(Int(windowGeometry.height)) (\(config.display.width)×\(config.display.height)/\(config.display.dpi)dpi) 热重绘视窗")
+            appendLog("[scrcpy] 已按 \(Int(windowGeometry.width))×\(Int(windowGeometry.height)) (\(config.display.width)×\(config.display.height)/\(config.display.dpi)dpi) 重连投屏")
+        } catch is CancellationError {
+            return
         } catch {
-            lifecycleState = .error(error.localizedDescription)
-            statusMessage = "投屏连接失败"
-            appendLog("[Error] 重连画面失败: \(error.localizedDescription)")
+            guard generation == relaunchGeneration else { return }
+            let alive = await emulatorController.checkAlive(adbPath: adbPath)
+            isEmulatorAlive = alive
+            let msg = error.localizedDescription
+            lifecycleState = alive ? .mirrorDisconnected(msg) : .error(msg)
+            statusMessage = alive ? "投屏连接失败（Android 沙箱仍在运行）" : "Android 沙箱已退出"
+            appendLog("[Error] 重连投屏失败: \(msg)")
         }
     }
 
     func beginLiveResize() {
+        relaunchTask?.cancel()
+        relaunchTask = nil
+        relaunchGeneration &+= 1
         guard !isLiveResizingSandbox else { return }
         isLiveResizingSandbox = true
         nativeClient.stop()
@@ -322,8 +429,8 @@ final class RuntimeViewModel: ObservableObject {
         updated.display.height = pxH
         config = updated
         persistConfig()
-        appendLog("[Window] 调整完成，按新像素 \(pxW)×\(pxH)/\(updated.display.dpi)dpi 热重绘…")
-        if lifecycleState.isActive {
+        appendLog("[Window] 调整完成，按最终像素 \(pxW)×\(pxH)/\(updated.display.dpi)dpi 单次重绘…")
+        if isEmulatorAlive || lifecycleState.isActive {
             Task { await relaunchScrcpyWindow() }
         }
     }
@@ -351,7 +458,7 @@ final class RuntimeViewModel: ObservableObject {
         persistConfig()
         navHUDController.resizeWindow(to: NSSize(width: clampedW, height: clampedH))
         appendLog("[Window] 更新独立窗口参数: \(Int(clampedW))×\(Int(clampedH)) · \(updated.display.width)×\(updated.display.height)/\(updated.display.dpi)dpi")
-        if lifecycleState.isActive {
+        if isEmulatorAlive || lifecycleState.isActive {
             await relaunchScrcpyWindow()
         }
     }
