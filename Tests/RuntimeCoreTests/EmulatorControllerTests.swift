@@ -219,4 +219,25 @@ final class EmulatorControllerTests: XCTestCase {
             XCTFail("Unexpected error: \(error)")
         }
     }
+
+    func testSelectTargetEmulatorSerialHitsOnlyTargetAVDAmongMultipleDevices() {
+        let mixedCandidates: [(serial: String, avdName: String?)] = [
+            (serial: "R3CN90ABCDE", avdName: "LangLiCaiRuntime"), // 物理机序列号不应命中
+            (serial: "emulator-5554", avdName: "Pixel_8_API_34"),
+            (serial: "emulator-5556", avdName: "LangLiCaiRuntime"),
+            (serial: "emulator-5558", avdName: nil)
+        ]
+        XCTAssertEqual(
+            EmulatorController.selectTargetEmulatorSerial(candidates: mixedCandidates, expectedAVDName: "LangLiCaiRuntime"),
+            "emulator-5556"
+        )
+
+        let noTargetCandidates: [(serial: String, avdName: String?)] = [
+            (serial: "emulator-5554", avdName: "OtherAVD"),
+            (serial: "R3CN90ABCDE", avdName: nil)
+        ]
+        XCTAssertNil(
+            EmulatorController.selectTargetEmulatorSerial(candidates: noTargetCandidates, expectedAVDName: "LangLiCaiRuntime")
+        )
+    }
 }

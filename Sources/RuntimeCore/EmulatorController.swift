@@ -52,6 +52,16 @@ public actor EmulatorController {
             }
     }
 
+    /// 从候选在线模拟器中严格按 AVD 名称筛选目标设备序列号（不误命中物理机或其他 AVD）
+    public static func selectTargetEmulatorSerial(
+        candidates: [(serial: String, avdName: String?)],
+        expectedAVDName: String
+    ) -> String? {
+        candidates.first { candidate in
+            candidate.serial.hasPrefix("emulator-") && candidate.avdName == expectedAVDName
+        }?.serial
+    }
+
     /// 查找已在后台运行的同 AVD 模拟器，避免重复拉起第二个模拟器
     public func findRunningEmulatorSerial(adbPath: String, expectedAVDName: String) async -> String? {
         guard let devicesRes = try? await ProcessRunner.run(
@@ -63,7 +73,9 @@ public actor EmulatorController {
         }
 
         let serials = Self.parseOnlineEmulatorSerials(adbDevicesOutput: devicesRes.stdout)
+        var candidates: [(serial: String, avdName: String?)] = []
         for serial in serials {
+            var resolvedName: String?
             if let nameRes = try? await ProcessRunner.run(
                 executable: adbPath,
                 arguments: ["-s", serial, "emu", "avd", "name"],
@@ -73,22 +85,24 @@ public actor EmulatorController {
                     .components(separatedBy: .newlines)
                     .first?
                     .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-                if firstLine == expectedAVDName {
-                    return serial
+                if !firstLine.isEmpty && firstLine != "OK" {
+                    resolvedName = firstLine
                 }
             }
-            if let propRes = try? await ProcessRunner.run(
-                executable: adbPath,
-                arguments: ["-s", serial, "shell", "getprop", "ro.boot.qemu.avd_name"],
-                timeout: 5
-            ), propRes.succeeded {
+            if resolvedName == nil,
+               let propRes = try? await ProcessRunner.run(
+                   executable: adbPath,
+                   arguments: ["-s", serial, "shell", "getprop", "ro.boot.qemu.avd_name"],
+                   timeout: 5
+               ), propRes.succeeded {
                 let propName = propRes.stdout.trimmingCharacters(in: .whitespacesAndNewlines)
-                if propName == expectedAVDName {
-                    return serial
+                if !propName.isEmpty {
+                    resolvedName = propName
                 }
             }
+            candidates.append((serial: serial, avdName: resolvedName))
         }
-        return nil
+        return Self.selectTargetEmulatorSerial(candidates: candidates, expectedAVDName: expectedAVDName)
     }
 
     /// 检查当前受管或复用的模拟器是否仍存活
@@ -200,12 +214,39 @@ public actor EmulatorController {
 
         do {
             try await waitForDevice(adbPath: adbPath, serial: serial, timeout: min(60, bootTimeout))
-            try await waitForBootCompleted(adbPath: adbPath, serial: serial, timeout: bootTimeout)
+            var resolvedSerial = serial ?? activeSerial
+            if resolvedSerial == nil {
+                resolvedSerial = await resolveLaunchedEmulatorSerial(
+                    adbPath: adbPath,
+                    expectedAVDName: config.vm.avdName,
+                    timeout: min(15, bootTimeout)
+                )
+                if let resolvedSerial {
+                    self.activeSerial = resolvedSerial
+                    RuntimeLog.info(RuntimeLog.emulator, "Resolved launched AVD \(config.vm.avdName) serial -> \(resolvedSerial)")
+                }
+            }
+            try await waitForBootCompleted(adbPath: adbPath, serial: resolvedSerial, timeout: bootTimeout)
             return .launchedNew
         } catch {
-            await stop(adbPath: adbPath, serial: serial)
+            await stop(adbPath: adbPath, serial: serial ?? activeSerial)
             throw error
         }
+    }
+
+    private func resolveLaunchedEmulatorSerial(
+        adbPath: String,
+        expectedAVDName: String,
+        timeout: TimeInterval
+    ) async -> String? {
+        let deadline = Date().addingTimeInterval(max(1.0, timeout))
+        while Date() < deadline {
+            if let matched = await findRunningEmulatorSerial(adbPath: adbPath, expectedAVDName: expectedAVDName) {
+                return matched
+            }
+            try? await Task.sleep(for: .milliseconds(250))
+        }
+        return nil
     }
 
     /// 等待 ADB 识别到设备在线 (`adb wait-for-device`)
