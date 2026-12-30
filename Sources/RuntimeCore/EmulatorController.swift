@@ -496,6 +496,121 @@ public actor EmulatorController {
         return nil
     }
 
+    /// 从 `am stack list` 输出中解析唯一匹配目标包名的 `rootTaskId`（0 或 >1 个匹配均返回 nil）
+    public static func parseUniqueRootTaskId(
+        amStackListOutput: String,
+        package: String = "com.langlicai.portfolio"
+    ) -> Int? {
+        var currentRootTaskId: Int?
+        var matchedRootTaskIds: [Int] = []
+
+        for rawLine in amStackListOutput.components(separatedBy: .newlines) {
+            let trimmed = rawLine.trimmingCharacters(in: .whitespaces)
+            if trimmed.hasPrefix("RootTask id=") || trimmed.hasPrefix("Stack id=") {
+                if let id = extractIntAttribute(named: "id=", in: trimmed) {
+                    currentRootTaskId = id
+                }
+                continue
+            }
+            if trimmed.contains("taskId=") && trimmed.contains("\(package)/") {
+                if let rootId = currentRootTaskId {
+                    if !matchedRootTaskIds.contains(rootId) {
+                        matchedRootTaskIds.append(rootId)
+                    }
+                } else if let taskId = extractIntAttribute(named: "taskId=", in: trimmed),
+                          !matchedRootTaskIds.contains(taskId) {
+                    matchedRootTaskIds.append(taskId)
+                }
+            }
+        }
+
+        return matchedRootTaskIds.count == 1 ? matchedRootTaskIds[0] : nil
+    }
+
+    /// 从 `dumpsys display` 中解析最新活跃的 scrcpy 非 0 虚拟屏 displayId
+    public static func parseLatestScrcpyDisplayId(dumpsysDisplayOutput: String) -> Int? {
+        var currentDisplayId: Int?
+        var scrcpyDisplayIds: [Int] = []
+
+        for rawLine in dumpsysDisplayOutput.components(separatedBy: .newlines) {
+            let trimmed = rawLine.trimmingCharacters(in: .whitespaces)
+            if trimmed.hasPrefix("Logical Display:") || trimmed.hasPrefix("Display ") {
+                if let foundId = extractIntAttribute(named: "mDisplayId=", in: trimmed)
+                    ?? parseDisplayHeaderId(trimmed) {
+                    currentDisplayId = foundId
+                    continue
+                }
+            }
+            if trimmed.hasPrefix("mDisplayId=") {
+                if let foundId = extractIntAttribute(named: "mDisplayId=", in: trimmed) {
+                    currentDisplayId = foundId
+                }
+                continue
+            }
+            if let dispId = currentDisplayId, dispId > 0,
+               (trimmed.contains("mBaseDisplayInfo=") || trimmed.contains("mOverrideDisplayInfo=")),
+               trimmed.localizedCaseInsensitiveContains("\"scrcpy\"") {
+                if !scrcpyDisplayIds.contains(dispId) {
+                    scrcpyDisplayIds.append(dispId)
+                }
+            }
+        }
+        return scrcpyDisplayIds.max()
+    }
+
+    /// 在目标 AVD 上查询唯一匹配目标包名的现有任务 rootTaskId
+    public static func findUniqueRootTaskId(
+        adbPath: String,
+        package: String = "com.langlicai.portfolio",
+        serial: String? = nil
+    ) async -> Int? {
+        let args = adbArguments(serial: serial, command: ["shell", "am", "stack", "list"])
+        guard let result = try? await ProcessRunner.run(executable: adbPath, arguments: args, timeout: 8),
+              result.succeeded else {
+            return nil
+        }
+        return parseUniqueRootTaskId(amStackListOutput: result.stdout, package: package)
+    }
+
+    /// 在目标 AVD 上轮询定位新建的 scrcpy 虚拟屏 displayId（> 0）
+    public static func resolveLatestScrcpyDisplayId(
+        adbPath: String,
+        serial: String? = nil,
+        timeout: TimeInterval = 4.0
+    ) async -> Int? {
+        let deadline = Date().addingTimeInterval(max(0.5, timeout))
+        while Date() < deadline {
+            if Task.isCancelled { return nil }
+            let args = adbArguments(serial: serial, command: ["shell", "dumpsys", "display"])
+            if let result = try? await ProcessRunner.run(executable: adbPath, arguments: args, timeout: 6),
+               result.succeeded,
+               let dispId = parseLatestScrcpyDisplayId(dumpsysDisplayOutput: result.stdout) {
+                return dispId
+            }
+            try? await Task.sleep(for: .milliseconds(150))
+        }
+        return nil
+    }
+
+    /// 将现有任务（rootTaskId）迁回已确认的新 scrcpy 虚拟屏（不重建 Activity）
+    @discardableResult
+    public static func moveTaskToDisplay(
+        adbPath: String,
+        rootTaskId: Int,
+        displayId: Int,
+        serial: String? = nil
+    ) async -> Bool {
+        guard displayId > 0 else { return false }
+        let args = adbArguments(
+            serial: serial,
+            command: ["shell", "am", "display", "move-stack", String(rootTaskId), String(displayId)]
+        )
+        guard let result = try? await ProcessRunner.run(executable: adbPath, arguments: args, timeout: 8) else {
+            return false
+        }
+        return result.succeeded
+    }
+
     /// 注入 Android 系统导航键事件（支持指定虚拟屏 displayId）
     public func sendKeyEvent(
         _ keyCode: AndroidKeyCode,

@@ -181,6 +181,12 @@ public enum ScrcpyConnectionPhase: String, Sendable, Equatable {
     case running = "运行中"
 }
 
+/// 投屏会话在虚拟屏上的应用挂载结果
+public enum ScrcpyLaunchOutcome: Sendable, Equatable {
+    case migratedExistingTask(rootTaskId: Int, displayId: Int)
+    case launchedFresh
+}
+
 /// 原生 scrcpy-server 直连客户端（H.264 硬解输出 CMSampleBuffer + 原生触控/滚轮注入）
 public final class ScrcpyNativeClient: @unchecked Sendable {
     public enum ClientError: Error, LocalizedError, Equatable {
@@ -284,6 +290,7 @@ public final class ScrcpyNativeClient: @unchecked Sendable {
     }
 
     /// 启动 scrcpy-server 并建立原生视频流与控制流连接
+    @discardableResult
     public func start(
         adbPath: String,
         scrcpyServerPath: String,
@@ -292,7 +299,7 @@ public final class ScrcpyNativeClient: @unchecked Sendable {
         serial: String? = nil,
         port: Int = 0,
         onLog: (@Sendable (String) -> Void)? = nil
-    ) async throws {
+    ) async throws -> ScrcpyLaunchOutcome {
         await stopAsync()
 
         let generation = beginNewSession(
@@ -330,7 +337,7 @@ public final class ScrcpyNativeClient: @unchecked Sendable {
         }
         setActiveForwardPort(allocatedPort, generation: generation)
 
-        // 3. 启动 scrcpy-server（开启 send_dummy_byte=true 以确认服务端真实监听）
+        // 3. 启动 scrcpy-server（开启 send_dummy_byte=true 与 vd_destroy_content=false，掉线时保留任务以便重连迁回）
         let bitRate = parseBitRate(config.display.videoBitRate)
         let serverCmd = [
             "CLASSPATH=/data/local/tmp/scrcpy-server.jar",
@@ -348,6 +355,7 @@ public final class ScrcpyNativeClient: @unchecked Sendable {
             "send_stream_meta=false",
             "send_frame_meta=true",
             "flex_display=true",
+            "vd_destroy_content=false",
             "new_display=\(videoWidth)x\(videoHeight)/\(max(120, config.display.dpi))"
         ].joined(separator: " ")
 
@@ -392,14 +400,24 @@ public final class ScrcpyNativeClient: @unchecked Sendable {
             }
             setConnectedSockets(videoFD: vfd, controlFD: cfd, generation: generation)
 
-            // 5. 握手完成，进入首帧等待阶段并在新建虚拟屏上拉起浪理财Lite
+            // 5. 握手完成，先开启后台视频读循环，再决定「迁回现有任务」或「TYPE_START_APP 全新拉起」
             updatePhase(.firstFrame, generation: generation)
-            let startAppPacket = ScrcpyProtocol.encodeStartApp(config.targetPackage)
-            sendControlPacket(startAppPacket, generation: generation)
-
-            // 6. 开启后台视频流解码读取循环，并有界等待当前会话的首个可显示帧
             startVideoReadLoop(fd: vfd, generation: generation)
+
+            let launchOutcome = await Self.prepareTaskOnNewVirtualDisplay(
+                adbPath: adbPath,
+                serial: serial,
+                package: config.targetPackage,
+                sendStartApp: { [weak self] in
+                    guard let self, self.isSessionActive(generation) else { return }
+                    let startAppPacket = ScrcpyProtocol.encodeStartApp(config.targetPackage)
+                    self.sendControlPacket(startAppPacket, generation: generation)
+                }
+            )
+
+            // 6. 有界等待当前会话的首个可显示帧
             try await waitForFirstFrame(generation: generation, timeout: 12.0)
+            return launchOutcome
         } catch {
             let serverTail = serverOutputBuffer.summary()
             await stopAsync()
@@ -414,6 +432,39 @@ public final class ScrcpyNativeClient: @unchecked Sendable {
             }
             throw error
         }
+    }
+
+    /// 若目标 AVD 内已存在唯一匹配包名的任务且新虚拟屏已就绪，则执行 `am display move-stack` 迁回（避免发 TYPE_START_APP 导致重建回首页）；
+    /// 否则回退发送 TYPE_START_APP 正常拉起。
+    public static func prepareTaskOnNewVirtualDisplay(
+        adbPath: String,
+        serial: String?,
+        package: String,
+        sendStartApp: @Sendable () -> Void
+    ) async -> ScrcpyLaunchOutcome {
+        if let rootTaskId = await EmulatorController.findUniqueRootTaskId(
+            adbPath: adbPath,
+            package: package,
+            serial: serial
+        ),
+           let newDisplayId = await EmulatorController.resolveLatestScrcpyDisplayId(
+               adbPath: adbPath,
+               serial: serial,
+               timeout: 4.0
+           ),
+           await EmulatorController.moveTaskToDisplay(
+               adbPath: adbPath,
+               rootTaskId: rootTaskId,
+               displayId: newDisplayId,
+               serial: serial
+           ) {
+            RuntimeLog.info(RuntimeLog.scrcpy, "Migrated existing task rootTaskId=\(rootTaskId) to virtual display #\(newDisplayId) without TYPE_START_APP")
+            return .migratedExistingTask(rootTaskId: rootTaskId, displayId: newDisplayId)
+        }
+
+        sendStartApp()
+        RuntimeLog.info(RuntimeLog.scrcpy, "No unique existing task migrated; sent TYPE_START_APP for \(package)")
+        return .launchedFresh
     }
 
     /// 通过 scrcpy 5.2 TYPE_RESIZE_DISPLAY=21 在同一虚拟屏上热调整宽高（不重启服务端与 Activity）

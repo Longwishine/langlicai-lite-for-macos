@@ -302,8 +302,8 @@ final class RuntimeViewModel: ObservableObject {
             // 1. 先绑定原生渲染窗口与回调，确保首帧到达时立即可显示
             navHUDController.show(client: nativeClient, viewModel: self)
 
-            // 2. 启动 scrcpy-server 并有界等待当前会话的首个可显示帧
-            try await nativeClient.start(
+            // 2. 启动 scrcpy-server（若存在保留任务则迁回新虚拟屏，否则全新拉起）并有界等待当前会话的首个可显示帧
+            let launchOutcome = try await nativeClient.start(
                 adbPath: adbPath,
                 scrcpyServerPath: serverPath,
                 serverVersion: serverVersion,
@@ -315,6 +315,12 @@ final class RuntimeViewModel: ObservableObject {
                     }
                 }
             )
+            switch launchOutcome {
+            case .migratedExistingTask(let rootTaskId, let displayId):
+                appendLog("[scrcpy] 已将现有任务 (rootTaskId=\(rootTaskId)) 迁回新虚拟屏 #\(displayId)（保留当前页，未发 TYPE_START_APP 重建）")
+            case .launchedFresh:
+                appendLog("[scrcpy] 未检测到可迁移现有任务（或迁移失败），已通过 TYPE_START_APP 正常拉起应用")
+            }
 
             // 3. 确认目标应用已实际显示在投屏虚拟屏上（而非停留在系统桌面）
             let visible = await emulatorController.verifyTargetPackageVisible(

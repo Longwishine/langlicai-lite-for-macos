@@ -240,4 +240,38 @@ final class EmulatorControllerTests: XCTestCase {
             EmulatorController.selectTargetEmulatorSerial(candidates: noTargetCandidates, expectedAVDName: "LangLiCaiRuntime")
         )
     }
+
+    func testParseUniqueRootTaskIdFromAmStackList() {
+        let stackOutput = """
+        RootTask id=1 bounds=[0,0][1080,2400] displayId=0 userId=0
+          taskId=1: com.android.launcher3/com.android.launcher3.Launcher bounds=[0,0][1080,2400]
+        RootTask id=13 bounds=[0,0][1600,1200] displayId=0 userId=0
+          taskId=13: com.langlicai.portfolio/com.langlicai.portfolio.MainActivityLight bounds=[0,0][1600,1200]
+        """
+        XCTAssertEqual(EmulatorController.parseUniqueRootTaskId(amStackListOutput: stackOutput), 13)
+
+        let noMatch = """
+        RootTask id=1 bounds=[0,0][1080,2400] displayId=0 userId=0
+          taskId=1: com.android.launcher3/com.android.launcher3.Launcher bounds=[0,0][1080,2400]
+        """
+        XCTAssertNil(EmulatorController.parseUniqueRootTaskId(amStackListOutput: noMatch))
+
+        let ambiguous = """
+        RootTask id=13 bounds=[0,0][1600,1200] displayId=0 userId=0
+          taskId=13: com.langlicai.portfolio/com.langlicai.portfolio.MainActivityLight
+        RootTask id=14 bounds=[0,0][1600,1200] displayId=2 userId=0
+          taskId=14: com.langlicai.portfolio/com.langlicai.portfolio.MainActivityDark
+        """
+        XCTAssertNil(EmulatorController.parseUniqueRootTaskId(amStackListOutput: ambiguous))
+    }
+
+    func testParseLatestScrcpyDisplayIdFromDumpsysDisplay() {
+        let dumpsysDisplay = """
+        Logical Display: mDisplayId=0
+          mBaseDisplayInfo=DisplayInfo{"Built-in Screen", displayId 0, real 1080 x 2400}
+        Logical Display: mDisplayId=3
+          mBaseDisplayInfo=DisplayInfo{"scrcpy", displayId 3, real 1600 x 1200, density 300}
+        """
+        XCTAssertEqual(EmulatorController.parseLatestScrcpyDisplayId(dumpsysDisplayOutput: dumpsysDisplay), 3)
+    }
 }

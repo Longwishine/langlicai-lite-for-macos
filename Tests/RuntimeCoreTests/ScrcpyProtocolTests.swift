@@ -349,6 +349,76 @@ final class ScrcpyProtocolTests: XCTestCase {
         _ = forward54002Index
     }
 
+    func testPrepareTaskOnNewVirtualDisplayMigratesWithoutStartAppAndFallsBackOnFailure() async throws {
+        let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent("scrcpy-migrate-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let logFile = tempDir.appendingPathComponent("adb.log")
+        let fakeAdbSuccess = tempDir.appendingPathComponent("fake-adb-migrate.sh")
+        let successScript = """
+        #!/bin/bash
+        echo "$@" >> "\(logFile.path)"
+        if [[ "$*" == *"am stack list"* ]]; then
+          echo "RootTask id=13 bounds=[0,0][1600,1200] displayId=0 userId=0"
+          echo "  taskId=13: com.langlicai.portfolio/com.langlicai.portfolio.MainActivityLight"
+          exit 0
+        fi
+        if [[ "$*" == *"dumpsys display"* ]]; then
+          echo "Logical Display: mDisplayId=3"
+          echo "  mBaseDisplayInfo=DisplayInfo{\\"scrcpy\\", displayId 3, real 1600 x 1200}"
+          exit 0
+        fi
+        if [[ "$*" == *"am display move-stack 13 3"* ]]; then
+          exit 0
+        fi
+        exit 1
+        """
+        try successScript.write(to: fakeAdbSuccess, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: fakeAdbSuccess.path)
+
+        var startAppCalled = false
+        let outcome = await ScrcpyNativeClient.prepareTaskOnNewVirtualDisplay(
+            adbPath: fakeAdbSuccess.path,
+            serial: "emulator-5556",
+            package: "com.langlicai.portfolio",
+            sendStartApp: { startAppCalled = true }
+        )
+        XCTAssertEqual(outcome, .migratedExistingTask(rootTaskId: 13, displayId: 3))
+        XCTAssertFalse(startAppCalled, "Should not send TYPE_START_APP when existing task was migrated")
+        let adbLog = try String(contentsOf: logFile, encoding: .utf8)
+        XCTAssertTrue(adbLog.contains("-s emulator-5556 shell am display move-stack 13 3"))
+
+        // 回退场景：move-stack 失败时必须发送 TYPE_START_APP 并返回 .launchedFresh
+        let fakeAdbFail = tempDir.appendingPathComponent("fake-adb-fallback.sh")
+        let failScript = """
+        #!/bin/bash
+        if [[ "$*" == *"am stack list"* ]]; then
+          echo "RootTask id=13 bounds=[0,0][1600,1200] displayId=0 userId=0"
+          echo "  taskId=13: com.langlicai.portfolio/com.langlicai.portfolio.MainActivityLight"
+          exit 0
+        fi
+        if [[ "$*" == *"dumpsys display"* ]]; then
+          echo "Logical Display: mDisplayId=3"
+          echo "  mBaseDisplayInfo=DisplayInfo{\\"scrcpy\\", displayId 3, real 1600 x 1200}"
+          exit 0
+        fi
+        exit 1
+        """
+        try failScript.write(to: fakeAdbFail, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: fakeAdbFail.path)
+
+        var fallbackStartAppCalled = false
+        let fallbackOutcome = await ScrcpyNativeClient.prepareTaskOnNewVirtualDisplay(
+            adbPath: fakeAdbFail.path,
+            serial: "emulator-5556",
+            package: "com.langlicai.portfolio",
+            sendStartApp: { fallbackStartAppCalled = true }
+        )
+        XCTAssertEqual(fallbackOutcome, .launchedFresh)
+        XCTAssertTrue(fallbackStartAppCalled)
+    }
+
     private static func bindLoopbackPort(_ port: UInt16) throws -> Int32 {
         let fd = Darwin.socket(AF_INET, SOCK_STREAM, 0)
         guard fd >= 0 else {
