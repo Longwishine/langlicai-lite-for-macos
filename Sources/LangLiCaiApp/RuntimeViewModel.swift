@@ -590,18 +590,27 @@ final class RuntimeViewModel: ObservableObject {
     }
 
     func sendSafeBack() async {
+        if nativeClient.phase == .running {
+            nativeClient.sendKeyPress(keyCode: 4)
+            return
+        }
         guard let adbPath = toolchainStatus.adbPath else {
             appendLog("[Error] 无法发送返回：未检测到 adb")
             return
         }
         do {
-            let executed = try await emulatorController.sendSafeBackIfNotExiting(
+            let serial = await emulatorController.activeSerial
+            let displayId = await emulatorController.resolveVirtualDisplayId(
                 adbPath: adbPath,
-                package: config.targetPackage
+                package: config.targetPackage,
+                serial: serial
             )
-            if !executed {
-                appendLog("[Nav] 已在浪理财主界面根页面，拦截返回键以防止退出应用")
-            }
+            try await emulatorController.sendKeyEvent(
+                .back,
+                adbPath: adbPath,
+                displayId: displayId,
+                serial: serial
+            )
         } catch {
             appendLog("[Error] 发送返回键失败: \(error.localizedDescription)")
         }

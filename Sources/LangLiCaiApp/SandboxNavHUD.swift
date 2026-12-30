@@ -449,7 +449,7 @@ private struct SandboxNativeContainerView: View {
                             .font(.system(size: 11.5, weight: .medium))
                     }
                 }
-                .help("返回上一级（已在主界面时自动拦截，不会退出应用）")
+                .help("返回上一级 (Android KEYCODE_BACK)")
             }
 
             ToolbarItem(placement: .principal) {
