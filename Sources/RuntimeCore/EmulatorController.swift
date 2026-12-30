@@ -267,7 +267,7 @@ public actor EmulatorController {
         }
 
         // 3. 尝试 kill-server 后重新拉起
-        RuntimeLog.warning(RuntimeLog.adb, "ADB daemon unresponsive on port \(adbServerPort ?? 5037), attempting kill-server + start-server")
+        RuntimeLog.info(RuntimeLog.adb, "ADB daemon unresponsive on port \(adbServerPort ?? 5037), attempting kill-server + start-server")
         _ = try? await ProcessRunner.run(
             executable: adbPath,
             arguments: ["kill-server"],
@@ -288,7 +288,7 @@ public actor EmulatorController {
         // 4. 若 5037 仍被外部/僵尸进程死锁，切换到独立 ADB 端口以免阻塞整个启动流程
         if let freePort = Self.allocateFreeTCPPort() {
             self.adbServerPort = freePort
-            RuntimeLog.warning(RuntimeLog.adb, "Default ADB port 5037 unavailable; switching runtime session to isolated ANDROID_ADB_SERVER_PORT=\(freePort)")
+            RuntimeLog.info(RuntimeLog.adb, "Default ADB port 5037 unavailable; switching runtime session to isolated ANDROID_ADB_SERVER_PORT=\(freePort)")
             _ = try? await ProcessRunner.run(
                 executable: adbPath,
                 arguments: ["start-server"],
@@ -388,7 +388,7 @@ public actor EmulatorController {
             if attempt < 3,
                Self.isADBDaemonStartupError(result.stderr),
                (managedProcess?.isRunning ?? true) {
-                RuntimeLog.warning(RuntimeLog.adb, "adb wait-for-device hit daemon error on attempt \(attempt), recovering ADB server...")
+                RuntimeLog.info(RuntimeLog.adb, "adb wait-for-device hit daemon error on attempt \(attempt), recovering ADB server...")
                 await ensureADBServerReady(adbPath: adbPath)
                 try? await Task.sleep(for: .milliseconds(500))
                 continue
