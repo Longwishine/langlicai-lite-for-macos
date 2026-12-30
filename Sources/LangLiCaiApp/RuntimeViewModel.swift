@@ -855,6 +855,7 @@ final class RuntimeViewModel: ObservableObject {
             appendLog("[Setup] 已透传宿主机代理: \(proxyValue)")
         }
 
+        statusMessage = "正在初始化 Android Runtime 环境…"
         appendLog("[Setup] 开始执行 \(scriptPath) --auto-install …")
         do {
             let result = try await ProcessRunner.run(
@@ -873,8 +874,14 @@ final class RuntimeViewModel: ObservableObject {
                     }
                 }
             )
+            if result.succeeded {
+                statusMessage = "环境初始化完成"
+            } else {
+                statusMessage = "环境初始化失败 (exit=\(result.exitCode))，请查看日志"
+            }
             appendLog("[Setup] 执行完成 (exitCode=\(result.exitCode))")
         } catch {
+            statusMessage = "环境初始化失败: \(error.localizedDescription)"
             appendLog("[Error] setup-runtime.sh 执行失败: \(error.localizedDescription)")
         }
     }
@@ -951,7 +958,8 @@ final class RuntimeViewModel: ObservableObject {
         } else {
             proxySuffix = ""
         }
-        let command = "./scripts/setup-runtime.sh --auto-install\(proxySuffix)"
+        let scriptPath = resolveSetupScriptPath() ?? "./scripts/setup-runtime.sh"
+        let command = "bash \"\(scriptPath)\" --auto-install\(proxySuffix)"
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(command, forType: .string)
         appendLog("[Host] 已复制初始化命令到剪贴板: \(command)")

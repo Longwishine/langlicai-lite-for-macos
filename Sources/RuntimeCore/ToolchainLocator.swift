@@ -48,6 +48,8 @@ public enum ToolchainLocator {
             ProcessInfo.processInfo.environment["ANDROID_HOME"].map { "\($0)/emulator/emulator" },
             ProcessInfo.processInfo.environment["ANDROID_SDK_ROOT"].map { "\($0)/emulator/emulator" },
             "\(homeDir)/Library/Android/sdk/emulator/emulator",
+            "/opt/homebrew/share/android-commandlinetools/emulator/emulator",
+            "/usr/local/share/android-commandlinetools/emulator/emulator",
             "/opt/homebrew/bin/emulator",
             "/usr/local/bin/emulator"
         ].compactMap { $0 }

@@ -141,7 +141,14 @@ export ANDROID_SDK_ROOT="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-${HOME}/Library/And
 export ANDROID_HOME="${ANDROID_SDK_ROOT}"
 
 refresh_path() {
+    local brew_prefix=""
+    if command -v brew >/dev/null 2>&1; then
+        brew_prefix="$(brew --prefix 2>/dev/null || true)"
+    fi
     local candidates=(
+        "${brew_prefix:+${brew_prefix}/opt/openjdk@17/bin}"
+        "${brew_prefix:+${brew_prefix}/bin}"
+        "${brew_prefix:+${brew_prefix}/share/android-commandlinetools/cmdline-tools/latest/bin}"
         "/opt/homebrew/opt/openjdk@17/bin"
         "/opt/homebrew/bin"
         "/opt/homebrew/share/android-commandlinetools/cmdline-tools/latest/bin"
@@ -154,12 +161,16 @@ refresh_path() {
         "${HOME}/Library/Android/sdk/cmdline-tools/latest/bin"
     )
     for dir in "${candidates[@]}"; do
-        if [[ -d "${dir}" && ":${PATH}:" != *":${dir}:"* ]]; then
+        if [[ -n "${dir}" && -d "${dir}" && ":${PATH}:" != *":${dir}:"* ]]; then
             export PATH="${dir}:${PATH}"
         fi
     done
-    if [[ -z "${JAVA_HOME:-}" && -d "/opt/homebrew/opt/openjdk@17/libexec/openjdk.jdk/Contents/Home" ]]; then
-        export JAVA_HOME="/opt/homebrew/opt/openjdk@17/libexec/openjdk.jdk/Contents/Home"
+    if [[ -z "${JAVA_HOME:-}" ]]; then
+        if [[ -n "${brew_prefix}" && -d "${brew_prefix}/opt/openjdk@17/libexec/openjdk.jdk/Contents/Home" ]]; then
+            export JAVA_HOME="${brew_prefix}/opt/openjdk@17/libexec/openjdk.jdk/Contents/Home"
+        elif [[ -d "/opt/homebrew/opt/openjdk@17/libexec/openjdk.jdk/Contents/Home" ]]; then
+            export JAVA_HOME="/opt/homebrew/opt/openjdk@17/libexec/openjdk.jdk/Contents/Home"
+        fi
     fi
 }
 
@@ -218,8 +229,8 @@ if [[ ${#MISSING_TOOLS[@]} -gt 0 ]]; then
 
         if ! command -v emulator >/dev/null 2>&1; then
             if command -v sdkmanager >/dev/null 2>&1; then
-                yes | sdkmanager "${SDKMANAGER_PROXY_ARGS[@]}" --sdk_root="${ANDROID_SDK_ROOT}" --licenses >/dev/null 2>&1 || true
-                sdkmanager "${SDKMANAGER_PROXY_ARGS[@]}" --sdk_root="${ANDROID_SDK_ROOT}" "platform-tools" "emulator"
+                yes | sdkmanager ${SDKMANAGER_PROXY_ARGS[@]+"${SDKMANAGER_PROXY_ARGS[@]}"} --sdk_root="${ANDROID_SDK_ROOT}" --licenses >/dev/null 2>&1 || true
+                sdkmanager ${SDKMANAGER_PROXY_ARGS[@]+"${SDKMANAGER_PROXY_ARGS[@]}"} --sdk_root="${ANDROID_SDK_ROOT}" "platform-tools" "emulator"
                 refresh_path
             else
                 log_err "sdkmanager 仍不可用，无法安装 emulator。"
@@ -267,8 +278,8 @@ if [[ "${AVD_EXISTS}" -eq 0 ]]; then
     if [[ ! -d "${SYS_IMG_DIR}" ]]; then
         if [[ "${AUTO_INSTALL}" -eq 1 ]]; then
             log_info "正在下载 ARM64 Android 14 (API 34) 系统镜像（约 1.5GB，支持实时进度显示）..."
-            yes | sdkmanager "${SDKMANAGER_PROXY_ARGS[@]}" --sdk_root="${ANDROID_SDK_ROOT}" --licenses >/dev/null 2>&1 || true
-            sdkmanager "${SDKMANAGER_PROXY_ARGS[@]}" --sdk_root="${ANDROID_SDK_ROOT}" "${SYSTEM_IMAGE}"
+            yes | sdkmanager ${SDKMANAGER_PROXY_ARGS[@]+"${SDKMANAGER_PROXY_ARGS[@]}"} --sdk_root="${ANDROID_SDK_ROOT}" --licenses >/dev/null 2>&1 || true
+            sdkmanager ${SDKMANAGER_PROXY_ARGS[@]+"${SDKMANAGER_PROXY_ARGS[@]}"} --sdk_root="${ANDROID_SDK_ROOT}" "${SYSTEM_IMAGE}"
         else
             log_err "缺少系统镜像 ${SYSTEM_IMAGE}。"
             echo "请运行: sdkmanager --sdk_root=\"${ANDROID_SDK_ROOT}\" \"${SYSTEM_IMAGE}\""
