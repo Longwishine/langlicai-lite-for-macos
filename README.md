@@ -7,7 +7,7 @@
 <p align="center">
   <strong>基于 Apple Silicon Hypervisor.framework 与 scrcpy + VideoToolbox 的 macOS 14+ 原生级 Android 运行时外壳</strong>
   <br />
-  ARM64 硬件虚拟化 ｜ 3核 3GB 轻量无头沙箱 ｜ 原生单窗口内嵌投屏 ｜ 共用宽高无极缩放 ｜ Mac 键盘 / 中文输入法 ｜ AI 日志诊断
+  ARM64 硬件虚拟化 ｜ 4核 4GB 轻量无头沙箱 ｜ 原生单窗口 60fps 投屏 ｜ 共用宽高无极缩放 ｜ Mac 键盘 / 中文输入法 ｜ AI 日志诊断
 </p>
 
 <p align="center">
@@ -18,6 +18,47 @@
   <img src="https://img.shields.io/badge/Runtime-Android%2014%20%2B%20scrcpy%205.2-34C759" alt="Android 14 + scrcpy 5.2" />
   <img src="https://img.shields.io/badge/Swift-5.9%2B-orange" alt="Swift 5.9+" />
 </p>
+
+---
+
+## 📸 实机演示
+
+<p align="center">
+  <img src="docs/screenshots/01-launcher-console.png" width="760" alt="主控台与环境自检" />
+  <br />
+  <sub><b>主控台与环境自检</b>：Apple Silicon 一键自检、网络分流切换、双通道热升级与原生单窗口运行状态</sub>
+</p>
+
+<table>
+  <tr>
+    <td align="center" width="33%">
+      <img src="docs/screenshots/02-portfolio-overview.png" width="240" alt="资产总览" />
+      <br /><sub><b>资产总览</b></sub>
+    </td>
+    <td align="center" width="33%">
+      <img src="docs/screenshots/03-holdings-watchlist.png" width="240" alt="持仓明细" />
+      <br /><sub><b>持仓明细 & MyHoldings</b></sub>
+    </td>
+    <td align="center" width="33%">
+      <img src="docs/screenshots/04-global-market.png" width="240" alt="全球市场天气" />
+      <br /><sub><b>全球市场天气</b></sub>
+    </td>
+  </tr>
+  <tr>
+    <td align="center" width="33%">
+      <img src="docs/screenshots/05-heatmap.png" width="240" alt="高清热力图" />
+      <br /><sub><b>高清热力图</b></sub>
+    </td>
+    <td align="center" width="33%">
+      <img src="docs/screenshots/06-market-news.png" width="240" alt="市场消息" />
+      <br /><sub><b>市场消息</b></sub>
+    </td>
+    <td align="center" width="33%">
+      <img src="docs/screenshots/07-data-center.png" width="240" alt="数据中心与高级行情" />
+      <br /><sub><b>数据中心 & 高级行情</b></sub>
+    </td>
+  </tr>
+</table>
 
 ---
 
@@ -37,9 +78,9 @@
 
 | 模块 | 能力概览 |
 | --- | --- |
-| **Apple Silicon 硬件虚拟化** | 依托 `Hypervisor.framework` 直接运行 ARM64 (`arm64-v8a`) Android 14 镜像，零指令翻译损耗；`gfxstream` + Apple Metal / MoltenVK 硬件渲染加速，默认分配 3 核 / 3072 MB 无头沙箱，支持 Quick Boot 与休眠挂起。 |
-| **原生单窗口内嵌投屏** | `ScrcpyNativeClient` 直连 `scrcpy-server` 5.2 H.264 视频流与控制通道，通过 `VideoToolbox` + `AVSampleBufferDisplayLayer` 硬解渲染在单个原生 `NSWindow` 内，内置顶部 Toolbar 返回键、置顶与原生最小化/全屏。 |
-| **共用宽高 & 无极热缩放** | 窗口与虚拟屏共用一套宽高（pt），拖动边缘时冻结画面、松手后通过 `TYPE_RESIZE_DISPLAY(21)` 原位热生效并自动按 ≥2.5x Retina 同步高清像素；内置 **Fold6 未展开 / 展开** 双预设与自定义 PPI 热生效（`wm density`）。 |
+| **Apple Silicon 硬件虚拟化** | 依托 `Hypervisor.framework` 直接运行 ARM64 (`arm64-v8a`) Android 14 镜像，零指令翻译损耗；`gfxstream` + Apple Metal / MoltenVK 硬件渲染加速，默认分配 4 核 / 4096 MB 无头沙箱，支持 Quick Boot 与休眠挂起。 |
+| **原生单窗口 60fps 投屏** | `ScrcpyNativeClient` 直连 `scrcpy-server` 5.2 H.264 视频流与控制通道，通过 `VideoToolbox` + `AVSampleBufferDisplayLayer`（`DisplayImmediately` 零延迟上屏）硬解渲染在单个原生 `NSWindow` 内，内置顶部 Toolbar 返回键、置顶与原生最小化/全屏。 |
+| **共用宽高 & 无极热缩放** | 窗口与虚拟屏共用一套宽高（pt），拖动边缘时冻结画面、松手后通过 `TYPE_RESIZE_DISPLAY(21)` 原位热生效并自动按 2.0x Retina 同步高清像素；内置 **Fold6 未展开 / 展开** 双预设与自定义 PPI 热生效（`wm density`）。 |
 | **Mac 键盘与中文输入法** | `ScrcpyDisplayNSView` 完整实现 `NSTextInputClient` 与 `TYPE_INJECT_TEXT`，支持英文、macOS 中文输入法上屏、`Cmd+V` 粘贴以及退格、回车、Tab、Esc、方向键。 |
 | **高可靠 ADB 与原地恢复** | 采用 `adb forward tcp:0` 动态端口分配、默认 `5037` 端口冲突自动隔离兜底（`ANDROID_ADB_SERVER_PORT`），并在断流重连时通过 `am display move-stack` 将现有任务迁回新虚拟屏，保留当前页面。 |
 | **双通道 `.llpatch` 热升级** | 启动自动预授权 `REQUEST_INSTALL_PACKAGES` 兼容应用内 `.llpatch` 增量更新；同时支持宿主从 `langlicai-lite-releases` 一键静默覆盖安装或导入本地 APK，完整保留账本与登录态。 |
