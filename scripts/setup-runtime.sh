@@ -313,7 +313,10 @@ if [[ "${AVD_EXISTS}" -eq 0 ]]; then
     fi
 
     log_info "正在创建 AVD: ${AVD_NAME} (SDK=${ANDROID_SDK_ROOT})..."
-    echo "no" | ANDROID_SDK_ROOT="${ANDROID_SDK_ROOT}" ANDROID_HOME="${ANDROID_SDK_ROOT}" "${AVDMANAGER_BIN}" create avd \
+    echo "no" | AVDMANAGER_OPTS="-Dcom.android.sdkmanager.toolsdir=${ANDROID_SDK_ROOT}/cmdline-tools/latest" \
+        ANDROID_SDK_ROOT="${ANDROID_SDK_ROOT}" \
+        ANDROID_HOME="${ANDROID_SDK_ROOT}" \
+        "${AVDMANAGER_BIN}" create avd \
         -n "${AVD_NAME}" \
         -k "${SYSTEM_IMAGE}" \
         --force
