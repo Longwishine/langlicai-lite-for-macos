@@ -476,14 +476,31 @@ final class RuntimeViewModel: ObservableObject {
         appendLog("[Window] 开始调整窗口尺寸，已冻结画面（保持当前虚拟屏与页面）…")
     }
 
+    static func unifiedDisplayPixels(
+        windowWidth: Double,
+        windowHeight: Double,
+        backingScale: Double = 2.5
+    ) -> (width: Int, height: Int) {
+        let scale = max(2.5, backingScale)
+        let rawPxW = Int((windowWidth * scale).rounded())
+        let rawPxH = Int((windowHeight * scale).rounded())
+        return ScrcpyNativeClient.normalizedDisplaySize(
+            width: rawPxW,
+            height: rawPxH,
+            minShortSide: 640,
+            maxLongSide: 2880
+        )
+    }
+
     func endLiveResize(windowSize: CGSize, windowOrigin: CGPoint, backingScale: CGFloat) {
         isLiveResizingSandbox = false
         let w = max(WindowGeometry.minimumWidth, Double(windowSize.width.rounded()))
         let h = max(WindowGeometry.minimumHeight, Double(windowSize.height.rounded()))
-        let scale = max(1.0, Double(backingScale))
-        let rawPxW = Int((w * scale).rounded())
-        let rawPxH = Int((h * scale).rounded())
-        let normalized = ScrcpyNativeClient.normalizedDisplaySize(width: rawPxW, height: rawPxH)
+        let normalized = Self.unifiedDisplayPixels(
+            windowWidth: w,
+            windowHeight: h,
+            backingScale: Double(backingScale)
+        )
         let pxW = normalized.width
         let pxH = normalized.height
 
@@ -500,7 +517,7 @@ final class RuntimeViewModel: ObservableObject {
         persistConfig()
 
         if nativeClient.resizeDisplay(width: pxW, height: pxH) {
-            appendLog("[Window] 松手已发送 TYPE_RESIZE_DISPLAY(21) -> \(pxW)×\(pxH)/\(updated.display.dpi)dpi（同屏同页无重启）")
+            appendLog("[Window] 松手已同步虚拟屏 TYPE_RESIZE_DISPLAY(21) -> \(Int(w))×\(Int(h))pt (\(pxW)×\(pxH)px / \(updated.display.dpi)dpi)")
         } else if isEmulatorAlive || lifecycleState.isActive {
             appendLog("[Window] 调整完成，当前未在运行中，按 \(pxW)×\(pxH)/\(updated.display.dpi)dpi 重连投屏…")
             Task { await relaunchScrcpyWindow() }
@@ -510,8 +527,8 @@ final class RuntimeViewModel: ObservableObject {
     func applyHotDisplaySettings(
         windowWidth: Double,
         windowHeight: Double,
-        displayWidth: Int,
-        displayHeight: Int,
+        displayWidth: Int? = nil,
+        displayHeight: Int? = nil,
         dpi: Int
     ) async {
         let oldDPI = config.display.dpi
@@ -524,7 +541,13 @@ final class RuntimeViewModel: ObservableObject {
             x: config.display.windowGeometry.x,
             y: config.display.windowGeometry.y
         )
-        let normalized = ScrcpyNativeClient.normalizedDisplaySize(width: displayWidth, height: displayHeight)
+        let normalized: (width: Int, height: Int)
+        if let displayWidth, let displayHeight {
+            normalized = ScrcpyNativeClient.normalizedDisplaySize(width: displayWidth, height: displayHeight, minShortSide: 640, maxLongSide: 2880)
+        } else {
+            let scale = Double(NSScreen.main?.backingScaleFactor ?? 2.0)
+            normalized = Self.unifiedDisplayPixels(windowWidth: clampedW, windowHeight: clampedH, backingScale: scale)
+        }
         updated.display.width = normalized.width
         updated.display.height = normalized.height
         updated.display.dpi = max(120, min(640, dpi))

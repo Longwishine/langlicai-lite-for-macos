@@ -150,6 +150,13 @@ final class ScrcpyDisplayNSView: NSView, NSTextInputClient {
                 self.displayLayer.enqueue(sampleBuffer)
             }
         }
+        client.onVideoDimensionsChanged = { [weak self] _, _ in
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                self.needsLayout = true
+                self.displayLayer.setNeedsLayout()
+            }
+        }
     }
 
     func flush() {
@@ -484,35 +491,35 @@ private struct HotDisplayPopoverView: View {
     let palette: RuntimePalette
     @Environment(\.dismiss) private var dismiss
 
-    @State private var winWidthText: String = ""
-    @State private var winHeightText: String = ""
-    @State private var dispWidthText: String = ""
-    @State private var dispHeightText: String = ""
+    @State private var widthText: String = ""
+    @State private var heightText: String = ""
     @State private var dpiText: String = ""
+
+    private var previewPixels: (width: Int, height: Int) {
+        let w = max(WindowGeometry.minimumWidth, Double(widthText) ?? viewModel.windowGeometry.width)
+        let h = max(WindowGeometry.minimumHeight, Double(heightText) ?? viewModel.windowGeometry.height)
+        return RuntimeViewModel.unifiedDisplayPixels(windowWidth: w, windowHeight: h)
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text("独立窗口尺寸与 Retina 精细度（热生效）")
+            Text("窗口与虚拟屏尺寸（共用宽高 · 热生效）")
                 .font(.system(size: 12.5, weight: .semibold))
 
             // Fold6 专属双预设
             HStack(spacing: 8) {
                 presetButton(
                     "Fold6 未展开（竖屏）",
-                    subtitle: "968×2376 · 410ppi",
+                    subtitle: "388×950 · 410ppi",
                     winW: 388,
                     winH: 950,
-                    dispW: 968,
-                    dispH: 2376,
                     dpi: 410
                 )
                 presetButton(
                     "Fold6 展开（大屏）",
-                    subtitle: "1856×2160 · 374ppi",
+                    subtitle: "742×864 · 374ppi",
                     winW: 742,
                     winH: 864,
-                    dispW: 1856,
-                    dispH: 2160,
                     dpi: 374
                 )
             }
@@ -521,18 +528,18 @@ private struct HotDisplayPopoverView: View {
 
             HStack(spacing: 8) {
                 VStack(alignment: .leading, spacing: 3) {
-                    Text("窗口宽 (pt)")
+                    Text("宽 (pt)")
                         .font(.system(size: 10.5))
                         .foregroundStyle(palette.muted)
-                    TextField("742", text: $winWidthText)
+                    TextField("742", text: $widthText)
                         .textFieldStyle(.roundedBorder)
                         .frame(width: 82)
                 }
                 VStack(alignment: .leading, spacing: 3) {
-                    Text("窗口高 (pt)")
+                    Text("高 (pt)")
                         .font(.system(size: 10.5))
                         .foregroundStyle(palette.muted)
-                    TextField("864", text: $winHeightText)
+                    TextField("864", text: $heightText)
                         .textFieldStyle(.roundedBorder)
                         .frame(width: 82)
                 }
@@ -546,41 +553,22 @@ private struct HotDisplayPopoverView: View {
                 }
             }
 
-            HStack(spacing: 8) {
-                VStack(alignment: .leading, spacing: 3) {
-                    Text("虚拟屏宽 (px)")
-                        .font(.system(size: 10.5))
-                        .foregroundStyle(palette.muted)
-                    TextField("1856", text: $dispWidthText)
-                        .textFieldStyle(.roundedBorder)
-                        .frame(width: 120)
-                }
-                VStack(alignment: .leading, spacing: 3) {
-                    Text("虚拟屏高 (px)")
-                        .font(.system(size: 10.5))
-                        .foregroundStyle(palette.muted)
-                    TextField("2160", text: $dispHeightText)
-                        .textFieldStyle(.roundedBorder)
-                        .frame(width: 120)
-                }
-            }
+            Text("虚拟屏同步像素：\(previewPixels.width)×\(previewPixels.height) px")
+                .font(.system(size: 10.5, design: .monospaced))
+                .foregroundStyle(palette.muted)
 
             HStack {
                 Spacer()
                 Button("取消") { dismiss() }
                 Button("热生效") {
-                    let ww = Double(winWidthText) ?? viewModel.windowGeometry.width
-                    let wh = Double(winHeightText) ?? viewModel.windowGeometry.height
-                    let dw = Int(dispWidthText) ?? viewModel.config.display.width
-                    let dh = Int(dispHeightText) ?? viewModel.config.display.height
+                    let w = Double(widthText) ?? viewModel.windowGeometry.width
+                    let h = Double(heightText) ?? viewModel.windowGeometry.height
                     let dpi = Int(dpiText) ?? viewModel.config.display.dpi
                     dismiss()
                     Task {
                         await viewModel.applyHotDisplaySettings(
-                            windowWidth: ww,
-                            windowHeight: wh,
-                            displayWidth: dw,
-                            displayHeight: dh,
+                            windowWidth: w,
+                            windowHeight: h,
                             dpi: dpi
                         )
                     }
@@ -591,10 +579,8 @@ private struct HotDisplayPopoverView: View {
         .padding(14)
         .frame(width: 300)
         .onAppear {
-            winWidthText = "\(Int(viewModel.windowGeometry.width))"
-            winHeightText = "\(Int(viewModel.windowGeometry.height))"
-            dispWidthText = "\(viewModel.config.display.width)"
-            dispHeightText = "\(viewModel.config.display.height)"
+            widthText = "\(Int(viewModel.windowGeometry.width))"
+            heightText = "\(Int(viewModel.windowGeometry.height))"
             dpiText = "\(viewModel.config.display.dpi)"
         }
     }
@@ -604,23 +590,17 @@ private struct HotDisplayPopoverView: View {
         subtitle: String,
         winW: Int,
         winH: Int,
-        dispW: Int,
-        dispH: Int,
         dpi: Int
     ) -> some View {
         Button {
-            winWidthText = "\(winW)"
-            winHeightText = "\(winH)"
-            dispWidthText = "\(dispW)"
-            dispHeightText = "\(dispH)"
+            widthText = "\(winW)"
+            heightText = "\(winH)"
             dpiText = "\(dpi)"
             dismiss()
             Task {
                 await viewModel.applyHotDisplaySettings(
                     windowWidth: Double(winW),
                     windowHeight: Double(winH),
-                    displayWidth: dispW,
-                    displayHeight: dispH,
                     dpi: dpi
                 )
             }
