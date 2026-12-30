@@ -414,6 +414,7 @@ public final class ScrcpyNativeClient: @unchecked Sendable {
                 adbPath: adbPath,
                 serial: serial,
                 package: config.targetPackage,
+                environment: environment,
                 sendStartApp: { [weak self] in
                     guard let self, self.isSessionActive(generation) else { return }
                     let startAppPacket = ScrcpyProtocol.encodeStartApp(config.targetPackage)
@@ -446,23 +447,27 @@ public final class ScrcpyNativeClient: @unchecked Sendable {
         adbPath: String,
         serial: String?,
         package: String,
+        environment: [String: String]? = nil,
         sendStartApp: @Sendable () -> Void
     ) async -> ScrcpyLaunchOutcome {
         if let rootTaskId = await EmulatorController.findUniqueRootTaskId(
             adbPath: adbPath,
             package: package,
-            serial: serial
+            serial: serial,
+            environment: environment
         ),
            let newDisplayId = await EmulatorController.resolveLatestScrcpyDisplayId(
                adbPath: adbPath,
                serial: serial,
-               timeout: 4.0
+               timeout: 4.0,
+               environment: environment
            ),
            await EmulatorController.moveTaskToDisplay(
                adbPath: adbPath,
                rootTaskId: rootTaskId,
                displayId: newDisplayId,
-               serial: serial
+               serial: serial,
+               environment: environment
            ) {
             RuntimeLog.info(RuntimeLog.scrcpy, "Migrated existing task rootTaskId=\(rootTaskId) to virtual display #\(newDisplayId) without TYPE_START_APP")
             return .migratedExistingTask(rootTaskId: rootTaskId, displayId: newDisplayId)

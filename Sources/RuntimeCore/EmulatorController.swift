@@ -696,10 +696,11 @@ public actor EmulatorController {
     public static func findUniqueRootTaskId(
         adbPath: String,
         package: String = "com.langlicai.portfolio",
-        serial: String? = nil
+        serial: String? = nil,
+        environment: [String: String]? = nil
     ) async -> Int? {
         let args = adbArguments(serial: serial, command: ["shell", "am", "stack", "list"])
-        guard let result = try? await ProcessRunner.run(executable: adbPath, arguments: args, environment: adbEnvironment, timeout: 8),
+        guard let result = try? await ProcessRunner.run(executable: adbPath, arguments: args, environment: environment, timeout: 8),
               result.succeeded else {
             return nil
         }
@@ -710,13 +711,14 @@ public actor EmulatorController {
     public static func resolveLatestScrcpyDisplayId(
         adbPath: String,
         serial: String? = nil,
-        timeout: TimeInterval = 4.0
+        timeout: TimeInterval = 4.0,
+        environment: [String: String]? = nil
     ) async -> Int? {
         let deadline = Date().addingTimeInterval(max(0.5, timeout))
         while Date() < deadline {
             if Task.isCancelled { return nil }
             let args = adbArguments(serial: serial, command: ["shell", "dumpsys", "display"])
-            if let result = try? await ProcessRunner.run(executable: adbPath, arguments: args, environment: adbEnvironment, timeout: 6),
+            if let result = try? await ProcessRunner.run(executable: adbPath, arguments: args, environment: environment, timeout: 6),
                result.succeeded,
                let dispId = parseLatestScrcpyDisplayId(dumpsysDisplayOutput: result.stdout) {
                 return dispId
@@ -732,14 +734,15 @@ public actor EmulatorController {
         adbPath: String,
         rootTaskId: Int,
         displayId: Int,
-        serial: String? = nil
+        serial: String? = nil,
+        environment: [String: String]? = nil
     ) async -> Bool {
         guard displayId > 0 else { return false }
         let args = adbArguments(
             serial: serial,
             command: ["shell", "am", "display", "move-stack", String(rootTaskId), String(displayId)]
         )
-        guard let result = try? await ProcessRunner.run(executable: adbPath, arguments: args, environment: adbEnvironment, timeout: 8) else {
+        guard let result = try? await ProcessRunner.run(executable: adbPath, arguments: args, environment: environment, timeout: 8) else {
             return false
         }
         return result.succeeded
