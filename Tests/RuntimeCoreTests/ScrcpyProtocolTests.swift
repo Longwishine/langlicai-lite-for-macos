@@ -486,4 +486,29 @@ final class ScrcpyProtocolTests: XCTestCase {
         }
         return (fd, Int(UInt16(bigEndian: boundAddr.sin_port)))
     }
+
+    func testNormalizedDisplaySizePreservesAspectRatio() {
+        let portrait = ScrcpyNativeClient.normalizedDisplaySize(width: 344, height: 725)
+        XCTAssertEqual(portrait.width, 640)
+        XCTAssertEqual(portrait.height, 1348)
+
+        let landscape = ScrcpyNativeClient.normalizedDisplaySize(width: 1200, height: 344)
+        XCTAssertEqual(landscape.width, 2232)
+        XCTAssertEqual(landscape.height, 640)
+
+        let normal = ScrcpyNativeClient.normalizedDisplaySize(width: 1601, height: 1199)
+        XCTAssertEqual(normal.width, 1600)
+        XCTAssertEqual(normal.height, 1198)
+    }
+
+    func testEncodeInjectTextPacket() {
+        let text = "浪理财ABC123"
+        let packet = ScrcpyProtocol.encodeInjectText(text)
+        XCTAssertEqual(packet[0], ScrcpyProtocol.controlTypeInjectText)
+        let utf8Count = text.utf8.count
+        XCTAssertEqual(packet.count, 5 + utf8Count)
+        let length = Int(packet[1]) << 24 | Int(packet[2]) << 16 | Int(packet[3]) << 8 | Int(packet[4])
+        XCTAssertEqual(length, utf8Count)
+        XCTAssertEqual(String(decoding: packet.subdata(in: 5..<packet.count), as: UTF8.self), text)
+    }
 }

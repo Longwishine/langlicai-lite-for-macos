@@ -60,6 +60,7 @@ final class SandboxNavHUDController: NSObject, NSWindowDelegate {
 
         self.window = win
         win.makeKeyAndOrderFront(nil)
+        win.makeFirstResponder(displayView)
     }
 
     func resizeWindow(to size: NSSize) {
@@ -91,7 +92,7 @@ final class SandboxNavHUDController: NSObject, NSWindowDelegate {
 
     func windowDidEndLiveResize(_ notification: Notification) {
         guard let window, let contentView = window.contentView else { return }
-        let size = contentView.bounds.size
+        let size = displayView?.bounds.size ?? contentView.bounds.size
         let scale = window.backingScaleFactor
         let origin = window.frame.origin
         viewModel?.endLiveResize(
@@ -110,9 +111,11 @@ final class SandboxNavHUDController: NSObject, NSWindowDelegate {
 
 // MARK: - 原生 AVSampleBufferDisplayLayer 渲染与触控转发视图
 
-final class ScrcpyDisplayNSView: NSView {
+final class ScrcpyDisplayNSView: NSView, NSTextInputClient {
     private let displayLayer = AVSampleBufferDisplayLayer()
     private weak var client: ScrcpyNativeClient?
+    private var markedTextStorage = NSAttributedString(string: "")
+    private var markedRangeStorage = NSRange(location: NSNotFound, length: 0)
 
     override var isFlipped: Bool { true }
     override var acceptsFirstResponder: Bool { true }
@@ -161,52 +164,200 @@ final class ScrcpyDisplayNSView: NSView {
         CATransaction.commit()
     }
 
+    private func videoContentRect() -> CGRect {
+        guard bounds.width > 0, bounds.height > 0,
+              let client, client.videoWidth > 0, client.videoHeight > 0 else {
+            return bounds
+        }
+        let videoAspect = CGFloat(client.videoWidth) / CGFloat(client.videoHeight)
+        let viewAspect = bounds.width / bounds.height
+        if abs(videoAspect - viewAspect) < 0.001 {
+            return bounds
+        }
+        if viewAspect > videoAspect {
+            let w = bounds.height * videoAspect
+            let x = (bounds.width - w) * 0.5
+            return CGRect(x: x, y: 0, width: w, height: bounds.height)
+        } else {
+            let h = bounds.width / videoAspect
+            let y = (bounds.height - h) * 0.5
+            return CGRect(x: 0, y: y, width: bounds.width, height: h)
+        }
+    }
+
+    private func mappedVideoPoint(for event: NSEvent) -> (x: Double, y: Double, width: Double, height: Double) {
+        let loc = convert(event.locationInWindow, from: nil)
+        let rect = videoContentRect()
+        return (
+            x: Double(loc.x - rect.minX),
+            y: Double(loc.y - rect.minY),
+            width: Double(max(1, rect.width)),
+            height: Double(max(1, rect.height))
+        )
+    }
+
     override func mouseDown(with event: NSEvent) {
         window?.makeFirstResponder(self)
-        let loc = convert(event.locationInWindow, from: nil)
+        let mapped = mappedVideoPoint(for: event)
         client?.sendTouch(
             action: ScrcpyProtocol.touchActionDown,
-            x: loc.x,
-            y: loc.y,
-            viewWidth: bounds.width,
-            viewHeight: bounds.height
+            x: mapped.x,
+            y: mapped.y,
+            viewWidth: mapped.width,
+            viewHeight: mapped.height
         )
     }
 
     override func mouseDragged(with event: NSEvent) {
-        let loc = convert(event.locationInWindow, from: nil)
+        let mapped = mappedVideoPoint(for: event)
         client?.sendTouch(
             action: ScrcpyProtocol.touchActionMove,
-            x: loc.x,
-            y: loc.y,
-            viewWidth: bounds.width,
-            viewHeight: bounds.height
+            x: mapped.x,
+            y: mapped.y,
+            viewWidth: mapped.width,
+            viewHeight: mapped.height
         )
     }
 
     override func mouseUp(with event: NSEvent) {
-        let loc = convert(event.locationInWindow, from: nil)
+        let mapped = mappedVideoPoint(for: event)
         client?.sendTouch(
             action: ScrcpyProtocol.touchActionUp,
-            x: loc.x,
-            y: loc.y,
-            viewWidth: bounds.width,
-            viewHeight: bounds.height
+            x: mapped.x,
+            y: mapped.y,
+            viewWidth: mapped.width,
+            viewHeight: mapped.height
         )
     }
 
     override func scrollWheel(with event: NSEvent) {
-        let loc = convert(event.locationInWindow, from: nil)
+        let mapped = mappedVideoPoint(for: event)
         let dx = max(-1.0, min(1.0, event.scrollingDeltaX / 120.0))
         let dy = max(-1.0, min(1.0, event.scrollingDeltaY / 120.0))
         client?.sendScroll(
-            x: loc.x,
-            y: loc.y,
-            viewWidth: bounds.width,
-            viewHeight: bounds.height,
+            x: mapped.x,
+            y: mapped.y,
+            viewWidth: mapped.width,
+            viewHeight: mapped.height,
             deltaX: dx,
             deltaY: dy
         )
+    }
+
+    // MARK: - 宿主机键盘、中文输入法与粘贴透传
+
+    override func keyDown(with event: NSEvent) {
+        interpretKeyEvents([event])
+    }
+
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        guard event.type == .keyDown else { return super.performKeyEquivalent(with: event) }
+        if event.modifierFlags.contains(.command),
+           event.charactersIgnoringModifiers?.lowercased() == "v" {
+            paste(nil)
+            return true
+        }
+        return super.performKeyEquivalent(with: event)
+    }
+
+    @objc func paste(_ sender: Any?) {
+        if let text = NSPasteboard.general.string(forType: .string), !text.isEmpty {
+            client?.sendText(text)
+        }
+    }
+
+    override func doCommand(by selector: Selector) {
+        switch selector {
+        case #selector(NSResponder.deleteBackward(_:)):
+            client?.sendKeyPress(keyCode: 67) // KEYCODE_DEL
+        case #selector(NSResponder.deleteForward(_:)):
+            client?.sendKeyPress(keyCode: 112) // KEYCODE_FORWARD_DEL
+        case #selector(NSResponder.insertNewline(_:)),
+             #selector(NSResponder.insertNewlineIgnoringFieldEditor(_:)):
+            client?.sendKeyPress(keyCode: 66) // KEYCODE_ENTER
+        case #selector(NSResponder.insertTab(_:)):
+            client?.sendKeyPress(keyCode: 61) // KEYCODE_TAB
+        case #selector(NSResponder.cancelOperation(_:)):
+            client?.sendKeyPress(keyCode: 111) // KEYCODE_ESCAPE
+        case #selector(NSResponder.moveUp(_:)):
+            client?.sendKeyPress(keyCode: 19) // KEYCODE_DPAD_UP
+        case #selector(NSResponder.moveDown(_:)):
+            client?.sendKeyPress(keyCode: 20) // KEYCODE_DPAD_DOWN
+        case #selector(NSResponder.moveLeft(_:)):
+            client?.sendKeyPress(keyCode: 21) // KEYCODE_DPAD_LEFT
+        case #selector(NSResponder.moveRight(_:)):
+            client?.sendKeyPress(keyCode: 22) // KEYCODE_DPAD_RIGHT
+        case #selector(NSResponder.moveToBeginningOfLine(_:)):
+            client?.sendKeyPress(keyCode: 122) // KEYCODE_MOVE_HOME
+        case #selector(NSResponder.moveToEndOfLine(_:)):
+            client?.sendKeyPress(keyCode: 123) // KEYCODE_MOVE_END
+        default:
+            break
+        }
+    }
+
+    func insertText(_ string: Any, replacementRange: NSRange) {
+        markedTextStorage = NSAttributedString(string: "")
+        markedRangeStorage = NSRange(location: NSNotFound, length: 0)
+        let text: String
+        if let s = string as? String {
+            text = s
+        } else if let attr = string as? NSAttributedString {
+            text = attr.string
+        } else {
+            return
+        }
+        guard !text.isEmpty else { return }
+        client?.sendText(text)
+    }
+
+    func setMarkedText(_ string: Any, selectedRange: NSRange, replacementRange: NSRange) {
+        if let s = string as? String {
+            markedTextStorage = NSAttributedString(string: s)
+        } else if let attr = string as? NSAttributedString {
+            markedTextStorage = attr
+        } else {
+            markedTextStorage = NSAttributedString(string: "")
+        }
+        markedRangeStorage = markedTextStorage.length > 0
+            ? NSRange(location: 0, length: markedTextStorage.length)
+            : NSRange(location: NSNotFound, length: 0)
+    }
+
+    func unmarkText() {
+        markedTextStorage = NSAttributedString(string: "")
+        markedRangeStorage = NSRange(location: NSNotFound, length: 0)
+    }
+
+    func selectedRange() -> NSRange {
+        NSRange(location: 0, length: 0)
+    }
+
+    func markedRange() -> NSRange {
+        markedRangeStorage
+    }
+
+    func hasMarkedText() -> Bool {
+        markedRangeStorage.location != NSNotFound && markedRangeStorage.length > 0
+    }
+
+    func attributedSubstring(forProposedRange range: NSRange, actualRange: NSRangePointer?) -> NSAttributedString? {
+        nil
+    }
+
+    func validAttributesForMarkedText() -> [NSAttributedString.Key] {
+        []
+    }
+
+    func firstRect(forCharacterRange range: NSRange, actualRange: NSRangePointer?) -> NSRect {
+        guard let window else { return .zero }
+        let localRect = NSRect(x: bounds.midX, y: bounds.maxY - 24, width: 1, height: 18)
+        let windowRect = convert(localRect, to: nil)
+        return window.convertToScreen(windowRect)
+    }
+
+    func characterIndex(for point: NSPoint) -> Int {
+        0
     }
 }
 

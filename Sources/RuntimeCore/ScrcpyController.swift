@@ -75,11 +75,19 @@ public actor ScrcpyController {
 
         if adaptiveResolution {
             let scale = max(2.0, Double(display.width) / 450.0)
-            dispW = makeEven(max(640, Int((Double(winW) * scale).rounded())))
-            dispH = makeEven(max(640, Int((Double(winH) * scale).rounded())))
+            let normalizedSize = ScrcpyNativeClient.normalizedDisplaySize(
+                width: Int((Double(winW) * scale).rounded()),
+                height: Int((Double(winH) * scale).rounded())
+            )
+            dispW = normalizedSize.width
+            dispH = normalizedSize.height
         } else {
-            dispW = makeEven(max(640, display.width))
-            dispH = makeEven(max(640, display.height))
+            let normalizedSize = ScrcpyNativeClient.normalizedDisplaySize(
+                width: display.width,
+                height: display.height
+            )
+            dispW = normalizedSize.width
+            dispH = normalizedSize.height
         }
 
         return AdaptiveDisplayMetrics(

@@ -483,8 +483,9 @@ final class RuntimeViewModel: ObservableObject {
         let scale = max(1.0, Double(backingScale))
         let rawPxW = Int((w * scale).rounded())
         let rawPxH = Int((h * scale).rounded())
-        let pxW = max(640, rawPxW % 2 == 0 ? rawPxW : rawPxW + 1)
-        let pxH = max(640, rawPxH % 2 == 0 ? rawPxH : rawPxH + 1)
+        let normalized = ScrcpyNativeClient.normalizedDisplaySize(width: rawPxW, height: rawPxH)
+        let pxW = normalized.width
+        let pxH = normalized.height
 
         var updated = config
         updated.display.windowGeometry = WindowGeometry(
@@ -523,8 +524,9 @@ final class RuntimeViewModel: ObservableObject {
             x: config.display.windowGeometry.x,
             y: config.display.windowGeometry.y
         )
-        updated.display.width = max(640, displayWidth % 2 == 0 ? displayWidth : displayWidth + 1)
-        updated.display.height = max(640, displayHeight % 2 == 0 ? displayHeight : displayHeight + 1)
+        let normalized = ScrcpyNativeClient.normalizedDisplaySize(width: displayWidth, height: displayHeight)
+        updated.display.width = normalized.width
+        updated.display.height = normalized.height
         updated.display.dpi = max(120, min(640, dpi))
         config = updated
         persistConfig()

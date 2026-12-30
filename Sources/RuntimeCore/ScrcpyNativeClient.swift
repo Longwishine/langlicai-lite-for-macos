@@ -6,6 +6,7 @@ import Foundation
 /// scrcpy-server 控制与视频流二进制协议编解码器 (对齐 scrcpy v5.2)
 public enum ScrcpyProtocol {
     public static let controlTypeInjectKeycode: UInt8 = 0
+    public static let controlTypeInjectText: UInt8 = 1
     public static let controlTypeInjectTouchEvent: UInt8 = 2
     public static let controlTypeInjectScrollEvent: UInt8 = 3
     public static let controlTypeStartApp: UInt8 = 16
@@ -85,6 +86,16 @@ public enum ScrcpyProtocol {
         appendBigEndian(keyCode, to: &data)
         appendBigEndian(repeatCount, to: &data)
         appendBigEndian(metaState, to: &data)
+        return data
+    }
+
+    /// 编码 INJECT_TEXT (1 + 4 + N 字节，支持 UTF-8 中英文文本输入)
+    public static func encodeInjectText(_ text: String) -> Data {
+        let utf8Bytes = Array(text.utf8.prefix(300))
+        var data = Data(capacity: 5 + utf8Bytes.count)
+        data.append(controlTypeInjectText)
+        appendBigEndian(UInt32(utf8Bytes.count), to: &data)
+        data.append(contentsOf: utf8Bytes)
         return data
     }
 
@@ -265,6 +276,29 @@ public final class ScrcpyNativeClient: @unchecked Sendable {
         return port
     }
 
+    /// 等比例缩放像素尺寸，保证短边至少 640px 且满足 H.264 2px 对齐，同时保持窗口原始纵横比不被单边截断破坏
+    public static func normalizedDisplaySize(
+        width: Int,
+        height: Int,
+        minShortSide: Int = 640,
+        maxLongSide: Int = 4096
+    ) -> (width: Int, height: Int) {
+        let rawW = max(1.0, Double(width))
+        let rawH = max(1.0, Double(height))
+        let shortSide = min(rawW, rawH)
+        var scale = 1.0
+        if shortSide < Double(minShortSide) {
+            scale = Double(minShortSide) / shortSide
+        }
+        let scaledLong = max(rawW, rawH) * scale
+        if scaledLong > Double(maxLongSide) {
+            scale *= Double(maxLongSide) / scaledLong
+        }
+        let evenW = max(2, Int((rawW * scale).rounded()) & ~1)
+        let evenH = max(2, Int((rawH * scale).rounded()) & ~1)
+        return (evenW, evenH)
+    }
+
     /// 为本会话向 ADB 申请动态本地端口（`tcp:0`），绝不预删或抢占固定端口
     public static func allocateForwardPort(
         adbPath: String,
@@ -305,13 +339,14 @@ public final class ScrcpyNativeClient: @unchecked Sendable {
     ) async throws -> ScrcpyLaunchOutcome {
         await stopAsync()
 
+        let normalized = Self.normalizedDisplaySize(width: config.display.width, height: config.display.height)
         let generation = beginNewSession(
             port: port,
             adbPath: adbPath,
             environment: environment,
             serial: serial,
-            width: max(640, config.display.width),
-            height: max(640, config.display.height)
+            width: normalized.width,
+            height: normalized.height
         )
         notifyPhase(.handshake, generation: generation)
 
@@ -481,18 +516,63 @@ public final class ScrcpyNativeClient: @unchecked Sendable {
     /// 通过 scrcpy 5.2 TYPE_RESIZE_DISPLAY=21 在同一虚拟屏上热调整宽高（不重启服务端与 Activity）
     @discardableResult
     public func resizeDisplay(width: Int, height: Int) -> Bool {
-        let evenW = max(640, width % 2 == 0 ? width : width + 1)
-        let evenH = max(640, height % 2 == 0 ? height : height + 1)
+        let normalized = Self.normalizedDisplaySize(width: width, height: height)
         let snapshot = withStateLock { (controlFD, sessionGeneration, isStopped, currentPhase) }
         guard !snapshot.2, snapshot.0 >= 0, snapshot.3 == .running else { return false }
 
         let packet = ScrcpyProtocol.encodeResizeDisplay(
-            width: UInt16(clamping: evenW),
-            height: UInt16(clamping: evenH)
+            width: UInt16(clamping: normalized.width),
+            height: UInt16(clamping: normalized.height)
         )
         sendControlPacket(packet, generation: snapshot.1)
-        RuntimeLog.info(RuntimeLog.scrcpy, "Sent TYPE_RESIZE_DISPLAY(21): \(evenW)x\(evenH) (gen=\(snapshot.1))")
+        RuntimeLog.info(RuntimeLog.scrcpy, "Sent TYPE_RESIZE_DISPLAY(21): \(normalized.width)x\(normalized.height) (gen=\(snapshot.1))")
         return true
+    }
+
+    /// 注入 UTF-8 文本到 Android 当前焦点输入框（自动按 300 字节上限分片）
+    public func sendText(_ text: String) {
+        guard !text.isEmpty else { return }
+        let snapshot = withStateLock { (controlFD, sessionGeneration, isStopped, currentPhase) }
+        guard !snapshot.2, snapshot.0 >= 0, snapshot.3 == .running else { return }
+
+        var currentChunk = ""
+        var currentBytes = 0
+        for scalar in text.unicodeScalars {
+            let scalarBytes = String(scalar).utf8.count
+            if currentBytes + scalarBytes > 300, !currentChunk.isEmpty {
+                let packet = ScrcpyProtocol.encodeInjectText(currentChunk)
+                sendControlPacket(packet, generation: snapshot.1)
+                currentChunk = ""
+                currentBytes = 0
+            }
+            currentChunk.unicodeScalars.append(scalar)
+            currentBytes += scalarBytes
+        }
+        if !currentChunk.isEmpty {
+            let packet = ScrcpyProtocol.encodeInjectText(currentChunk)
+            sendControlPacket(packet, generation: snapshot.1)
+        }
+    }
+
+    /// 注入单个 Android 按键按下并抬起事件（用于退格、回车、方向键、Tab、Esc 等）
+    public func sendKeyPress(keyCode: Int32, metaState: Int32 = 0) {
+        let snapshot = withStateLock { (controlFD, sessionGeneration, isStopped, currentPhase) }
+        guard !snapshot.2, snapshot.0 >= 0, snapshot.3 == .running else { return }
+
+        let downPacket = ScrcpyProtocol.encodeKeyEvent(
+            action: ScrcpyProtocol.keyActionDown,
+            keyCode: keyCode,
+            repeatCount: 0,
+            metaState: metaState
+        )
+        let upPacket = ScrcpyProtocol.encodeKeyEvent(
+            action: ScrcpyProtocol.keyActionUp,
+            keyCode: keyCode,
+            repeatCount: 0,
+            metaState: metaState
+        )
+        sendControlPacket(downPacket, generation: snapshot.1)
+        sendControlPacket(upPacket, generation: snapshot.1)
     }
 
     public func sendTouch(
