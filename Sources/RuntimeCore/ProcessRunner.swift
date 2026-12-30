@@ -196,11 +196,11 @@ public final class ManagedProcess: @unchecked Sendable {
         stdoutPipe.fileHandleForReading.readabilityHandler = nil
         stderrPipe.fileHandleForReading.readabilityHandler = nil
 
-        let remainingStdout = stdoutPipe.fileHandleForReading.readDataToEndOfFile()
+        let remainingStdout = Self.drainAvailableNonBlocking(stdoutPipe.fileHandleForReading)
         if !remainingStdout.isEmpty {
             stdoutBuffer.append(remainingStdout)
         }
-        let remainingStderr = stderrPipe.fileHandleForReading.readDataToEndOfFile()
+        let remainingStderr = Self.drainAvailableNonBlocking(stderrPipe.fileHandleForReading)
         if !remainingStderr.isEmpty {
             stderrBuffer.append(remainingStderr)
         }
@@ -224,6 +224,36 @@ public final class ManagedProcess: @unchecked Sendable {
         for waiter in pendingWaiters {
             waiter.resume(returning: result)
         }
+    }
+
+    private static func drainAvailableNonBlocking(_ handle: FileHandle) -> Data {
+        let fd = handle.fileDescriptor
+        guard fd >= 0 else { return Data() }
+
+        let oldFlags = fcntl(fd, F_GETFL)
+        if oldFlags >= 0 {
+            _ = fcntl(fd, F_SETFL, oldFlags | O_NONBLOCK)
+        }
+        defer {
+            if oldFlags >= 0 {
+                _ = fcntl(fd, F_SETFL, oldFlags)
+            }
+        }
+
+        var collected = Data()
+        var buffer = [UInt8](repeating: 0, count: 4096)
+        while true {
+            let bytesRead = buffer.withUnsafeMutableBytes { rawBuffer -> Int in
+                guard let base = rawBuffer.baseAddress else { return 0 }
+                return read(fd, base, rawBuffer.count)
+            }
+            if bytesRead > 0 {
+                collected.append(contentsOf: buffer.prefix(bytesRead))
+            } else {
+                break
+            }
+        }
+        return collected
     }
 
     /// 等待进程退出并获取完整结果

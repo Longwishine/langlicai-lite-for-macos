@@ -225,6 +225,7 @@ public final class ScrcpyNativeClient: @unchecked Sendable {
     private var controlFD: Int32 = -1
     private var localPort: Int = 27183
     private var adbPathForCleanup: String?
+    private var adbEnvironmentForCleanup: [String: String]?
     private var serialForCleanup: String?
     private var activeForwardPort: Int?
     private var pendingCleanupTask: Task<Void, Never>?
@@ -269,13 +270,14 @@ public final class ScrcpyNativeClient: @unchecked Sendable {
         adbPath: String,
         serial: String?,
         scidHex: String,
-        requestedPort: Int = 0
+        requestedPort: Int = 0,
+        environment: [String: String]? = nil
     ) async throws -> Int {
         let forwardArgs = EmulatorController.adbArguments(
             serial: serial,
             command: ["forward", "tcp:\(requestedPort)", "localabstract:scrcpy_\(scidHex)"]
         )
-        let fwdRes = try await ProcessRunner.run(executable: adbPath, arguments: forwardArgs, timeout: 10)
+        let fwdRes = try await ProcessRunner.run(executable: adbPath, arguments: forwardArgs, environment: environment, timeout: 10)
         guard fwdRes.succeeded else {
             throw ClientError.handshakeFailed("建立 adb forward 失败: \(fwdRes.stderr)")
         }
@@ -298,6 +300,7 @@ public final class ScrcpyNativeClient: @unchecked Sendable {
         config: RuntimeConfig,
         serial: String? = nil,
         port: Int = 0,
+        environment: [String: String]? = nil,
         onLog: (@Sendable (String) -> Void)? = nil
     ) async throws -> ScrcpyLaunchOutcome {
         await stopAsync()
@@ -305,6 +308,7 @@ public final class ScrcpyNativeClient: @unchecked Sendable {
         let generation = beginNewSession(
             port: port,
             adbPath: adbPath,
+            environment: environment,
             serial: serial,
             width: max(640, config.display.width),
             height: max(640, config.display.height)
@@ -316,7 +320,7 @@ public final class ScrcpyNativeClient: @unchecked Sendable {
             serial: serial,
             command: ["push", scrcpyServerPath, "/data/local/tmp/scrcpy-server.jar"]
         )
-        let pushRes = try await ProcessRunner.run(executable: adbPath, arguments: pushArgs, timeout: 15)
+        let pushRes = try await ProcessRunner.run(executable: adbPath, arguments: pushArgs, environment: environment, timeout: 15)
         guard isSessionActive(generation) else { throw CancellationError() }
         guard pushRes.succeeded else {
             throw ClientError.handshakeFailed("推送 scrcpy-server 失败: \(pushRes.stderr)")
@@ -329,10 +333,11 @@ public final class ScrcpyNativeClient: @unchecked Sendable {
             adbPath: adbPath,
             serial: serial,
             scidHex: scidHex,
-            requestedPort: port
+            requestedPort: port,
+            environment: environment
         )
         guard isSessionActive(generation) else {
-            await Self.removeForwardPort(adbPath: adbPath, serial: serial, port: allocatedPort)
+            await Self.removeForwardPort(adbPath: adbPath, environment: environment, serial: serial, port: allocatedPort)
             throw CancellationError()
         }
         setActiveForwardPort(allocatedPort, generation: generation)
@@ -367,6 +372,7 @@ public final class ScrcpyNativeClient: @unchecked Sendable {
             let process = try ProcessRunner.start(
                 executable: adbPath,
                 arguments: shellArgs,
+                environment: environment,
                 onStdoutLine: { [weak self] line in
                     serverOutputBuffer.append(line)
                     guard let self, self.isSessionActive(generation) else { return }
@@ -571,6 +577,7 @@ public final class ScrcpyNativeClient: @unchecked Sendable {
     private struct CleanupResources: Sendable {
         let process: ManagedProcess?
         let adbPath: String?
+        let environment: [String: String]?
         let serial: String?
         let forwardPort: Int?
     }
@@ -584,6 +591,7 @@ public final class ScrcpyNativeClient: @unchecked Sendable {
     private func beginNewSession(
         port: Int,
         adbPath: String,
+        environment: [String: String]?,
         serial: String?,
         width: Int,
         height: Int
@@ -593,6 +601,7 @@ public final class ScrcpyNativeClient: @unchecked Sendable {
             isStopped = false
             localPort = port
             adbPathForCleanup = adbPath
+            adbEnvironmentForCleanup = environment
             serialForCleanup = serial
             activeForwardPort = nil
             videoWidth = width
@@ -671,11 +680,12 @@ public final class ScrcpyNativeClient: @unchecked Sendable {
             let proc = serverProcess
             serverProcess = nil
             let adb = adbPathForCleanup
+            let env = adbEnvironmentForCleanup
             let serial = serialForCleanup
             let fwdPort = activeForwardPort
             activeForwardPort = nil
             return (
-                CleanupResources(process: proc, adbPath: adb, serial: serial, forwardPort: fwdPort),
+                CleanupResources(process: proc, adbPath: adb, environment: env, serial: serial, forwardPort: fwdPort),
                 cont
             )
         }
@@ -742,17 +752,17 @@ public final class ScrcpyNativeClient: @unchecked Sendable {
             await proc.terminateGracefully(gracePeriod: 1.0)
         }
         if let adb = res.adbPath, let port = res.forwardPort, port > 0 {
-            await removeForwardPort(adbPath: adb, serial: res.serial, port: port)
+            await removeForwardPort(adbPath: adb, environment: res.environment, serial: res.serial, port: port)
         }
     }
 
-    private static func removeForwardPort(adbPath: String, serial: String?, port: Int) async {
+    private static func removeForwardPort(adbPath: String, environment: [String: String]? = nil, serial: String?, port: Int) async {
         guard port > 0 else { return }
         let args = EmulatorController.adbArguments(
             serial: serial,
             command: ["forward", "--remove", "tcp:\(port)"]
         )
-        _ = try? await ProcessRunner.run(executable: adbPath, arguments: args, timeout: 3)
+        _ = try? await ProcessRunner.run(executable: adbPath, arguments: args, environment: environment, timeout: 3)
     }
 
     // MARK: - 私有 Socket & H.264 解码

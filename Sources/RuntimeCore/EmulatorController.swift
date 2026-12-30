@@ -1,4 +1,9 @@
 import Foundation
+#if canImport(Darwin)
+import Darwin
+#elseif canImport(Glibc)
+import Glibc
+#endif
 
 /// 模拟器控制错误
 public enum EmulatorError: Error, LocalizedError, Sendable, Equatable {
@@ -26,6 +31,14 @@ public actor EmulatorController {
     private var managedProcess: ManagedProcess?
     public private(set) var activeSerial: String?
     public private(set) var isPaused: Bool = false
+    public private(set) var adbServerPort: Int?
+
+    public var adbEnvironment: [String: String]? {
+        guard let adbServerPort else { return nil }
+        var env = ProcessInfo.processInfo.environment
+        env["ANDROID_ADB_SERVER_PORT"] = String(adbServerPort)
+        return env
+    }
 
     public enum StartOutcome: Sendable, Equatable {
         case launchedNew
@@ -67,6 +80,7 @@ public actor EmulatorController {
         guard let devicesRes = try? await ProcessRunner.run(
             executable: adbPath,
             arguments: ["devices"],
+            environment: adbEnvironment,
             timeout: 8
         ), devicesRes.succeeded else {
             return nil
@@ -79,6 +93,7 @@ public actor EmulatorController {
             if let nameRes = try? await ProcessRunner.run(
                 executable: adbPath,
                 arguments: ["-s", serial, "emu", "avd", "name"],
+                environment: adbEnvironment,
                 timeout: 5
             ), nameRes.succeeded {
                 let firstLine = nameRes.stdout
@@ -93,6 +108,7 @@ public actor EmulatorController {
                let propRes = try? await ProcessRunner.run(
                    executable: adbPath,
                    arguments: ["-s", serial, "shell", "getprop", "ro.boot.qemu.avd_name"],
+                   environment: adbEnvironment,
                    timeout: 5
                ), propRes.succeeded {
                 let propName = propRes.stdout.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -114,6 +130,7 @@ public actor EmulatorController {
         guard let res = try? await ProcessRunner.run(
             executable: adbPath,
             arguments: ["-s", serial, "get-state"],
+            environment: adbEnvironment,
             timeout: 5
         ) else {
             return false
@@ -178,12 +195,107 @@ public actor EmulatorController {
         let process = try ProcessRunner.start(
             executable: emulatorPath,
             arguments: arguments,
+            environment: adbEnvironment,
             onStdoutLine: onOutput,
             onStderrLine: onOutput
         )
         self.managedProcess = process
         self.activeSerial = serial
         self.isPaused = false
+    }
+
+    /// 判断是否是 ADB daemon 启动或端口 5037 冲突导致的瞬时/端口占用错误
+    public static func isADBDaemonStartupError(_ message: String) -> Bool {
+        let lower = message.lowercased()
+        return lower.contains("address already in use")
+            || lower.contains("adb server didn't ack")
+            || lower.contains("cannot connect to daemon")
+            || lower.contains("could not install *smartsocket* listener")
+    }
+
+    /// 分配一个当前可用的本地 TCP 端口作为独立 ADB server 备用端口
+    private static func allocateFreeTCPPort() -> Int? {
+        let fd = socket(AF_INET, SOCK_STREAM, 0)
+        guard fd >= 0 else { return nil }
+        defer { close(fd) }
+
+        var addr = sockaddr_in()
+        addr.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
+        addr.sin_family = sa_family_t(AF_INET)
+        addr.sin_port = in_port_t(0).bigEndian
+        addr.sin_addr = in_addr(s_addr: inet_addr("127.0.0.1"))
+
+        let bindRes = withUnsafePointer(to: &addr) { ptr in
+            ptr.withMemoryRebound(to: sockaddr.self, capacity: 1) { sockPtr in
+                bind(fd, sockPtr, socklen_t(MemoryLayout<sockaddr_in>.size))
+            }
+        }
+        guard bindRes == 0 else { return nil }
+
+        var boundAddr = sockaddr_in()
+        var len = socklen_t(MemoryLayout<sockaddr_in>.size)
+        let nameRes = withUnsafeMutablePointer(to: &boundAddr) { ptr in
+            ptr.withMemoryRebound(to: sockaddr.self, capacity: 1) { sockPtr in
+                getsockname(fd, sockPtr, &len)
+            }
+        }
+        guard nameRes == 0 else { return nil }
+        let port = Int(UInt16(bigEndian: boundAddr.sin_port))
+        return (1...65535).contains(port) ? port : nil
+    }
+
+    /// 确保 ADB daemon 可用；若默认 5037 端口卡死或被占用，尝试重启并在必要时切换到独立 ADB 端口
+    public func ensureADBServerReady(adbPath: String) async {
+        // 1. 先检查当前端口（默认 5037 或已切换的备用端口）是否可正常启动/响应
+        if let startRes = try? await ProcessRunner.run(
+            executable: adbPath,
+            arguments: ["start-server"],
+            environment: adbEnvironment,
+            timeout: 10
+        ), startRes.succeeded {
+            return
+        }
+
+        // 2. 再探测 `adb devices`（避免并发启动时 start-server 刚结束而实际已就绪）
+        if let devRes = try? await ProcessRunner.run(
+            executable: adbPath,
+            arguments: ["devices"],
+            environment: adbEnvironment,
+            timeout: 6
+        ), devRes.succeeded {
+            return
+        }
+
+        // 3. 尝试 kill-server 后重新拉起
+        RuntimeLog.warning(RuntimeLog.adb, "ADB daemon unresponsive on port \(adbServerPort ?? 5037), attempting kill-server + start-server")
+        _ = try? await ProcessRunner.run(
+            executable: adbPath,
+            arguments: ["kill-server"],
+            environment: adbEnvironment,
+            timeout: 5
+        )
+        try? await Task.sleep(for: .milliseconds(300))
+
+        if let retryRes = try? await ProcessRunner.run(
+            executable: adbPath,
+            arguments: ["start-server"],
+            environment: adbEnvironment,
+            timeout: 10
+        ), retryRes.succeeded {
+            return
+        }
+
+        // 4. 若 5037 仍被外部/僵尸进程死锁，切换到独立 ADB 端口以免阻塞整个启动流程
+        if let freePort = Self.allocateFreeTCPPort() {
+            self.adbServerPort = freePort
+            RuntimeLog.warning(RuntimeLog.adb, "Default ADB port 5037 unavailable; switching runtime session to isolated ANDROID_ADB_SERVER_PORT=\(freePort)")
+            _ = try? await ProcessRunner.run(
+                executable: adbPath,
+                arguments: ["start-server"],
+                environment: adbEnvironment,
+                timeout: 10
+            )
+        }
     }
 
     /// 启动无窗口 ARM64 Android 14 AVD（若同 AVD 已在运行则直接复用）并等待系统完全就绪
@@ -196,6 +308,8 @@ public actor EmulatorController {
         bootTimeout: TimeInterval = 120,
         onOutput: (@Sendable (String) -> Void)? = nil
     ) async throws -> StartOutcome {
+        await ensureADBServerReady(adbPath: adbPath)
+
         if let managedProcess, managedProcess.isRunning {
             let targetSerial = serial ?? activeSerial
             try await waitForBootCompleted(adbPath: adbPath, serial: targetSerial, timeout: bootTimeout)
@@ -256,17 +370,36 @@ public actor EmulatorController {
         timeout: TimeInterval = 60
     ) async throws {
         let args = Self.adbArguments(serial: serial ?? activeSerial, command: ["wait-for-device"])
-        let result = try await ProcessRunner.run(
-            executable: adbPath,
-            arguments: args,
-            timeout: timeout
-        )
-        guard result.succeeded else {
-            throw EmulatorError.commandFailed(
-                command: "adb wait-for-device",
-                message: result.stderr
+        let deadline = Date().addingTimeInterval(max(5, timeout))
+        var lastStderr = ""
+
+        for attempt in 1...3 {
+            let remaining = max(5, deadline.timeIntervalSinceNow)
+            let result = try await ProcessRunner.run(
+                executable: adbPath,
+                arguments: args,
+                environment: adbEnvironment,
+                timeout: remaining
             )
+            if result.succeeded {
+                return
+            }
+            lastStderr = result.stderr
+            if attempt < 3,
+               Self.isADBDaemonStartupError(result.stderr),
+               (managedProcess?.isRunning ?? true) {
+                RuntimeLog.warning(RuntimeLog.adb, "adb wait-for-device hit daemon error on attempt \(attempt), recovering ADB server...")
+                await ensureADBServerReady(adbPath: adbPath)
+                try? await Task.sleep(for: .milliseconds(500))
+                continue
+            }
+            break
         }
+
+        throw EmulatorError.commandFailed(
+            command: "adb wait-for-device",
+            message: lastStderr
+        )
     }
 
     /// 检查 Android 系统是否完成启动 (`sys.boot_completed == 1`)
@@ -278,6 +411,7 @@ public actor EmulatorController {
         let result = try await ProcessRunner.run(
             executable: adbPath,
             arguments: args,
+            environment: adbEnvironment,
             timeout: 10
         )
         guard result.succeeded else {
@@ -317,7 +451,7 @@ public actor EmulatorController {
     /// 宿主休眠前挂起模拟器虚拟 CPU (`adb emu avd pause`)
     public func pauseForSleep(adbPath: String, serial: String? = nil) async throws {
         let args = Self.adbArguments(serial: serial ?? activeSerial, command: ["emu", "avd", "pause"])
-        let result = try await ProcessRunner.run(executable: adbPath, arguments: args, timeout: 15)
+        let result = try await ProcessRunner.run(executable: adbPath, arguments: args, environment: adbEnvironment, timeout: 15)
         guard result.succeeded else {
             throw EmulatorError.commandFailed(command: "adb emu avd pause", message: result.stderr)
         }
@@ -328,7 +462,7 @@ public actor EmulatorController {
     /// 宿主唤醒后恢复模拟器运行 (`adb emu avd resume`)
     public func resumeFromWake(adbPath: String, serial: String? = nil) async throws {
         let args = Self.adbArguments(serial: serial ?? activeSerial, command: ["emu", "avd", "resume"])
-        let result = try await ProcessRunner.run(executable: adbPath, arguments: args, timeout: 15)
+        let result = try await ProcessRunner.run(executable: adbPath, arguments: args, environment: adbEnvironment, timeout: 15)
         guard result.succeeded else {
             throw EmulatorError.commandFailed(command: "adb emu avd resume", message: result.stderr)
         }
@@ -339,7 +473,7 @@ public actor EmulatorController {
     /// 保存 Quick Boot 快照
     public func saveSnapshot(adbPath: String, name: String, serial: String? = nil) async throws {
         let args = Self.adbArguments(serial: serial ?? activeSerial, command: ["emu", "avd", "snapshot", "save", name])
-        let result = try await ProcessRunner.run(executable: adbPath, arguments: args, timeout: 30)
+        let result = try await ProcessRunner.run(executable: adbPath, arguments: args, environment: adbEnvironment, timeout: 30)
         guard result.succeeded else {
             throw EmulatorError.commandFailed(command: "adb emu avd snapshot save \(name)", message: result.stderr)
         }
@@ -349,7 +483,7 @@ public actor EmulatorController {
     public func stop(adbPath: String? = nil, serial: String? = nil, gracePeriod: TimeInterval = 5.0) async {
         if let adbPath {
             let args = Self.adbArguments(serial: serial ?? activeSerial, command: ["emu", "kill"])
-            _ = try? await ProcessRunner.run(executable: adbPath, arguments: args, timeout: 5)
+            _ = try? await ProcessRunner.run(executable: adbPath, arguments: args, environment: adbEnvironment, timeout: 5)
         }
 
         if let managedProcess {
@@ -371,7 +505,7 @@ public actor EmulatorController {
             serial: serial ?? activeSerial,
             command: ["shell", "pm", "path", package]
         )
-        guard let result = try? await ProcessRunner.run(executable: adbPath, arguments: args, timeout: 8),
+        guard let result = try? await ProcessRunner.run(executable: adbPath, arguments: args, environment: adbEnvironment, timeout: 8),
               result.succeeded else {
             return false
         }
@@ -393,7 +527,7 @@ public actor EmulatorController {
                 serial: targetSerial,
                 command: ["shell", "dumpsys window displays && echo '---WINDOWS---' && dumpsys window windows"]
             )
-            if let result = try? await ProcessRunner.run(executable: adbPath, arguments: dumpArgs, timeout: 8),
+            if let result = try? await ProcessRunner.run(executable: adbPath, arguments: dumpArgs, environment: adbEnvironment, timeout: 8),
                result.succeeded,
                Self.isTargetPackageFocusedOrVisible(dumpsysOutput: result.stdout, package: package) {
                 return true
@@ -414,7 +548,7 @@ public actor EmulatorController {
             serial: targetSerial,
             command: ["shell", "dumpsys window displays && echo '---WINDOWS---' && dumpsys window windows"]
         )
-        guard let result = try? await ProcessRunner.run(executable: adbPath, arguments: dumpArgs, timeout: 8),
+        guard let result = try? await ProcessRunner.run(executable: adbPath, arguments: dumpArgs, environment: adbEnvironment, timeout: 8),
               result.succeeded else {
             return nil
         }
@@ -446,7 +580,7 @@ public actor EmulatorController {
             serial: targetSerial,
             command: ["shell", "wm", "density", String(clampedDPI), "-d", String(displayId)]
         )
-        let result = try await ProcessRunner.run(executable: adbPath, arguments: args, timeout: 8)
+        let result = try await ProcessRunner.run(executable: adbPath, arguments: args, environment: adbEnvironment, timeout: 8)
         guard result.succeeded else {
             throw EmulatorError.commandFailed(
                 command: "adb shell wm density \(clampedDPI) -d \(displayId)",
@@ -565,7 +699,7 @@ public actor EmulatorController {
         serial: String? = nil
     ) async -> Int? {
         let args = adbArguments(serial: serial, command: ["shell", "am", "stack", "list"])
-        guard let result = try? await ProcessRunner.run(executable: adbPath, arguments: args, timeout: 8),
+        guard let result = try? await ProcessRunner.run(executable: adbPath, arguments: args, environment: adbEnvironment, timeout: 8),
               result.succeeded else {
             return nil
         }
@@ -582,7 +716,7 @@ public actor EmulatorController {
         while Date() < deadline {
             if Task.isCancelled { return nil }
             let args = adbArguments(serial: serial, command: ["shell", "dumpsys", "display"])
-            if let result = try? await ProcessRunner.run(executable: adbPath, arguments: args, timeout: 6),
+            if let result = try? await ProcessRunner.run(executable: adbPath, arguments: args, environment: adbEnvironment, timeout: 6),
                result.succeeded,
                let dispId = parseLatestScrcpyDisplayId(dumpsysDisplayOutput: result.stdout) {
                 return dispId
@@ -605,7 +739,7 @@ public actor EmulatorController {
             serial: serial,
             command: ["shell", "am", "display", "move-stack", String(rootTaskId), String(displayId)]
         )
-        guard let result = try? await ProcessRunner.run(executable: adbPath, arguments: args, timeout: 8) else {
+        guard let result = try? await ProcessRunner.run(executable: adbPath, arguments: args, environment: adbEnvironment, timeout: 8) else {
             return false
         }
         return result.succeeded
@@ -628,7 +762,7 @@ public actor EmulatorController {
             serial: serial ?? activeSerial,
             command: inputCmd
         )
-        let result = try await ProcessRunner.run(executable: adbPath, arguments: args, timeout: 10)
+        let result = try await ProcessRunner.run(executable: adbPath, arguments: args, environment: adbEnvironment, timeout: 10)
         guard result.succeeded else {
             throw EmulatorError.commandFailed(
                 command: "adb \(inputCmd.joined(separator: " "))",
@@ -651,7 +785,7 @@ public actor EmulatorController {
             serial: targetSerial,
             command: ["shell", "dumpsys window displays && echo '---WINDOWS---' && dumpsys window windows"]
         )
-        let result = try await ProcessRunner.run(executable: adbPath, arguments: dumpArgs, timeout: 8)
+        let result = try await ProcessRunner.run(executable: adbPath, arguments: dumpArgs, environment: adbEnvironment, timeout: 8)
         guard result.succeeded else {
             RuntimeLog.info(RuntimeLog.adb, "Blocked Back keyevent: dumpsys failed (fail-closed)")
             return false

@@ -303,12 +303,14 @@ final class RuntimeViewModel: ObservableObject {
             navHUDController.show(client: nativeClient, viewModel: self)
 
             // 2. 启动 scrcpy-server（若存在保留任务则迁回新虚拟屏，否则全新拉起）并有界等待当前会话的首个可显示帧
+            let adbEnvironment = await emulatorController.adbEnvironment
             let launchOutcome = try await nativeClient.start(
                 adbPath: adbPath,
                 scrcpyServerPath: serverPath,
                 serverVersion: serverVersion,
                 config: config,
                 serial: activeSerial,
+                environment: adbEnvironment,
                 onLog: { [weak self] line in
                     Task { @MainActor [weak self] in
                         self?.appendLog("[scrcpy-server] \(line)")

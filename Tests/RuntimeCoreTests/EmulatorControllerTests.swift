@@ -274,4 +274,10 @@ final class EmulatorControllerTests: XCTestCase {
         """
         XCTAssertEqual(EmulatorController.parseLatestScrcpyDisplayId(dumpsysDisplayOutput: dumpsysDisplay), 3)
     }
+
+    func testIsADBDaemonStartupError() {
+        XCTAssertTrue(EmulatorController.isADBDaemonStartupError("ADB server didn't ACK\ncould not install *smartsocket* listener: Address already in use"))
+        XCTAssertTrue(EmulatorController.isADBDaemonStartupError("* failed to start daemon\nerror: cannot connect to daemon"))
+        XCTAssertFalse(EmulatorController.isADBDaemonStartupError("error: device 'emulator-5554' not found"))
+    }
 }
