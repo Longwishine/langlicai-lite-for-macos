@@ -1,21 +1,21 @@
 # 浪理财Lite · macOS (Android App Runtime)
 
 <p align="center">
-  <img src="Sources/LangLiCai/Resources/LiteWave.png" width="128" height="128" alt="浪理财Lite Logo" />
+  <img src="Sources/LangLiCaiApp/Resources/LiteWave.png" width="128" height="128" alt="浪理财Lite Logo" />
 </p>
 
 <p align="center">
-  <strong>基于 Apple Silicon Hypervisor.framework 的 macOS 14+ 原生级 Android 运行时外壳</strong>
+  <strong>基于 Apple Silicon Hypervisor.framework 与 scrcpy + VideoToolbox 的 macOS 14+ 原生级 Android 运行时外壳</strong>
   <br />
-  M4 零指令翻译 ｜ 2核 2GB 轻量无头沙箱 ｜ scrcpy + Metal 60fps 视窗 ｜ 100% 兼容 <code>.llpatch</code> 热升级 ｜ 无极自由缩放
+  ARM64 硬件虚拟化 ｜ 3核 3GB 轻量无头沙箱 ｜ 原生单窗口内嵌投屏 ｜ 共用宽高无极缩放 ｜ Mac 键盘 / 中文输入法 ｜ AI 日志诊断
 </p>
 
 <p align="center">
   <a href="https://github.com/Longwishine/langlicai-lite-for-macos/actions/workflows/macos.yml"><img src="https://github.com/Longwishine/langlicai-lite-for-macos/actions/workflows/macos.yml/badge.svg" alt="macOS checks" /></a>
-  <a href="https://github.com/Longwishine/langlicai-lite-for-macos/releases/latest"><img src="https://img.shields.io/github/v/release/Longwishine/langlicai-lite-for-macos?label=Release&color=3478F6" alt="Latest Release" /></a>
+  <a href="https://github.com/Longwishine/langlicai-lite-for-macos/releases/latest"><img src="https://img.shields.io/github/v/release/Longwishine/langlicai-lite-for-macos?include_prereleases&label=Release&color=3478F6" alt="Latest Release" /></a>
   <img src="https://img.shields.io/badge/Platform-macOS%2014.0%2B-blue" alt="macOS 14+" />
   <img src="https://img.shields.io/badge/Architecture-Apple%20Silicon%20(arm64)-success" alt="Apple Silicon arm64" />
-  <img src="https://img.shields.io/badge/Runtime-Android%2014%20%2B%20scrcpy-34C759" alt="Android 14 + scrcpy" />
+  <img src="https://img.shields.io/badge/Runtime-Android%2014%20%2B%20scrcpy%205.2-34C759" alt="Android 14 + scrcpy 5.2" />
   <img src="https://img.shields.io/badge/Swift-5.9%2B-orange" alt="Swift 5.9+" />
 </p>
 
@@ -25,9 +25,9 @@
 
 | 安装包 | 适用架构 | 运行环境 | 下载通道 |
 | --- | --- | --- | --- |
-| **`浪理财Lite-1.3.13-macOS.dmg`**<br />`LangLiCai-Lite-1.3.13-macOS.dmg` | Apple Silicon（M1 ~ M4） | macOS 14.0 (Sonoma) 及以上 | [**GitHub Releases 立即下载**](https://github.com/Longwishine/langlicai-lite-for-macos/releases/latest) |
+| **`浪理财Lite-*-macOS.dmg`**<br />`LangLiCai-Lite-*-macOS.dmg` | Apple Silicon（M1 ~ M4） | macOS 14.0 (Sonoma) 及以上 | [**GitHub Releases 立即下载**](https://github.com/Longwishine/langlicai-lite-for-macos/releases/latest) |
 
-> **安装提示**：双击打开 DMG 磁盘镜像，将 `浪理财Lite.app` 拖入 `/Applications`（应用程序目录）即可使用。首次启动时，若宿主尚未安装 Android SDK / `scrcpy`，应用内置环境自检面板会引导一键执行 `setup-runtime.sh` 完成环境初始化。
+> **安装提示**：双击打开 DMG 磁盘镜像，将 `浪理财Lite.app` 拖入 `/Applications`（应用程序目录）即可使用。首次启动时，若宿主尚未安装 Android SDK / `scrcpy`，应用内置环境自检面板会引导一键执行 `setup-runtime.sh` 完成依赖安装、AVD 创建与最新 APK 缓存。
 
 ---
 
@@ -37,12 +37,13 @@
 
 | 模块 | 能力概览 |
 | --- | --- |
-| **M4 硬件虚拟化零翻译** | 依托 Apple Silicon `Hypervisor.framework` 直接运行 ARM64 (`arm64-v8a`) Android 14 镜像，零二进制指令翻译损耗；`-gpu host` 直通 Apple GPU / Metal，配合 `scrcpy` + `VideoToolbox` 实现 60fps 流畅渲染。 |
-| **2核 / 2GB 轻量无头沙箱** | 采用 `-no-window -no-audio -cores 2 -memory 2048` 极简配置，彻底去除传统模拟器的冗余 Qt 窗体与高内存占用，支持 **Quick Boot 快照** 秒级唤醒与合盖休眠挂起。 |
-| **无极窗口自由调节** | 去除固定最大/最小尺寸死锁，支持鼠标拖拽窗口边缘**无极自由缩放**（最小 320×568，无上限）与 **9:16 比例锁定**一键切换，配合 `WindowAccessor` 自动记忆上次窗口宽高与位置。 |
-| **三种网络模式秒级切换** | 原生支持 **直连网络（NAT）**、**Clash / Mihomo 代理（`10.0.2.2:7890`）** 以及 **自定义受控代理（Host:Port）**，无需修改宿主机局域网绑定即可在沙箱内安全分流。 |
-| **双通道 `.llpatch` 热升级** | **通道 A**：启动自动执行 `appops set ... REQUEST_INSTALL_PACKAGES allow` 预授权，100% 兼容浪理财应用内 `.llpatch` 增量热更新。<br />**通道 B**：宿主直连 `langlicai-lite-releases` 检测 `latest.json`，一键静默覆盖安装（`adb install -r -d`），完整保留 SQLite 账本与登录态。 |
-| **极简冷灰 / 钛金属控制台** | 沿用浪理财 Lite 标志性的中性冷灰调色板（`LitePalette`），支持 macOS 深浅外观自适应；集成环境自检灯、一键截屏分享、Quick Boot 快照管理与 Apple Unified Logging (`RuntimeLog`) 实时诊断。 |
+| **Apple Silicon 硬件虚拟化** | 依托 `Hypervisor.framework` 直接运行 ARM64 (`arm64-v8a`) Android 14 镜像，零指令翻译损耗；`gfxstream` + Apple Metal / MoltenVK 硬件渲染加速，默认分配 3 核 / 3072 MB 无头沙箱，支持 Quick Boot 与休眠挂起。 |
+| **原生单窗口内嵌投屏** | `ScrcpyNativeClient` 直连 `scrcpy-server` 5.2 H.264 视频流与控制通道，通过 `VideoToolbox` + `AVSampleBufferDisplayLayer` 硬解渲染在单个原生 `NSWindow` 内，内置顶部 Toolbar 返回键、置顶与原生最小化/全屏。 |
+| **共用宽高 & 无极热缩放** | 窗口与虚拟屏共用一套宽高（pt），拖动边缘时冻结画面、松手后通过 `TYPE_RESIZE_DISPLAY(21)` 原位热生效并自动按 ≥2.5x Retina 同步高清像素；内置 **Fold6 未展开 / 展开** 双预设与自定义 PPI 热生效（`wm density`）。 |
+| **Mac 键盘与中文输入法** | `ScrcpyDisplayNSView` 完整实现 `NSTextInputClient` 与 `TYPE_INJECT_TEXT`，支持英文、macOS 中文输入法上屏、`Cmd+V` 粘贴以及退格、回车、Tab、Esc、方向键。 |
+| **高可靠 ADB 与原地恢复** | 采用 `adb forward tcp:0` 动态端口分配、默认 `5037` 端口冲突自动隔离兜底（`ANDROID_ADB_SERVER_PORT`），并在断流重连时通过 `am display move-stack` 将现有任务迁回新虚拟屏，保留当前页面。 |
+| **双通道 `.llpatch` 热升级** | 启动自动预授权 `REQUEST_INSTALL_PACKAGES` 兼容应用内 `.llpatch` 增量更新；同时支持宿主从 `langlicai-lite-releases` 一键静默覆盖安装或导入本地 APK，完整保留账本与登录态。 |
+| **AI 日志诊断 & 一键复制** | 控制台抽屉内置系统级日志流、一键「复制日志」以及可配置 Key 的 DeepSeek AI 诊断入口，结合上下文快速定位启动与运行异常。 |
 
 ---
 
@@ -55,27 +56,32 @@ langlicai-lite-for-macos/
 ├── Sources/
 │   ├── RuntimeCore/                # Android App Runtime 核心引擎 (Swift Package Library)
 │   │   ├── RuntimeConfig.swift         # VMProfile / DisplayProfile / NetworkMode / WindowGeometry / HotUpdatePolicy
+│   │   ├── RuntimeSessionState.swift   # 沙箱存活与投屏连接解耦状态机
 │   │   ├── ToolchainLocator.swift      # ARM64 / Hypervisor / ADB / Emulator / scrcpy / AVD 自动探测
-│   │   ├── ProcessRunner.swift         # 异步子进程执行器、实时日志流与优雅终止
-│   │   ├── EmulatorController.swift    # 无头 AVD 启停、Quick Boot 快照与休眠唤醒
+│   │   ├── ProcessRunner.swift         # 异步子进程执行器、非阻塞管道排空与优雅终止
+│   │   ├── EmulatorController.swift    # 无头 AVD 启停、ADB 端口隔离兜底、显示密度与任务栈迁移
+│   │   ├── ScrcpyNativeClient.swift    # scrcpy 5.2 二进制协议客户端、动态端口与 H.264 硬解流
+│   │   ├── ScrcpyController.swift      # scrcpy 外部启动参数与自适应尺寸辅助
 │   │   ├── HotUpdateEngine.swift       # 应用内 .llpatch 预授权与宿主静默覆盖升级
-│   │   ├── ScrcpyController.swift      # 动态虚拟显示 (--new-display) 与 60fps 投屏控制
+│   │   ├── RuntimeAIDiagnostician.swift# DeepSeek AI 运行日志诊断客户端
 │   │   └── RuntimeDiagnostics.swift    # Apple Unified Logging (RuntimeLog)
 │   └── LangLiCaiApp/               # macOS SwiftUI / AppKit 外壳
-│       ├── LangLiCaiRuntimeApp.swift   # @main 入口、无极窗口管理与 WindowAccessor
-│       ├── RuntimeViewModel.swift      # @MainActor 沙箱生命周期、网络模式、热升级与窗口状态管理
-│       └── ContentView.swift           # 中性冷灰控制台、StageView 运行舞台与 ToolchainCheckView 自检面板
+│       ├── LangLiCaiRuntimeApp.swift   # @main 入口与菜单命令
+│       ├── RuntimeViewModel.swift      # @MainActor 沙箱生命周期、热升级、尺寸同步与日志管理
+│       ├── SandboxNavHUD.swift         # 原生单窗口控制器、VideoToolbox 渲染、触控/键盘/IME 转发
+│       ├── ContentView.swift           # 中性冷灰控制台、自检面板、AI 诊断与日志抽屉
+│       └── Resources/                  # 应用图标与品牌资源 (LiteWave.png)
 ├── Tests/
 │   └── RuntimeCoreTests/           # RuntimeCore 单元测试套件
 ├── scripts/
-│   ├── setup-runtime.sh            # 一键探测/安装 Homebrew 依赖、创建 LangLiCaiRuntime AVD 与拉取最新 APK
+│   ├── setup-runtime.sh            # 一键探测/安装 SDK 与依赖、创建 LangLiCaiRuntime AVD 与拉取最新 APK
 │   ├── launch-runtime.sh           # CLI 一键验证启动脚本 (--direct / --clash / --size)
 │   └── package-dmg.sh              # 构建 LangLiCai.app 并封装 DMG 与 .sha256
 ├── docs/
 │   ├── runtime-architecture.md     # Android App Runtime for macOS 完整架构设计文档
 │   └── android-parity.md           # 历史原生移植对照记录
 ├── .github/workflows/
-│   ├── macos.yml                   # CI 编译与单元测试
+│   ├── macos.yml                   # CI 编译、单元测试与候选 DMG 构建
 │   └── release.yml                 # 自动化打包并发布 GitHub Release
 └── Package.swift                   # Swift Package Manager 工程清单
 ```
@@ -88,29 +94,24 @@ langlicai-lite-for-macos/
 ```bash
 ./scripts/setup-runtime.sh --auto-install
 ```
-脚本将自动检查 Apple Silicon 环境、`adb`、`emulator`、`scrcpy`，创建 2核/2GB 的 `LangLiCaiRuntime` (Android 14 ARM64) 虚拟设备，并缓存官方最新 APK。
+脚本将自动检查 Apple Silicon 环境、`adb`、`emulator`、`scrcpy` 与 `cmdline-tools;latest`，创建 `3 cores / 3072 MB` 的 `LangLiCaiRuntime` (Android 14 ARM64) 虚拟设备，并缓存官方最新 APK。
 
 ### 2. CLI 一键启动验证
 ```bash
-# 直连模式启动，默认无极尺寸
+# 直连模式启动
 ./scripts/launch-runtime.sh --direct
 
 # 启用宿主机 Clash 代理 (默认 7890) 并指定初始窗口尺寸
 ./scripts/launch-runtime.sh --clash 7890 --size 450x800
 ```
 
-### 3. 运行单元测试与构建应用
+### 3. 运行单元测试与启动应用
 ```bash
 swift test
 swift run LangLiCai
 ```
 
-### 4. 查看系统级诊断日志
-```bash
-log stream --predicate 'subsystem == "com.longwishine.langlicai.runtime"'
-```
-
-### 5. 打包 DMG 镜像
+### 4. 打包 DMG 镜像
 ```bash
 ./scripts/package-dmg.sh
 ```
