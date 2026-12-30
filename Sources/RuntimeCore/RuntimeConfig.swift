@@ -53,8 +53,19 @@ public struct RuntimeConfig: Codable, Sendable, Equatable {
         self.targetPackage = try container.decodeIfPresent(String.self, forKey: .targetPackage) ?? "com.langlicai.portfolio"
         self.targetActivity = try container.decodeIfPresent(String.self, forKey: .targetActivity) ?? "com.langlicai.portfolio.MainActivity"
         self.appName = try container.decodeIfPresent(String.self, forKey: .appName) ?? "浪理财Lite"
-        self.vm = try container.decodeIfPresent(VMProfile.self, forKey: .vm) ?? VMProfile()
-        self.display = try container.decodeIfPresent(DisplayProfile.self, forKey: .display) ?? DisplayProfile()
+        var decodedVM = try container.decodeIfPresent(VMProfile.self, forKey: .vm) ?? VMProfile()
+        if decodedVM.cores < 4 {
+            decodedVM.cores = 4
+        }
+        if decodedVM.memoryMB < 4096 {
+            decodedVM.memoryMB = 4096
+        }
+        self.vm = decodedVM
+        var decodedDisplay = try container.decodeIfPresent(DisplayProfile.self, forKey: .display) ?? DisplayProfile()
+        if decodedDisplay.maxFps < 60 {
+            decodedDisplay.maxFps = 60
+        }
+        self.display = decodedDisplay
         self.network = try container.decodeIfPresent(NetworkMode.self, forKey: .network) ?? .direct
         self.hotUpdate = try container.decodeIfPresent(HotUpdatePolicy.self, forKey: .hotUpdate) ?? HotUpdatePolicy()
     }
@@ -65,9 +76,9 @@ public struct RuntimeConfig: Codable, Sendable, Equatable {
 public struct VMProfile: Codable, Sendable, Equatable {
     /// AVD 虚拟机标识名称
     public var avdName: String
-    /// 分配给虚拟机的 CPU 核心数 (推荐 3 核，流畅运行热力图与图表)
+    /// 分配给虚拟机的 CPU 核心数 (推荐 4 核，流畅运行热力图、图表与视频编码)
     public var cores: Int
-    /// 分配给虚拟机的内存大小 (MB，推荐 3072 MB)
+    /// 分配给虚拟机的内存大小 (MB，推荐 4096 MB)
     public var memoryMB: Int
     /// GPU 加速模式 (host: 直通主机 GPU，硬件加速)
     public var gpuMode: String
@@ -78,8 +89,8 @@ public struct VMProfile: Codable, Sendable, Equatable {
 
     public init(
         avdName: String = "LangLiCaiRuntime",
-        cores: Int = 3,
-        memoryMB: Int = 3072,
+        cores: Int = 4,
+        memoryMB: Int = 4096,
         gpuMode: String = "host",
         headless: Bool = true,
         snapshotName: String? = "QuickBoot"
@@ -204,7 +215,7 @@ public struct DisplayProfile: Codable, Sendable, Equatable {
         width: Int = 1600,
         height: Int = 1200,
         dpi: Int = 300,
-        maxFps: Int = 30,
+        maxFps: Int = 60,
         videoBitRate: String = "8M",
         noAudio: Bool = true,
         alwaysOnTop: Bool = false,

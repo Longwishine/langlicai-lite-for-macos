@@ -479,16 +479,16 @@ final class RuntimeViewModel: ObservableObject {
     static func unifiedDisplayPixels(
         windowWidth: Double,
         windowHeight: Double,
-        backingScale: Double = 2.5
+        backingScale: Double = 2.0
     ) -> (width: Int, height: Int) {
-        let scale = max(2.5, backingScale)
+        let scale = max(2.0, min(2.0, backingScale))
         let rawPxW = Int((windowWidth * scale).rounded())
         let rawPxH = Int((windowHeight * scale).rounded())
         return ScrcpyNativeClient.normalizedDisplaySize(
             width: rawPxW,
             height: rawPxH,
             minShortSide: 640,
-            maxLongSide: 2880
+            maxLongSide: 1920
         )
     }
 

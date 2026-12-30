@@ -12,8 +12,8 @@ final class EmulatorControllerTests: XCTestCase {
             "-no-window",
             "-no-audio",
             "-gpu", "host",
-            "-cores", "3",
-            "-memory", "3072",
+            "-cores", "4",
+            "-memory", "4096",
             "-no-boot-anim",
             "-snapshot", "QuickBoot"
         ])

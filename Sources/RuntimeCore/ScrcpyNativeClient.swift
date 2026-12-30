@@ -1169,7 +1169,11 @@ public final class ScrcpyNativeClient: @unchecked Sendable {
             sampleSizeArray: &sampleSize,
             sampleBufferOut: &sampleBuffer
         )
-        guard status == noErr else { return nil }
+        guard status == noErr, let sampleBuffer else { return nil }
+        if let attachments = CMSampleBufferGetSampleAttachmentsArray(sampleBuffer, createIfNecessary: true) as? [NSMutableDictionary],
+           let dict = attachments.first {
+            dict[kCMSampleAttachmentKey_DisplayImmediately as NSString] = kCFBooleanTrue
+        }
         return sampleBuffer
     }
 
