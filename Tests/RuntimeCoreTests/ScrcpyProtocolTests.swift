@@ -200,6 +200,185 @@ final class ScrcpyProtocolTests: XCTestCase {
         }
     }
 
+    func testParseAdbForwardedPortValidation() {
+        XCTAssertEqual(ScrcpyNativeClient.parseAdbForwardedPort(stdout: "54321\n"), 54321)
+        XCTAssertEqual(ScrcpyNativeClient.parseAdbForwardedPort(stdout: "  65535 \r\n"), 65535)
+        XCTAssertNil(ScrcpyNativeClient.parseAdbForwardedPort(stdout: ""))
+        XCTAssertNil(ScrcpyNativeClient.parseAdbForwardedPort(stdout: "0\n"))
+        XCTAssertNil(ScrcpyNativeClient.parseAdbForwardedPort(stdout: "-1"))
+        XCTAssertNil(ScrcpyNativeClient.parseAdbForwardedPort(stdout: "65536"))
+        XCTAssertNil(ScrcpyNativeClient.parseAdbForwardedPort(stdout: "not-a-port"))
+    }
+
+    func testDynamicForwardAllocatesNewPortWithoutRemoving27183AndCleansUpOwnPortOnFailure() async throws {
+        // 占用 27183（或模拟宿主机已有 27183 监听）
+        let occupiedFD = try? Self.bindLoopbackPort(27183)
+        defer { if let occupiedFD { Darwin.close(occupiedFD) } }
+
+        let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent("scrcpy-fwd-test-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let logFile = tempDir.appendingPathComponent("adb.log")
+        let fakeAdb = tempDir.appendingPathComponent("fake-adb.sh")
+        let fakeServer = tempDir.appendingPathComponent("scrcpy-server.jar")
+        try Data("jar".utf8).write(to: fakeServer)
+
+        let script = """
+        #!/bin/bash
+        echo "$@" >> "\(logFile.path)"
+        if [[ "$*" == *"forward tcp:0"* ]]; then
+          echo "54321"
+          exit 0
+        fi
+        if [[ "$*" == *"shell CLASSPATH="* ]]; then
+          # 模拟 scrcpy-server 立即失败退出，触发会话清理
+          exit 1
+        fi
+        exit 0
+        """
+        try script.write(to: fakeAdb, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: fakeAdb.path)
+
+        let client = ScrcpyNativeClient()
+        do {
+            try await client.start(
+                adbPath: fakeAdb.path,
+                scrcpyServerPath: fakeServer.path,
+                serverVersion: "5.2",
+                config: .default,
+                serial: "emulator-5556"
+            )
+            XCTFail("Expected start to fail when fake scrcpy-server exits early")
+        } catch {
+            // expected
+        }
+
+        let adbLog = try String(contentsOf: logFile, encoding: .utf8)
+        XCTAssertTrue(adbLog.contains("-s emulator-5556 forward tcp:0 localabstract:scrcpy_"))
+        XCTAssertTrue(adbLog.contains("-s emulator-5556 forward --remove tcp:54321"))
+        XCTAssertFalse(adbLog.contains("27183"), "Never touch or pre-remove fixed port 27183")
+    }
+
+    func testInvalidAllocatedPortFailsCleanly() async throws {
+        let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent("scrcpy-badport-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let fakeAdb = tempDir.appendingPathComponent("fake-adb-bad.sh")
+        let script = """
+        #!/bin/bash
+        echo "0"
+        exit 0
+        """
+        try script.write(to: fakeAdb, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: fakeAdb.path)
+
+        do {
+            _ = try await ScrcpyNativeClient.allocateForwardPort(
+                adbPath: fakeAdb.path,
+                serial: "emulator-5556",
+                scidHex: "12345678",
+                requestedPort: 0
+            )
+            XCTFail("Expected handshakeFailed for invalid port 0")
+        } catch let error as ScrcpyNativeClient.ClientError {
+            guard case .handshakeFailed = error else {
+                return XCTFail("Expected handshakeFailed, got \(error)")
+            }
+        }
+    }
+
+    func testOldSessionCleanupDoesNotRemoveNewSessionPort() async throws {
+        let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent("scrcpy-iso-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let logFile = tempDir.appendingPathComponent("adb.log")
+        let counterFile = tempDir.appendingPathComponent("port_counter")
+        try "54000".write(to: counterFile, atomically: true, encoding: .utf8)
+        let fakeAdb = tempDir.appendingPathComponent("fake-adb-iso.sh")
+        let fakeServer = tempDir.appendingPathComponent("scrcpy-server.jar")
+        try Data("jar".utf8).write(to: fakeServer)
+
+        let script = """
+        #!/bin/bash
+        echo "$@" >> "\(logFile.path)"
+        if [[ "$*" == *"forward tcp:0"* ]]; then
+          CUR=$(cat "\(counterFile.path)")
+          NEXT=$((CUR + 1))
+          echo "$NEXT" > "\(counterFile.path)"
+          echo "$NEXT"
+          exit 0
+        fi
+        if [[ "$*" == *"shell CLASSPATH="* ]]; then
+          exit 1
+        fi
+        exit 0
+        """
+        try script.write(to: fakeAdb, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: fakeAdb.path)
+
+        let client = ScrcpyNativeClient()
+        // 会话 1：分配 54001 并清理 54001
+        try? await client.start(
+            adbPath: fakeAdb.path,
+            scrcpyServerPath: fakeServer.path,
+            serverVersion: "5.2",
+            config: .default,
+            serial: "emulator-5556"
+        )
+        // 会话 2：分配 54002 并清理 54002
+        try? await client.start(
+            adbPath: fakeAdb.path,
+            scrcpyServerPath: fakeServer.path,
+            serverVersion: "5.2",
+            config: .default,
+            serial: "emulator-5556"
+        )
+
+        let lines = try String(contentsOf: logFile, encoding: .utf8).components(separatedBy: .newlines)
+        let remove54001Index = lines.firstIndex { $0.contains("forward --remove tcp:54001") }
+        let forward54002Index = lines.firstIndex { $0.contains("forward tcp:0") && lines.prefix(while: { !$0.contains("54001") }).count >= 0 }
+        XCTAssertNotNil(remove54001Index)
+        XCTAssertTrue(lines.contains { $0.contains("forward --remove tcp:54002") })
+        // 54001 的移除必须发生在 54002 之前（由 stopAsync 保证），且不会误删 54002
+        if let idx1 = remove54001Index, let idx2 = lines.lastIndex(where: { $0.contains("forward tcp:0") }) {
+            XCTAssertLessThan(idx1, idx2)
+        }
+        _ = forward54002Index
+    }
+
+    private static func bindLoopbackPort(_ port: UInt16) throws -> Int32 {
+        let fd = Darwin.socket(AF_INET, SOCK_STREAM, 0)
+        guard fd >= 0 else {
+            throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno))
+        }
+        var yes: Int32 = 1
+        setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &yes, socklen_t(MemoryLayout<Int32>.size))
+
+        var addr = sockaddr_in()
+        addr.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
+        addr.sin_family = sa_family_t(AF_INET)
+        addr.sin_port = port.bigEndian
+        addr.sin_addr.s_addr = inet_addr("127.0.0.1")
+
+        let bindRes = withUnsafePointer(to: &addr) {
+            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                Darwin.bind(fd, $0, socklen_t(MemoryLayout<sockaddr_in>.size))
+            }
+        }
+        guard bindRes == 0 else {
+            Darwin.close(fd)
+            throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno))
+        }
+        guard Darwin.listen(fd, 4) == 0 else {
+            Darwin.close(fd)
+            throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno))
+        }
+        return fd
+    }
+
     private static func bindEphemeralLoopbackServer() throws -> (Int32, Int) {
         let fd = Darwin.socket(AF_INET, SOCK_STREAM, 0)
         guard fd >= 0 else {

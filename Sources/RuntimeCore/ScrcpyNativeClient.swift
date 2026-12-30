@@ -246,6 +246,43 @@ public final class ScrcpyNativeClient: @unchecked Sendable {
         withStateLock { currentPhase }
     }
 
+    /// 解析 `adb forward tcp:0 ...` 返回的真实本地监听端口（必须在 1...65535 范围内）
+    public static func parseAdbForwardedPort(stdout: String) -> Int? {
+        let firstLine = stdout
+            .components(separatedBy: .newlines)
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .first { !$0.isEmpty } ?? ""
+        guard let port = Int(firstLine), (1...65535).contains(port) else {
+            return nil
+        }
+        return port
+    }
+
+    /// 为本会话向 ADB 申请动态本地端口（`tcp:0`），绝不预删或抢占固定端口
+    public static func allocateForwardPort(
+        adbPath: String,
+        serial: String?,
+        scidHex: String,
+        requestedPort: Int = 0
+    ) async throws -> Int {
+        let forwardArgs = EmulatorController.adbArguments(
+            serial: serial,
+            command: ["forward", "tcp:\(requestedPort)", "localabstract:scrcpy_\(scidHex)"]
+        )
+        let fwdRes = try await ProcessRunner.run(executable: adbPath, arguments: forwardArgs, timeout: 10)
+        guard fwdRes.succeeded else {
+            throw ClientError.handshakeFailed("建立 adb forward 失败: \(fwdRes.stderr)")
+        }
+        if requestedPort == 0 {
+            guard let parsed = parseAdbForwardedPort(stdout: fwdRes.stdout) else {
+                let raw = fwdRes.stdout.trimmingCharacters(in: .whitespacesAndNewlines)
+                throw ClientError.handshakeFailed("adb forward tcp:0 返回非法本地端口: \(raw.isEmpty ? "<empty>" : raw)")
+            }
+            return parsed
+        }
+        return parseAdbForwardedPort(stdout: fwdRes.stdout) ?? requestedPort
+    }
+
     /// 启动 scrcpy-server 并建立原生视频流与控制流连接
     public func start(
         adbPath: String,
@@ -253,7 +290,7 @@ public final class ScrcpyNativeClient: @unchecked Sendable {
         serverVersion: String,
         config: RuntimeConfig,
         serial: String? = nil,
-        port: Int = 27183,
+        port: Int = 0,
         onLog: (@Sendable (String) -> Void)? = nil
     ) async throws {
         await stopAsync()
@@ -278,25 +315,20 @@ public final class ScrcpyNativeClient: @unchecked Sendable {
             throw ClientError.handshakeFailed("推送 scrcpy-server 失败: \(pushRes.stderr)")
         }
 
-        // 2. 配置 ADB TCP 端口转发（先清理残留转发再建立本会话转发）
-        let cleanupArgs = EmulatorController.adbArguments(
-            serial: serial,
-            command: ["forward", "--remove", "tcp:\(port)"]
-        )
-        _ = try? await ProcessRunner.run(executable: adbPath, arguments: cleanupArgs, timeout: 3)
-
+        // 2. 向 ADB 申请本会话专属本地转发端口（默认 tcp:0 动态分配，绝不预删其他会话端口）
         let scid = UInt32.random(in: 0x1000_0000...0x7FFF_FFFF)
         let scidHex = String(format: "%08x", scid)
-        let forwardArgs = EmulatorController.adbArguments(
+        let allocatedPort = try await Self.allocateForwardPort(
+            adbPath: adbPath,
             serial: serial,
-            command: ["forward", "tcp:\(port)", "localabstract:scrcpy_\(scidHex)"]
+            scidHex: scidHex,
+            requestedPort: port
         )
-        let fwdRes = try await ProcessRunner.run(executable: adbPath, arguments: forwardArgs, timeout: 10)
-        guard isSessionActive(generation) else { throw CancellationError() }
-        guard fwdRes.succeeded else {
-            throw ClientError.handshakeFailed("建立 adb forward 失败: \(fwdRes.stderr)")
+        guard isSessionActive(generation) else {
+            await Self.removeForwardPort(adbPath: adbPath, serial: serial, port: allocatedPort)
+            throw CancellationError()
         }
-        setActiveForwardPort(port, generation: generation)
+        setActiveForwardPort(allocatedPort, generation: generation)
 
         // 3. 启动 scrcpy-server（开启 send_dummy_byte=true 以确认服务端真实监听）
         let bitRate = parseBitRate(config.display.videoBitRate)
@@ -320,29 +352,29 @@ public final class ScrcpyNativeClient: @unchecked Sendable {
         ].joined(separator: " ")
 
         let shellArgs = EmulatorController.adbArguments(serial: serial, command: ["shell", serverCmd])
-        RuntimeLog.info(RuntimeLog.scrcpy, "Starting scrcpy-server (gen=\(generation)): \(serverCmd)")
+        RuntimeLog.info(RuntimeLog.scrcpy, "Starting scrcpy-server (gen=\(generation), port=\(allocatedPort)): \(serverCmd)")
 
         let serverOutputBuffer = LockedLineBuffer()
-        let process = try ProcessRunner.start(
-            executable: adbPath,
-            arguments: shellArgs,
-            onStdoutLine: { [weak self] line in
-                serverOutputBuffer.append(line)
-                guard let self, self.isSessionActive(generation) else { return }
-                onLog?(line)
-            },
-            onStderrLine: { [weak self] line in
-                serverOutputBuffer.append(line)
-                guard let self, self.isSessionActive(generation) else { return }
-                onLog?(line)
-            }
-        )
-        setServerProcess(process, generation: generation)
-
-        // 4. 在明确时限内连接视频与控制 Socket，并等待消费 1 字节 dummy byte 握手确认
         do {
+            let process = try ProcessRunner.start(
+                executable: adbPath,
+                arguments: shellArgs,
+                onStdoutLine: { [weak self] line in
+                    serverOutputBuffer.append(line)
+                    guard let self, self.isSessionActive(generation) else { return }
+                    onLog?(line)
+                },
+                onStderrLine: { [weak self] line in
+                    serverOutputBuffer.append(line)
+                    guard let self, self.isSessionActive(generation) else { return }
+                    onLog?(line)
+                }
+            )
+            setServerProcess(process, generation: generation)
+
+            // 4. 在明确时限内连接视频与控制 Socket，并等待消费 1 字节 dummy byte 握手确认
             let (vfd, cfd) = try await Self.establishForwardDualSockets(
-                port: port,
+                port: allocatedPort,
                 timeout: 12.0,
                 retryInterval: 0.08,
                 isCancelled: { [weak self] in
@@ -530,6 +562,7 @@ public final class ScrcpyNativeClient: @unchecked Sendable {
     private func setActiveForwardPort(_ port: Int, generation: UInt64) {
         withStateLock {
             guard sessionGeneration == generation, !isStopped else { return }
+            localPort = port
             activeForwardPort = port
         }
     }
@@ -657,13 +690,18 @@ public final class ScrcpyNativeClient: @unchecked Sendable {
         if let proc = res.process {
             await proc.terminateGracefully(gracePeriod: 1.0)
         }
-        if let adb = res.adbPath, let port = res.forwardPort {
-            let args = EmulatorController.adbArguments(
-                serial: res.serial,
-                command: ["forward", "--remove", "tcp:\(port)"]
-            )
-            _ = try? await ProcessRunner.run(executable: adb, arguments: args, timeout: 3)
+        if let adb = res.adbPath, let port = res.forwardPort, port > 0 {
+            await removeForwardPort(adbPath: adb, serial: res.serial, port: port)
         }
+    }
+
+    private static func removeForwardPort(adbPath: String, serial: String?, port: Int) async {
+        guard port > 0 else { return }
+        let args = EmulatorController.adbArguments(
+            serial: serial,
+            command: ["forward", "--remove", "tcp:\(port)"]
+        )
+        _ = try? await ProcessRunner.run(executable: adbPath, arguments: args, timeout: 3)
     }
 
     // MARK: - 私有 Socket & H.264 解码
