@@ -799,16 +799,31 @@ private struct QuickBootControlBar: View {
 private struct ConsoleDrawerView: View {
     @ObservedObject var viewModel: RuntimeViewModel
     let palette: RuntimePalette
+    @State private var copiedLogs = false
 
     var body: some View {
         VStack(spacing: 0) {
-            HStack(spacing: 8) {
+            HStack(spacing: 10) {
                 Text("运行时诊断日志")
                     .font(.system(size: 11.5, weight: .semibold))
                 Text("subsystem: com.longwishine.langlicai.runtime")
                     .font(.system(size: 10.5, design: .monospaced))
                     .foregroundStyle(palette.muted)
                 Spacer()
+                Button {
+                    viewModel.copyLogs()
+                    copiedLogs = true
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
+                        copiedLogs = false
+                    }
+                } label: {
+                    Label(copiedLogs ? "已复制" : "复制日志", systemImage: copiedLogs ? "checkmark" : "doc.on.doc")
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(copiedLogs ? palette.ready : palette.accent)
+                }
+                .buttonStyle(.plain)
+                .disabled(viewModel.consoleLogs.isEmpty)
+
                 Button("打开系统控制台") {
                     viewModel.openConsoleApp()
                 }

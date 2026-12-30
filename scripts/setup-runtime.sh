@@ -288,38 +288,38 @@ if [[ "${AVD_EXISTS}" -eq 0 ]]; then
         fi
     fi
 
-    # Homebrew 的 android-commandlinetools 默认位于 /opt/homebrew/share/android-commandlinetools，
-    # 若直接运行它，avdmanager 可能只扫描 Homebrew 目录而忽略 ~/Library/Android/sdk 中的系统镜像。
-    # 将其软链到 ${ANDROID_SDK_ROOT}/cmdline-tools/latest 并从该路径调用可确保识别正确的 SDK 根目录。
-    AVDMANAGER_BIN="$(command -v avdmanager)"
-    if [[ ! -x "${ANDROID_SDK_ROOT}/cmdline-tools/latest/bin/avdmanager" ]]; then
-        BREW_CMDLINE_LATEST=""
-        if command -v brew >/dev/null 2>&1; then
-            BP="$(brew --prefix 2>/dev/null || true)"
-            if [[ -n "${BP}" && -d "${BP}/share/android-commandlinetools/cmdline-tools/latest" ]]; then
-                BREW_CMDLINE_LATEST="${BP}/share/android-commandlinetools/cmdline-tools/latest"
-            fi
-        fi
-        if [[ -z "${BREW_CMDLINE_LATEST}" && -d "/opt/homebrew/share/android-commandlinetools/cmdline-tools/latest" ]]; then
-            BREW_CMDLINE_LATEST="/opt/homebrew/share/android-commandlinetools/cmdline-tools/latest"
-        fi
-        if [[ -n "${BREW_CMDLINE_LATEST}" ]]; then
-            mkdir -p "${ANDROID_SDK_ROOT}/cmdline-tools"
-            ln -sfn "${BREW_CMDLINE_LATEST}" "${ANDROID_SDK_ROOT}/cmdline-tools/latest"
-        fi
+    # 确保 ${ANDROID_SDK_ROOT}/cmdline-tools/latest 为真实目录而非指向 Homebrew 的软链
+    if [[ -L "${ANDROID_SDK_ROOT}/cmdline-tools/latest" ]]; then
+        rm -f "${ANDROID_SDK_ROOT}/cmdline-tools/latest"
     fi
+    if [[ ! -x "${ANDROID_SDK_ROOT}/cmdline-tools/latest/bin/avdmanager" && "${AUTO_INSTALL}" -eq 1 ]]; then
+        log_info "正在将 cmdline-tools;latest 安装到 ${ANDROID_SDK_ROOT}..."
+        yes | sdkmanager ${SDKMANAGER_PROXY_ARGS[@]+"${SDKMANAGER_PROXY_ARGS[@]}"} --sdk_root="${ANDROID_SDK_ROOT}" --licenses >/dev/null 2>&1 || true
+        sdkmanager ${SDKMANAGER_PROXY_ARGS[@]+"${SDKMANAGER_PROXY_ARGS[@]}"} --sdk_root="${ANDROID_SDK_ROOT}" "cmdline-tools;latest"
+        refresh_path
+    fi
+
+    AVDMANAGER_BIN="$(command -v avdmanager)"
     if [[ -x "${ANDROID_SDK_ROOT}/cmdline-tools/latest/bin/avdmanager" ]]; then
         AVDMANAGER_BIN="${ANDROID_SDK_ROOT}/cmdline-tools/latest/bin/avdmanager"
     fi
 
-    log_info "正在创建 AVD: ${AVD_NAME} (SDK=${ANDROID_SDK_ROOT})..."
-    echo "no" | AVDMANAGER_OPTS="-Dcom.android.sdkmanager.toolsdir=${ANDROID_SDK_ROOT}/cmdline-tools/latest" \
+    log_info "已安装 SDK 组件 (${ANDROID_SDK_ROOT}):"
+    sdkmanager ${SDKMANAGER_PROXY_ARGS[@]+"${SDKMANAGER_PROXY_ARGS[@]}"} --sdk_root="${ANDROID_SDK_ROOT}" --list_installed 2>&1 | grep -E "emulator|system-images|cmdline-tools|platform-tools" || true
+
+    log_info "正在创建 AVD: ${AVD_NAME} (AVDMANAGER=${AVDMANAGER_BIN})..."
+    if ! echo "no" | AVDMANAGER_OPTS="-Dcom.android.sdkmanager.toolsdir=${ANDROID_SDK_ROOT}/cmdline-tools/latest" \
         ANDROID_SDK_ROOT="${ANDROID_SDK_ROOT}" \
         ANDROID_HOME="${ANDROID_SDK_ROOT}" \
         "${AVDMANAGER_BIN}" create avd \
         -n "${AVD_NAME}" \
         -k "${SYSTEM_IMAGE}" \
-        --force
+        --force; then
+        log_err "avdmanager 创建失败，当前 system-images/android-34 目录内容:"
+        ls -la "${ANDROID_SDK_ROOT}/system-images/android-34" 2>&1 || true
+        ls -la "${SYS_IMG_DIR}" 2>&1 || true
+        exit 1
+    fi
     log_ok "已创建 AVD: ${AVD_NAME}"
 else
     log_ok "AVD ${AVD_NAME} 已存在"

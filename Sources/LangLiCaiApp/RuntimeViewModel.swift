@@ -970,6 +970,12 @@ final class RuntimeViewModel: ObservableObject {
         NSWorkspace.shared.open(consoleURL)
     }
 
+    func copyLogs() {
+        let content = consoleLogs.joined(separator: "\n")
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(content, forType: .string)
+    }
+
     func clearLogs() {
         consoleLogs.removeAll()
     }
