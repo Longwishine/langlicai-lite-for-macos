@@ -269,13 +269,13 @@ AVD_DIR="${HOME}/.android/avd/${AVD_NAME}.avd"
 AVD_EXISTS=0
 if emulator -list-avds 2>/dev/null | grep -qx "${AVD_NAME}"; then
     AVD_EXISTS=1
-elif [[ -d "${AVD_DIR}" ]]; then
+elif [[ -d "${AVD_DIR}" && -f "${HOME}/.android/avd/${AVD_NAME}.ini" ]]; then
     AVD_EXISTS=1
 fi
 
 if [[ "${AVD_EXISTS}" -eq 0 ]]; then
     SYS_IMG_DIR="${ANDROID_SDK_ROOT}/system-images/android-34/google_apis/arm64-v8a"
-    if [[ ! -d "${SYS_IMG_DIR}" ]]; then
+    if [[ ! -f "${SYS_IMG_DIR}/package.xml" || ( ! -f "${SYS_IMG_DIR}/system.img" && ! -f "${SYS_IMG_DIR}/userdata.img" ) ]]; then
         if [[ "${AUTO_INSTALL}" -eq 1 ]]; then
             log_info "正在下载 ARM64 Android 14 (API 34) 系统镜像（约 1.5GB，支持实时进度显示）..."
             yes | sdkmanager ${SDKMANAGER_PROXY_ARGS[@]+"${SDKMANAGER_PROXY_ARGS[@]}"} --sdk_root="${ANDROID_SDK_ROOT}" --licenses >/dev/null 2>&1 || true
@@ -288,8 +288,32 @@ if [[ "${AVD_EXISTS}" -eq 0 ]]; then
         fi
     fi
 
-    log_info "正在创建 AVD: ${AVD_NAME}..."
-    echo "no" | avdmanager create avd \
+    # Homebrew 的 android-commandlinetools 默认位于 /opt/homebrew/share/android-commandlinetools，
+    # 若直接运行它，avdmanager 可能只扫描 Homebrew 目录而忽略 ~/Library/Android/sdk 中的系统镜像。
+    # 将其软链到 ${ANDROID_SDK_ROOT}/cmdline-tools/latest 并从该路径调用可确保识别正确的 SDK 根目录。
+    AVDMANAGER_BIN="$(command -v avdmanager)"
+    if [[ ! -x "${ANDROID_SDK_ROOT}/cmdline-tools/latest/bin/avdmanager" ]]; then
+        BREW_CMDLINE_LATEST=""
+        if command -v brew >/dev/null 2>&1; then
+            BP="$(brew --prefix 2>/dev/null || true)"
+            if [[ -n "${BP}" && -d "${BP}/share/android-commandlinetools/cmdline-tools/latest" ]]; then
+                BREW_CMDLINE_LATEST="${BP}/share/android-commandlinetools/cmdline-tools/latest"
+            fi
+        fi
+        if [[ -z "${BREW_CMDLINE_LATEST}" && -d "/opt/homebrew/share/android-commandlinetools/cmdline-tools/latest" ]]; then
+            BREW_CMDLINE_LATEST="/opt/homebrew/share/android-commandlinetools/cmdline-tools/latest"
+        fi
+        if [[ -n "${BREW_CMDLINE_LATEST}" ]]; then
+            mkdir -p "${ANDROID_SDK_ROOT}/cmdline-tools"
+            ln -sfn "${BREW_CMDLINE_LATEST}" "${ANDROID_SDK_ROOT}/cmdline-tools/latest"
+        fi
+    fi
+    if [[ -x "${ANDROID_SDK_ROOT}/cmdline-tools/latest/bin/avdmanager" ]]; then
+        AVDMANAGER_BIN="${ANDROID_SDK_ROOT}/cmdline-tools/latest/bin/avdmanager"
+    fi
+
+    log_info "正在创建 AVD: ${AVD_NAME} (SDK=${ANDROID_SDK_ROOT})..."
+    echo "no" | ANDROID_SDK_ROOT="${ANDROID_SDK_ROOT}" ANDROID_HOME="${ANDROID_SDK_ROOT}" "${AVDMANAGER_BIN}" create avd \
         -n "${AVD_NAME}" \
         -k "${SYSTEM_IMAGE}" \
         --force
