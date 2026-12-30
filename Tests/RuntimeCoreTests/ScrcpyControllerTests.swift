@@ -11,7 +11,7 @@ final class ScrcpyControllerTests: XCTestCase {
             "--start-app=com.langlicai.portfolio",
             "--no-vd-system-decorations",
             "--video-codec=h264",
-            "--max-fps=30",
+            "--max-fps=60",
             "--video-bit-rate=8M",
             "--no-audio",
             "--window-title=浪理财Lite",
