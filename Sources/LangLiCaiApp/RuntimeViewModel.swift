@@ -199,13 +199,16 @@ final class RuntimeViewModel: ObservableObject {
                 return
             }
 
+            let adbEnvironment = await emulatorController.adbEnvironment
+
             // 预授权应用内 .llpatch 增量热升级
             if config.hotUpdate.allowInAppOverlayUpdate {
                 do {
                     try await HotUpdateEngine.ensureInAppHotUpdatePermission(
                         adbPath: adbPath,
                         serial: serial,
-                        package: config.targetPackage
+                        package: config.targetPackage,
+                        environment: adbEnvironment
                     )
                     inAppHotUpdateAuthorized = true
                     appendLog("[HotUpdate] 已预授权 REQUEST_INSTALL_PACKAGES (.llpatch 就绪)")
@@ -219,7 +222,8 @@ final class RuntimeViewModel: ObservableObject {
             installedVersion = try? await HotUpdateEngine.queryInstalledVersion(
                 adbPath: adbPath,
                 serial: serial,
-                package: config.targetPackage
+                package: config.targetPackage,
+                environment: adbEnvironment
             )
             if let installedVersion {
                 appendLog("[HotUpdate] 沙箱内应用版本: \(installedVersion.versionName) (\(installedVersion.versionCode))")
@@ -647,9 +651,13 @@ final class RuntimeViewModel: ObservableObject {
             appendLog("[HotUpdate] GitHub 最新版本: \(release.latest) (tag: \(release.tag))")
 
             if let adbPath = toolchainStatus.adbPath, lifecycleState.isActive {
+                let serial = await emulatorController.activeSerial
+                let adbEnvironment = await emulatorController.adbEnvironment
                 installedVersion = try? await HotUpdateEngine.queryInstalledVersion(
                     adbPath: adbPath,
-                    package: config.targetPackage
+                    serial: serial,
+                    package: config.targetPackage,
+                    environment: adbEnvironment
                 )
             }
         } catch {
@@ -660,9 +668,13 @@ final class RuntimeViewModel: ObservableObject {
     func reauthorizeInAppHotUpdate() async {
         guard let adbPath = toolchainStatus.adbPath else { return }
         do {
+            let serial = await emulatorController.activeSerial
+            let adbEnvironment = await emulatorController.adbEnvironment
             try await HotUpdateEngine.ensureInAppHotUpdatePermission(
                 adbPath: adbPath,
-                package: config.targetPackage
+                serial: serial,
+                package: config.targetPackage,
+                environment: adbEnvironment
             )
             inAppHotUpdateAuthorized = true
             appendLog("[HotUpdate] 已重新授予 REQUEST_INSTALL_PACKAGES")
@@ -686,6 +698,7 @@ final class RuntimeViewModel: ObservableObject {
             }
             guard let release = latestRelease else { return }
             let serial = await emulatorController.activeSerial
+            let adbEnvironment = await emulatorController.adbEnvironment
 
             appendLog("[HotUpdate] 开始安装/升级浪理财Lite 至 \(release.latest)（目标 AVD: \(serial ?? "default")，保留 SQLite 账本与登录态）…")
             try await HotUpdateEngine.performHostSilentUpgrade(
@@ -694,7 +707,8 @@ final class RuntimeViewModel: ObservableObject {
                 apkURL: release.apkURL,
                 package: config.targetPackage,
                 ensureHotUpdatePermission: config.hotUpdate.allowInAppOverlayUpdate,
-                proxy: config.network.proxyAddress
+                proxy: config.network.proxyAddress,
+                environment: adbEnvironment
             )
             inAppHotUpdateAuthorized = config.hotUpdate.allowInAppOverlayUpdate
             isTargetAPKInstalled = await emulatorController.isPackageInstalled(
@@ -705,7 +719,8 @@ final class RuntimeViewModel: ObservableObject {
             installedVersion = try? await HotUpdateEngine.queryInstalledVersion(
                 adbPath: adbPath,
                 serial: serial,
-                package: config.targetPackage
+                package: config.targetPackage,
+                environment: adbEnvironment
             )
             appendLog("[HotUpdate] 安装/升级完成！当前版本: \(installedVersion?.versionName ?? release.latest)")
 
@@ -749,12 +764,13 @@ final class RuntimeViewModel: ObservableObject {
 
         do {
             let serial = await emulatorController.activeSerial
+            let adbEnvironment = await emulatorController.adbEnvironment
             appendLog("[HotUpdate] 正在安装本地 APK 到目标 AVD (\(serial ?? "default")): \(apkURL.lastPathComponent)…")
             let args = EmulatorController.adbArguments(
                 serial: serial,
                 command: ["install", "-r", "-d", apkURL.path]
             )
-            let result = try await ProcessRunner.run(executable: adbPath, arguments: args, timeout: 120)
+            let result = try await ProcessRunner.run(executable: adbPath, arguments: args, environment: adbEnvironment, timeout: 120)
             guard result.succeeded else {
                 let detail = result.stderr.isEmpty ? result.stdout : result.stderr
                 throw HotUpdateError.installFailed(detail)
@@ -763,7 +779,8 @@ final class RuntimeViewModel: ObservableObject {
                 try? await HotUpdateEngine.ensureInAppHotUpdatePermission(
                     adbPath: adbPath,
                     serial: serial,
-                    package: config.targetPackage
+                    package: config.targetPackage,
+                    environment: adbEnvironment
                 )
             }
             isTargetAPKInstalled = await emulatorController.isPackageInstalled(
@@ -777,7 +794,8 @@ final class RuntimeViewModel: ObservableObject {
             installedVersion = try? await HotUpdateEngine.queryInstalledVersion(
                 adbPath: adbPath,
                 serial: serial,
-                package: config.targetPackage
+                package: config.targetPackage,
+                environment: adbEnvironment
             )
             appendLog("[HotUpdate] 本地 APK 安装完成！当前版本: \(installedVersion?.versionName ?? "已安装")")
 
@@ -805,19 +823,24 @@ final class RuntimeViewModel: ObservableObject {
         let remotePath = "/sdcard/Download/\(filename)"
 
         do {
+            let serial = await emulatorController.activeSerial
+            let adbEnvironment = await emulatorController.adbEnvironment
             _ = try await ProcessRunner.run(
                 executable: adbPath,
-                arguments: ["shell", "screencap", "-p", remotePath],
+                arguments: EmulatorController.adbArguments(serial: serial, command: ["shell", "screencap", "-p", remotePath]),
+                environment: adbEnvironment,
                 timeout: 15
             )
             let pullResult = try await ProcessRunner.run(
                 executable: adbPath,
-                arguments: ["pull", remotePath, localURL.path],
+                arguments: EmulatorController.adbArguments(serial: serial, command: ["pull", remotePath, localURL.path]),
+                environment: adbEnvironment,
                 timeout: 15
             )
             _ = try? await ProcessRunner.run(
                 executable: adbPath,
-                arguments: ["shell", "rm", "-f", remotePath],
+                arguments: EmulatorController.adbArguments(serial: serial, command: ["shell", "rm", "-f", remotePath]),
+                environment: adbEnvironment,
                 timeout: 10
             )
 

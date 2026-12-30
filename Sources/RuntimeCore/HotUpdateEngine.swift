@@ -139,13 +139,14 @@ public enum HotUpdateEngine {
     public static func ensureInAppHotUpdatePermission(
         adbPath: String,
         serial: String? = nil,
-        package: String = defaultPackageName
+        package: String = defaultPackageName,
+        environment: [String: String]? = nil
     ) async throws {
         let args = EmulatorController.adbArguments(
             serial: serial,
             command: ["shell", "appops", "set", package, "REQUEST_INSTALL_PACKAGES", "allow"]
         )
-        let result = try await ProcessRunner.run(executable: adbPath, arguments: args, timeout: 15)
+        let result = try await ProcessRunner.run(executable: adbPath, arguments: args, environment: environment, timeout: 15)
         guard result.succeeded else {
             throw HotUpdateError.permissionGrantFailed(
                 result.stderr.isEmpty ? "exitCode=\(result.exitCode)" : result.stderr
@@ -158,13 +159,14 @@ public enum HotUpdateEngine {
     public static func queryInstalledVersion(
         adbPath: String,
         serial: String? = nil,
-        package: String = defaultPackageName
+        package: String = defaultPackageName,
+        environment: [String: String]? = nil
     ) async throws -> InstalledAppVersion? {
         let args = EmulatorController.adbArguments(
             serial: serial,
             command: ["shell", "dumpsys", "package", package]
         )
-        let result = try await ProcessRunner.run(executable: adbPath, arguments: args, timeout: 15)
+        let result = try await ProcessRunner.run(executable: adbPath, arguments: args, environment: environment, timeout: 15)
         guard result.succeeded else {
             throw HotUpdateError.versionQueryFailed(
                 result.stderr.isEmpty ? "exitCode=\(result.exitCode)" : result.stderr
@@ -248,7 +250,8 @@ public enum HotUpdateEngine {
         package: String = defaultPackageName,
         ensureHotUpdatePermission: Bool = true,
         proxy: (host: String, port: Int)? = nil,
-        session: URLSession? = nil
+        session: URLSession? = nil,
+        environment: [String: String]? = nil
     ) async throws {
         let activeSession = session ?? makeURLSession(proxy: proxy, timeout: 120)
 
@@ -286,14 +289,14 @@ public enum HotUpdateEngine {
             serial: serial,
             command: ["install", "-r", "-d", stagedAPK.path]
         )
-        let result = try await ProcessRunner.run(executable: adbPath, arguments: args, timeout: 120)
+        let result = try await ProcessRunner.run(executable: adbPath, arguments: args, environment: environment, timeout: 120)
         guard result.succeeded else {
             let detail = result.stderr.isEmpty ? result.stdout : result.stderr
             throw HotUpdateError.installFailed(detail)
         }
 
         if ensureHotUpdatePermission {
-            try await ensureInAppHotUpdatePermission(adbPath: adbPath, serial: serial, package: package)
+            try await ensureInAppHotUpdatePermission(adbPath: adbPath, serial: serial, package: package, environment: environment)
         }
         RuntimeLog.info(RuntimeLog.deployer, "Silent upgrade completed from \(apkURL.lastPathComponent)")
     }
