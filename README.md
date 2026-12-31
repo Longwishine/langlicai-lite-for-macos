@@ -1,4 +1,17 @@
-# 浪理财Lite 原生 macOS 版
+# 浪理财Lite for macOS
+
+> **双技术路线并行**：本仓库同时维护两条 macOS 实现路线，分别对应不同分支，互不干扰、独立安装与存储数据。
+
+## 两条技术路线
+
+| 分支 | 技术路线 | 核心实现 | 适用场景 | 发布标签 |
+| --- | --- | --- | --- | --- |
+| [`mac`](https://github.com/Longwishine/langlicai-lite-for-macos/tree/mac) | **Android 沙盒容器版** | Android 运行时 + 投屏与增量更新外壳 | 与 Android 端行为完全一致、快速同步 | 原有发布规则 |
+| [`mac-native`](https://github.com/Longwishine/langlicai-lite-for-macos/tree/mac-native) | **纯原生 macOS 版** | SwiftUI + AppKit + Swift Charts（最低 macOS 14） | 原生性能、动态窗口布局、独立本地账本 | `native-v*`（含 `.dmg` / `.zip`） |
+
+---
+
+## 当前分支：纯原生 macOS 版（`mac-native`）
 
 使用 SwiftUI、AppKit、Swift Charts 和系统框架实现。最低支持 macOS 14。可通过“浪理财 → 窗口尺寸”切换对照、桌面和宽屏布局。底部导航支持拖动选择。菜单中的示例预览只在内存中生效。应用与 Android 容器独立运行，使用独立的应用标识与本地账本。
 

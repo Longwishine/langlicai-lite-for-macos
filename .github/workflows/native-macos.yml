@@ -56,12 +56,14 @@ jobs:
           [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
           tag="native-v$version"
           archive="release/LangLiCai-Lite-Native-$version-macOS.zip"
+          dmg="release/LangLiCai-Lite-Native-$version-macOS.dmg"
           test -f "$archive"
+          test -f "$dmg"
           existing=$(gh api "repos/$GH_REPO/git/ref/tags/$tag" --jq '.object.sha' 2>/dev/null || true)
           if [[ -n "$existing" && "$existing" != "$TARGET_SHA" ]]; then
             echo "Tag already points to another commit" >&2
             exit 1
           fi
           printf '%s\n' "$RELEASE_NOTES" > notes.txt
-          gh release create "$tag" "$archive" "$archive.sha256" release/native-manifest.json \
+          gh release create "$tag" "$dmg" "$dmg.sha256" "$archive" "$archive.sha256" release/native-manifest.json \
             --target "$TARGET_SHA" --title "浪理财Lite 原生 $version" --notes-file notes.txt --latest=false
