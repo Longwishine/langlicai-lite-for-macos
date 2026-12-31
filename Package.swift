@@ -1,36 +1,28 @@
 // swift-tools-version: 5.9
-import Foundation
 import PackageDescription
-
-let privacyInfo = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
-    .appendingPathComponent("Config/Info.plist").path
-
 let package = Package(
-    name: "LangLiCai",
+    name: "NativeLite",
     platforms: [.macOS(.v14)],
+    products: [
+        .executable(name: "NativeLite", targets: ["NativeLite"]),
+        .executable(name: "NativeLiteUpdater", targets: ["NativeLiteUpdater"])
+    ],
     targets: [
-        .target(
-            name: "RuntimeCore",
-            path: "Sources/RuntimeCore"
-        ),
-        .executableTarget(
-            name: "LangLiCai",
-            dependencies: ["RuntimeCore"],
-            path: "Sources/LangLiCaiApp",
-            resources: [
-                .process("Resources/LiteWave.png")
-            ],
-            linkerSettings: [
-                .unsafeFlags([
-                    "-Xlinker", "-sectcreate", "-Xlinker", "__TEXT",
-                    "-Xlinker", "__info_plist", "-Xlinker", privacyInfo
-                ])
-            ]
-        ),
-        .testTarget(
-            name: "RuntimeCoreTests",
-            dependencies: ["RuntimeCore"],
-            path: "Tests/RuntimeCoreTests"
-        )
+        .target(name: "UpdateSupport"),
+        .executableTarget(name: "NativeLiteUpdater", dependencies: ["UpdateSupport"]),
+        .executableTarget(name: "NativeLite", dependencies: ["UpdateSupport"], resources: [
+            .copy("Resources/Badges"),
+            .copy("Resources/Weather"),
+            .copy("Resources/market_land_dots.txt"),
+            .copy("Resources/token_pool_us.json"),
+            .copy("Resources/security_aliases.json"),
+            .copy("Resources/news_security_aliases.json"),
+            .copy("Resources/Fonts"),
+            .copy("Resources/Artwork"),
+            .copy("Resources/token_pool_cn.json"),
+            .copy("Resources/heatmap_stocks.json"),
+            .copy("Resources/heatmap_csi300.json")
+        ]),
+        .testTarget(name: "NativeLiteTests", dependencies: ["NativeLite", "UpdateSupport"], resources: [.copy("Fixtures")])
     ]
 )

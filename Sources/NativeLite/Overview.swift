@@ -1,0 +1,275 @@
+import SwiftUI
+import Charts
+
+struct OverviewCurrencyPicker: View {
+    @Binding var selection:Currency
+    var body:some View {
+        HStack(spacing:0) {
+            ForEach(Currency.allCases) { currency in
+                Button {
+                    withAnimation(.easeInOut(duration:0.18)) { selection=currency }
+                } label: {
+                    let active=selection==currency
+                    let shape=RoundedRectangle(cornerRadius:8.5)
+                    Text(currency.rawValue).font(.system(size:11,weight:.bold))
+                        .foregroundStyle(active ? Ink.text : Ink.muted)
+                        .frame(width:41.25,height:25)
+                        .background {
+                            if active {
+                                shape.fill(LinearGradient(colors:[Ink.adaptive(0x686a6d,0xffffff),Ink.adaptive(0x505153,0xe0e4e9)],
+                                                          startPoint:.topLeading,endPoint:.bottomTrailing))
+                                    .overlay(shape.strokeBorder(Ink.adaptive(0x77797d,0xd3d8df),lineWidth:0.75))
+                            }
+                        }
+                }.buttonStyle(.plain)
+                    .accessibilityAddTraits(selection==currency ? .isSelected : [])
+            }
+        }.padding(2)
+            .background {
+                let shape=RoundedRectangle(cornerRadius:11)
+                shape.fill(LinearGradient(colors:[Ink.adaptive(0x33373d,0xf1f3f6),Ink.adaptive(0x292d32,0xe6e9ee)],
+                                          startPoint:.topLeading,endPoint:.bottomTrailing))
+                    .overlay(shape.strokeBorder(Ink.adaptive(0x42454a,0xdce0e6),lineWidth:0.75))
+            }
+    }
+}
+
+struct OverviewPage: View {
+    @EnvironmentObject var store: PortfolioStore
+    @Environment(\.colorScheme) private var scheme
+    var open: (String)->Void
+    var write: ()->Void
+    var wide=false
+    @State private var watchFilter = "全部"
+    @State private var searchingWatchlist = false
+    @State private var notice: String?
+    @State private var noticeTitle="收益"
+    @AppStorage("shareAmounts") private var shareAmounts=false
+    private var heldSymbols: Set<String> { Set(store.state.holdings.map(\.symbol)) }
+    private var filteredWatchlist: [String] {
+        store.data.watchlist.filter {
+            watchFilter == "全部" || (watchFilter == "持仓" ? heldSymbols.contains($0) : !heldSymbols.contains($0))
+        }
+    }
+    var body: some View {
+        let v = store.valuation
+        TokenStage(market:store.poolMarket,select:open)
+            .padding(.bottom,-6)
+            .contextMenu {
+                ForEach(["美股","港股","沪深"],id:\.self) { m in Button(m) { store.poolMarket = m } }
+            }
+        VStack(alignment:.leading,spacing:0) {
+            HStack {
+                Text("股市账户总资产").font(.system(size:12.2,weight:.bold)).foregroundStyle(Ink.muted)
+                Spacer(minLength:4)
+                OverviewCurrencyPicker(selection:$store.currency)
+            }
+            HStack(spacing:8) {
+                Text(v.total.map { money($0,store.currency) } ?? "—")
+                    .font(.custom("HelveticaNeue-Bold",size:30)).foregroundStyle(Ink.text)
+                    .lineLimit(1).minimumScaleFactor(0.55).layoutPriority(1)
+                Spacer(minLength:0)
+                if let kind=SessionBadgeKind.overview(entries:store.data.entries,advanced:store.advanced,now:Date()) {
+                    SessionBadge(kind:kind)
+                }
+            }.padding(.top,14)
+            Text(status(v)).font(.system(size:12)).foregroundStyle(Ink.muted)
+                .padding(.top,4).padding(.bottom,17.5)
+            let day = v.dayComplete && v.hasData ? v.day : nil
+            let profit = v.profit
+            let profitBasis = v.cash + v.cost
+            HStack(spacing:6) {
+                let dayTitle=store.advanced && WeekendMarket.windowStart(entries:store.data.entries,now:Date()) != nil
+                    ? (WeekendMarket.isRealWeekend(Date()) ? "周末变动" : "休市变动") : "今日收益"
+                MetricTile(title:dayTitle,value:day.map { money($0,store.currency,signed:true) } ?? "—",
+                    detail:day.map { percent($0,v.opening)+(v.dayUnavailable>0 ? " · 部分行情缺失" : "") } ?? "",color:day.map(Ink.movement) ?? Ink.muted,primary:true,
+                    share:day.map { d in { share(dayTitle,money(d,store.currency,signed:true),percent(d,v.opening)) } },
+                    action:{ noticeTitle="收益"; notice = v.dayUnavailable>0 ? "\(v.dayUnavailable) 只证券缺少可用行情，显示已取得的部分收益" : "按交易时段与上次收盘价计算，行情可能延迟。" })
+                MetricTile(title:"浮动盈亏",value:profit.map { money($0,store.currency,signed:true) } ?? "—",
+                    detail:profit.map { percent($0,profitBasis) } ?? "",color:profit.map(Ink.movement) ?? Ink.muted,emphasis:true,
+                    share:profit.map { p in { share("浮动盈亏",money(p,store.currency,signed:true),percent(p,profitBasis)) } })
+            }.fixedSize(horizontal:false,vertical:true)
+            HStack(spacing:6) {
+                let total = max(0,v.market) + max(0,v.cash)
+                MetricTile(title:"持仓市值",value:v.total != nil ? money(v.market,store.currency) : "—",
+                    detail:v.total != nil ? "占比 " + percent(v.market,total) : "")
+                MetricTile(title:v.cash < 0 ? "融资余额" : "可用现金",value:v.complete && v.hasData ? money(v.cash,store.currency) : "—",
+                    detail:v.cash < 0 ? "融资买入中" : v.total != nil ? "占比 " + percent(max(0,v.cash),total) : "",
+                    color:v.cash < 0 ? Ink.down : Ink.text,action:{
+                        noticeTitle="分币种余额"
+                        notice=store.state.cash.isEmpty ? "暂无现金流水" : Currency.allCases.map { c in
+                            c.rawValue+"  "+money(store.state.cash[c] ?? 0,c)
+                        }.joined(separator:"\n")
+                    })
+            }.fixedSize(horizontal:false,vertical:true).padding(.top,6)
+        }
+        .padding(.horizontal,18.5).padding(.vertical,19).surface(hero:true,radius:22)
+        .alert(noticeTitle,isPresented:Binding(get:{notice != nil},set:{if !$0 { notice = nil; noticeTitle="收益" }})) {
+            Button("好") { notice = nil }
+        } message:{ Text(notice ?? "") }
+        PortfolioTrend()
+        WatchlistCard(open:open,wide:wide)
+        if store.state.holdings.isEmpty && !store.preview {
+            Button("录入第一笔交易",action:write).frame(maxWidth:.infinity).padding(12).surface()
+        }
+    }
+    func status(_ v: Valuation) -> String {
+        if !v.hasData { return "暂无账本" }
+        if !v.complete { return "等待持仓报价或汇率" }
+        if store.preview { return "示例预览 · 非实时行情" }
+        let phase = ExchangeCalendar.phase(Date())
+        if store.advanced, let mark = store.valuationMarks.values.first {
+            if mark.source.contains("继承估值") { return "沿用 " + mark.source + " · 报价可能延迟" }
+            if mark.snapshot { return "含东方财富快照" }
+            return (phase == .night ? "含夜盘" : phase == .pre ? "含盘前" : "含盘后") + " · " + mark.source + " · 可能延迟"
+        }
+        if store.advanced && [.pre,.post,.night].contains(phase) && store.state.holdings.contains(where:{$0.currency == .usd}) {
+            return "沿用常规报价 · 延长时段待更新"
+        }
+        return "现货估值 · 报价可能延迟"
+    }
+    @MainActor func share(_ title: String, _ value: String, _ subtitle: String) {
+        if copyArtwork(ReturnArtwork(title:title,rate:subtitle,amount:shareAmounts ? value : nil,account:true,
+                                     dark:scheme == .dark,sample:store.preview)) {
+            notice = nil
+        } else { store.error = "复制分享图失败" }
+    }
+}
+struct QuoteRow: View {
+    let symbol: String
+    let name: String
+    let quote: Quote?
+    var body: some View {
+        HStack(spacing:12) {
+            StockBadge(symbol:symbol)
+            VStack(alignment:.leading,spacing:3) {
+                Text(name).font(.system(size:15,weight:.semibold))
+                Text(symbol).font(.system(size:11)).foregroundStyle(Ink.muted)
+            }
+            Spacer()
+            VStack(alignment:.trailing,spacing:3) {
+                Text(quote.map { money($0.price,currencyForSymbol(symbol)) } ?? "—").font(.system(size:15,weight:.bold))
+                if let q = quote, let p = q.previousClose {
+                    Text(percent(q.price-p,p)).font(.system(size:11,weight:.medium)).foregroundStyle(Ink.movement(q.price-p))
+                }
+            }
+        }.foregroundStyle(Ink.text).padding(.vertical,5).contentShape(Rectangle())
+    }
+}
+struct HoldingsPage: View {
+    @EnvironmentObject var store: PortfolioStore
+    var open: (String)->Void
+    var share: ([Position])->Void
+    var allocation: ([AllocationSlice])->Void
+    var wide=false
+    @AppStorage("holdingsCompact") private var compact = true
+    @AppStorage("holdingsCompactShowChange") private var showChange = false
+    @State private var filter = "全部"
+    var ranked: [Position] {
+        let snapshot = store.data, quotes=store.valuationQuotes
+        return store.state.holdings.filter { filter == "全部" || $0.currency.rawValue == filter }.sorted {
+            func value(_ p: Position) -> Decimal {
+                let v = p.shares * (quotes[p.symbol]?.price ?? 0)
+                return p.currency == .usd ? v : snapshot.fx?.convert(v,from:p.currency,to:.usd) ?? 0
+            }
+            return value($0) == value($1) ? $0.symbol < $1.symbol : value($0) > value($1)
+        }
+    }
+    var body: some View {
+        HStack {
+            Text("明细").font(NativeTypography.heading(23)).frame(height:30,alignment:.leading)
+                .offset(y:1.5)
+            Spacer()
+        }.padding(.bottom,6)
+        AllocationCard(open:allocation)
+        if !store.state.holdings.isEmpty { HoldingsWeather().padding(.bottom,-2) }
+        VStack(alignment:.leading,spacing:10) {
+            HStack(spacing:6) {
+                Image(systemName:"briefcase").font(.system(size:13,weight:.bold))
+                    .foregroundStyle(Ink.background).frame(width:22,height:22)
+                    .background(Ink.text,in:RoundedRectangle(cornerRadius:7))
+                watchlistTitle("MyHoldings Watchlist").font(.system(size:15,weight:.bold)).lineLimit(1).minimumScaleFactor(0.7)
+                Spacer(minLength:0)
+                if !ranked.isEmpty {
+                    ViewModeToggle(compact:$compact)
+                }
+                if !ranked.isEmpty {
+                    Button { share(ranked) } label:{
+                        ShareGlyph().frame(width:29,height:27).background(Ink.pill,in:RoundedRectangle(cornerRadius:8))
+                    }.buttonStyle(.plain).help("分享持仓组合").accessibilityLabel("分享持仓组合")
+                }
+            }
+            if !compact && !ranked.isEmpty {
+                SegmentBar(options:["全部","USD","CNY","HKD"],selection:$filter,label:{$0})
+            }
+            if ranked.isEmpty {
+                Text("暂无持仓。记录入金和买入后，持仓会显示在这里。").font(.system(size:13.5))
+                    .foregroundStyle(Ink.muted).frame(maxWidth:.infinity).padding(22)
+                    .background(Ink.cardLow,in:RoundedRectangle(cornerRadius:15))
+            }
+            if compact && !ranked.isEmpty {
+                VStack(spacing:0) {
+                    if wide {
+                        HStack(spacing:12) { tableHeader; tableHeader }
+                    } else { tableHeader }
+                    Divider()
+                    if wide {
+                        ForEach(Array(stride(from:0,to:ranked.count,by:2)),id:\.self) { i in
+                            HStack(spacing:0) {
+                                holdingButton(ranked[i])
+                                if i+1<ranked.count {
+                                    Divider().frame(height:42)
+                                    holdingButton(ranked[i+1])
+                                } else { Color.clear.frame(maxWidth:.infinity) }
+                            }
+                            if i+2<ranked.count { Divider() }
+                        }
+                    } else {
+                        ForEach(ranked) { p in
+                            holdingButton(p)
+                            if p.id != ranked.last?.id { Divider().padding(.leading,12) }
+                        }
+                    }
+                }.background(Ink.cardLow,in:RoundedRectangle(cornerRadius:15))
+                    .overlay(RoundedRectangle(cornerRadius:15).strokeBorder(Ink.stroke,lineWidth:1))
+            } else if !compact && wide {
+                LazyVGrid(columns:[GridItem(.flexible(),spacing:10),GridItem(.flexible(),spacing:10)],spacing:10) {
+                    ForEach(ranked) { p in
+                        Button { open(p.symbol) } label: {
+                            HoldingRow(position:p,compact:false).padding(12).surface(radius:14)
+                        }.buttonStyle(.plain).contextMenu { holdingActions(p) }
+                    }
+                }
+            } else if !compact {
+                ForEach(ranked) { p in
+                    Button { open(p.symbol) } label: { HoldingRow(position:p,compact:false) }
+                        .buttonStyle(.plain).contextMenu { holdingActions(p) }
+                    Divider()
+                }
+            }
+        }.padding(16).frame(maxWidth:.infinity,alignment:.leading).surface()
+    }
+    var tableHeader:some View {
+        HStack(spacing:4) {
+            Text("持仓名称").frame(maxWidth:.infinity,alignment:.leading)
+            Text("分时走势").frame(width:wide ? 48 : 60)
+            Button { showChange.toggle() } label: {
+                Text(showChange ? "现价/涨跌" : "现价/盈亏").frame(width:60,alignment:.trailing)
+            }.buttonStyle(.plain).help("切换涨跌或持仓盈亏")
+        }.font(.system(size:10)).foregroundStyle(Ink.muted).padding(.horizontal,12).padding(.vertical,9)
+            .frame(maxWidth:.infinity)
+    }
+    func holdingButton(_ p:Position) -> some View {
+        Button { open(p.symbol) } label: {
+            HoldingRow(position:p,compact:true,showChange:showChange,narrow:wide)
+                .padding(.horizontal,12).frame(maxWidth:.infinity)
+        }.buttonStyle(.plain).contextMenu { holdingActions(p) }
+    }
+    @ViewBuilder func holdingActions(_ p:Position) -> some View {
+        if store.advanced && p.currency == .usd {
+            Button(store.isRowRegular(p.symbol) ? "使用智能时段" : "只看盘中") {
+                store.toggleRowRegular(p.symbol)
+            }
+        }
+    }
+}

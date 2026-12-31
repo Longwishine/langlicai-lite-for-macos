@@ -1,0 +1,2 @@
+# Android CSV fixtures retain their canonical UTF-8 BOM and CRLF bytes.
+Tests/NativeLiteTests/Fixtures/LedgerOracle/*.csv -text whitespace=cr-at-eol

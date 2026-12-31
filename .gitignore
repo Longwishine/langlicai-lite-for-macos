@@ -1,6 +1,3 @@
 .build/
-.swiftpm/
-.DS_Store
 dist/
-*.apk
-release_notes.md
+.DS_Store

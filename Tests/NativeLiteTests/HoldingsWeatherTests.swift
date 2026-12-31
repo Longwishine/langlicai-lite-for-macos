@@ -1,0 +1,34 @@
+import XCTest
+@testable import NativeLite
+
+final class HoldingsWeatherTests:XCTestCase {
+    private func ny(_ text:String) -> Date {
+        let f=DateFormatter()
+        f.locale=Locale(identifier:"en_US_POSIX")
+        f.timeZone=TimeZone(identifier:"America/New_York")
+        f.dateFormat="yyyy-MM-dd HH:mm"
+        return f.date(from:text)!
+    }
+    func testWeatherRequiresCurrentQuoteAndExtendedTrade() throws {
+        let position=Position(symbol:"AAPL",name:"Apple",currency:.usd,shares:2,cost:200)
+        let regular=Quote(symbol:"AAPL",name:"Apple",price:110,previousClose:100,
+                          sourceTime:ny("2026-12-30 10:59"),fetchedAt:ny("2026-12-30 11:00"))
+        func samples(_ now:Date,_ quote:Quote,_ marks:[String:ExtendedMark]=[:],advanced:Bool=true) -> [(Double,Double)] {
+            HoldingsWeatherSamples.calculate(positions:[position],regular:["AAPL":quote],extended:marks,
+                weekend:[:],archive:[:],fx:nil,advanced:advanced,now:now)
+        }
+        let day=try XCTUnwrap(samples(ny("2026-12-30 11:00"),regular).first)
+        XCTAssertEqual(day.0,10,accuracy:0.0001)
+        XCTAssertEqual(day.1,220,accuracy:0.0001)
+        XCTAssertTrue(samples(ny("2026-12-31 11:00"),regular).isEmpty)
+        let night=ny("2026-12-30 21:00")
+        XCTAssertTrue(samples(night,regular).isEmpty)
+        XCTAssertFalse(samples(night,regular,advanced:false).isEmpty)
+        var quote=regular
+        quote.price=115; quote.previousClose=110; quote.sourceTime=ny("2026-12-30 20:59")
+        let mark=ExtendedMark(quote:quote,phase:.night,start:ny("2026-12-30 16:00"),source:"BOATS")
+        XCTAssertEqual(try XCTUnwrap(samples(night,regular,["AAPL":mark]).first).0,500.0/110,accuracy:0.0001)
+        var snapshot=mark; snapshot.snapshot=true
+        XCTAssertTrue(samples(night,regular,["AAPL":snapshot]).isEmpty)
+    }
+}

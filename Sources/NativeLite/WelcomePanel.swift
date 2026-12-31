@@ -1,0 +1,230 @@
+import SwiftUI
+
+extension Notification.Name {
+    static let showNativeWelcome=Notification.Name("LangLiCai.showWelcome")
+}
+@MainActor enum WelcomeLaunch {
+    private static var shown=false
+    static func claim() -> Bool {
+        guard !shown else { return false }
+        shown=true
+        return true
+    }
+}
+struct WelcomePanel:View {
+    let maxHeight:CGFloat
+    let dismiss:()->Void
+    @Environment(\.colorScheme) private var scheme
+    private struct Highlight {
+        let title:String
+        let detail:String
+        let chart:Bool
+    }
+    private let releases:[(String,[Highlight])]=[
+        ("0.10.75",[
+            .init(title:"新闻排版校准",detail:"对照安卓调整头条、快讯行距和标的标签。",chart:false),
+            .init(title:"云备份保留策略",detail:"上传成功后清理七天前的旧流水备份，至少保留最新一份。",chart:true)]),
+        ("0.10.74",[
+            .init(title:"持仓天气与报价校验",detail:"天气仅使用符合交易时段和日期的行情，缺少分时数据时保留空图。",chart:true),
+            .init(title:"收益详情底部面板",detail:"对齐按标的汇总、逐笔明细和交割单的面板与操作。",chart:false)]),
+        ("0.10.73",[
+            .init(title:"云备份校验",detail:"完善云端分页上限和异常处理，验证备份、恢复及部分失败流程。",chart:false),
+            .init(title:"分享控件校准",detail:"统一分享图标的线条与数据页快捷入口的边框。",chart:true)]),
+        ("0.10.72",[
+            .init(title:"分享图品牌统一",detail:"收益、持仓、市场、天气与新闻分享图使用安卓项目的品牌图标。",chart:false),
+            .init(title:"品牌文字校准",detail:"统一分享图中的浪理财与 Langlicai 标识。",chart:true)]),
+        ("0.10.71",[
+            .init(title:"原生更新检查",detail:"沙盒发布较多时继续查找后页的原生版本。",chart:false),
+            .init(title:"账本回放对照",detail:"用多币种流水验证现金、持仓成本和逐笔收益。",chart:true)]),
+        ("0.10.70",[
+            .init(title:"中文标题与新闻排版",detail:"校准新闻页头、频道标签和快讯标题，使用随包附带的中文字体。",chart:false),
+            .init(title:"页面标题校准",detail:"调整数据、市场与持仓页标题及资产分布标题。",chart:true)]),
+        ("0.10.69",[
+            .init(title:"列表与卡片切换",detail:"持仓、自选和指数列表使用双图标滑块，调整资产分布标题与图例。",chart:true),
+            .init(title:"时段标记与周末估值",detail:"补充紧凑列表时段图标，保留周末回退价格的来源时间。",chart:false)]),
+        ("0.10.68",[
+            .init(title:"热力图行业标题",detail:"按标题实际宽度显示省略号和箭头，优化窄图块的文字绘制。",chart:true),
+            .init(title:"图块布局校验",detail:"使用安卓源码样本验证多种窗口尺寸下的图块坐标。",chart:false)]),
+        ("0.10.67",[
+            .init(title:"热力图深色校准",detail:"根据安卓实机画面对齐深色图块与图例的显示颜色。",chart:true),
+            .init(title:"分享配色保持",detail:"热力图导出继续使用原始色板。",chart:false)]),
+        ("0.10.66",[
+            .init(title:"热力图紧凑标签",detail:"调整小图块的标的名称、涨跌幅和图标尺寸，更贴近安卓显示。",chart:true),
+            .init(title:"热力图标签布局",detail:"按窗口尺寸动态计算文字与图标，保留窄图块的涨跌幅。",chart:false)]),
+        ("0.10.65",[
+            .init(title:"界面布局校准",detail:"对照安卓调整总览、市场、热力图和数据页的卡片、画布与外观预览。",chart:true),
+            .init(title:"新闻标的与排序",detail:"补齐新闻相关标的和国家入口，保持同一时间新闻的来源顺序。",chart:false)]),
+        ("0.10.64",[
+            .init(title:"更新记录修正",detail:"修正欢迎页重复的版本记录，保留最近版本的更新说明。",chart:false)]),
+        ("0.10.63",[
+            .init(title:"常规报价轮询",detail:"前台每 5 秒检查持仓与自选报价，避免并发重复请求。",chart:true),
+            .init(title:"采样来源校验",detail:"请求失败或报价倒退时不记录新的组合采样。",chart:false)]),
+        ("0.10.62",[
+            .init(title:"盘中组合采样",detail:"按 5 秒记录有效常规行情估值，短周期曲线结合本机采样和历史行情。",chart:true),
+            .init(title:"采样校验与隔离",detail:"校验报价时间、交易时段及汇率，示例预览不会写入真实采样。",chart:false)]),
+        ("0.10.61",[
+            .init(title:"组合曲线卡片对齐",detail:"补充区间变化、币种、行情时间与右侧坐标轴，优化曲线卡片布局。",chart:true),
+            .init(title:"示例曲线一致性",detail:"示例曲线方向与示例收益保持一致。",chart:false)]),
+        ("0.10.60",[
+            .init(title:"组合曲线更新",detail:"现金、持仓和汇率变化后重新计算曲线，定时检查历史行情。",chart:true),
+            .init(title:"曲线缺失提示",detail:"所选周期无数据时可重试，刷新失败时标记保留的上次曲线。",chart:false)]),
+        ("0.10.59",[
+            .init(title:"持仓分享图更新",detail:"调整品牌、仓位色条、标的卡片和长尾汇总，支持选择总收益或今日盘中收益。",chart:true),
+            .init(title:"分享面板更新",detail:"使用贴底收益口径选择面板，缺少前收盘价的标的不计入盘中收益。",chart:false)]),
+        ("0.10.58",[
+            .init(title:"持仓明细布局校准",detail:"调整资产分布、天气卡、持仓走势与行情列的比例。",chart:true),
+            .init(title:"持仓报价与盈亏",detail:"报价保留所需小数位，紧凑列表的盈亏按显示币种折算。",chart:false)]),
+        ("0.10.57",[
+            .init(title:"热力图键盘操作",detail:"修复周期菜单在未聚焦输入框时无法用 Esc 关闭的问题。",chart:false),
+            .init(title:"热力图布局更新",detail:"保留紧凑图例和可随窗口宽度变化的工具栏。",chart:true)]),
+        ("0.10.56",[
+            .init(title:"热力图工具栏校准",detail:"调整显示范围、周期、时段及紧凑图例的布局。",chart:false),
+            .init(title:"周期选择菜单",detail:"周期菜单在图表上方展开，支持点击选择和按 Esc 关闭。",chart:false)]),
+        ("0.10.55",[
+            .init(title:"市场页布局校准",detail:"对照安卓调整市场时段选择器、天气卡和涨跌比例条的位置。",chart:true),
+            .init(title:"动态窗口布局",detail:"市场页控件随窗口宽度调整，保留桌面和宽屏布局。",chart:false)]),
+        ("0.10.54",[
+            .init(title:"快讯布局校准",detail:"调整标题换行、最新卡片和新闻列表的留白。",chart:false),
+            .init(title:"新闻操作",detail:"右键新闻可复制分享卡片或删除单条新闻。删除前需要确认。",chart:false)]),
+        ("0.10.53",[
+            .init(title:"数据页收益卡校准",detail:"调整已实现收益卡的分组切换、盈亏比例条、统计块和页面间距。",chart:false),
+            .init(title:"跨端持仓快照",detail:"云备份支持发布安卓兼容的持仓快照。",chart:false)]),
+        ("0.10.52",[
+            .init(title:"持仓快照跨端同步",detail:"上传云备份时发布安卓兼容的证券数量、分币种现金和参考估值。缺失行情或汇率时保留空估值。",chart:false),
+            .init(title:"云备份确认",detail:"上传前说明共享设置与持仓快照将被替换。示例预览禁止上传。",chart:false)]),
+        ("0.10.51",[
+            .init(title:"安卓自选与新闻规则互通",detail:"OneDrive 支持导出和恢复安卓自选与新闻规则，上传前确认共享设置替换。",chart:false),
+            .init(title:"迁移页与导航校准",detail:"对照沙盒截图调整卡片、背景、开关和底部导航的尺寸与间距。",chart:false)]),
+        ("0.10.50",[
+            .init(title:"本地全量备份加密",detail:"导出时设置密码，导入时解密并确认替换。支持读取旧版未加密备份。",chart:false),
+            .init(title:"旧版加密备份恢复",detail:"支持使用原密码解密安卓旧版备份。云备份页面注明独立密码加密状态。",chart:false)]),
+        ("0.10.49",[
+            .init(title:"恢复前自动保存快照",detail:"替换流水或全量恢复前保存并校验本机快照，可在迁移页回退。",chart:false),
+            .init(title:"CSV 合并与云备份面板",detail:"导入前显示新增和跳过数量，检查重复与冲突，调整贴底操作面板。",chart:false)]),
+        ("0.10.48",[
+            .init(title:"流水管理面板对齐",detail:"编辑、作废和恢复使用贴底面板，作废前再次确认。",chart:false),
+            .init(title:"流水列表布局优化",detail:"调整返回按钮、筛选栏、时间格式及买卖标记。",chart:false)]),
+        ("0.10.47",[
+            .init(title:"后台市场与新闻刷新",detail:"前台运行时每分钟检查公开数据，合并并发新闻请求。",chart:true),
+            .init(title:"数据状态时间对齐",detail:"请求时间使用固定的时分秒格式。",chart:false)]),
+        ("0.10.46",[
+            .init(title:"交易表单自适应",detail:"入金与出金面板随内容收缩，买卖表单可滚动，标的速览与流水编辑复用面板。",chart:false),
+            .init(title:"数据状态开关与金额预估",detail:"调整自动刷新开关和时间显示，预估成交总额最多显示八位小数。",chart:false)]),
+        ("0.10.45",[
+            .init(title:"贴底面板高度修正",detail:"交易录入根据内容和窗口高度调整，长表单可滚动。",chart:false),
+            .init(title:"数据状态分组",detail:"贴底展示刷新开关、行情时段和各新闻来源的实际请求状态。",chart:false)]),
+        ("0.10.44",[
+            .init(title:"交易录入面板对齐",detail:"贴底显示分组输入、币种选择和实时金额预估，支持键盘输入。",chart:false),
+            .init(title:"流水输入校验",detail:"按本机时区校验时间及正数精度，保留账本重放检查。",chart:false)]),
+        ("0.10.43",[
+            .init(title:"数据页快捷入口对齐",detail:"使用与安卓一致的线条图标，调整标题与入口卡间距。",chart:false),
+            .init(title:"行情标签与胜率优化",detail:"时段标签随卡片宽度排列，收益胜率按整数显示。",chart:false)]),
+        ("0.10.42",[
+            .init(title:"高级行情卡对齐安卓",detail:"恢复不对称卡片、点阵标题、流动星环与交易时段提示。",chart:false),
+            .init(title:"行情模式动态状态",detail:"按当前时段高亮对应标签，切换模式时更新行情。",chart:true)]),
+        ("0.10.41",[
+            .init(title:"市场地图缩放绘制优化",detail:"放大时重新绘制地图点阵与网格，平移时保持线条清晰。",chart:true),
+            .init(title:"天气图标与新闻来源恢复",detail:"市场及持仓天气使用对应图标，同花顺暂时无结果时自动重试。",chart:false)]),
+        ("0.10.40",[
+            .init(title:"市场天气卡与交易时钟对齐",detail:"使用安卓天气图标，调整卡片比例和交易时段徽标。",chart:false),
+            .init(title:"全球地图支持缩放和平移",detail:"调整地图与涨跌统计布局，支持双击、触控板缩放和拖动。",chart:true)]),
+    ]
+    private var current:String { NativeUpdateService.installed.description }
+    private var accent:Color { scheme == .dark ? Color(red:0.906,green:0.737,blue:0.588) : Color(red:0.54,green:0.40,blue:0.24) }
+    var body:some View {
+        VStack(spacing:12) {
+            Capsule().fill(Ink.muted.opacity(0.65)).frame(width:36,height:4)
+            Text("欢迎回来，看看我们的新功能！")
+                .font(.system(size:19,weight:.bold)).foregroundStyle(Ink.text)
+                .frame(maxWidth:.infinity,alignment:.leading)
+            HStack(spacing:8) {
+                VStack(alignment:.leading,spacing:5) {
+                    Text("当前版本 v"+current).font(.system(size:11,weight:.bold)).foregroundStyle(accent)
+                        .padding(.horizontal,9).padding(.vertical,3)
+                        .background(accent.opacity(0.14),in:Capsule())
+                    Text("最近 2 个版本更新一览").font(.system(size:14.5,weight:.bold)).foregroundStyle(Ink.text)
+                    Text("v"+current+" · v"+releases[1].0)
+                        .font(.system(size:11.5)).foregroundStyle(Ink.muted)
+                }
+                Spacer(minLength:0)
+                WelcomeChart().frame(width:68,height:48)
+            }.padding(12).background(Ink.pill,in:RoundedRectangle(cornerRadius:16))
+                .overlay(RoundedRectangle(cornerRadius:16).strokeBorder(Ink.stroke,lineWidth:1))
+            ScrollView {
+                VStack(alignment:.leading,spacing:8) {
+                    ForEach(Array(releases.enumerated()),id:\.offset) { index,release in
+                        HStack(spacing:8) {
+                            Text("v"+(index==0 ? current : release.0)).font(.system(size:11.5,weight:.bold))
+                                .foregroundStyle(index==0 ? Ink.background : Ink.text)
+                                .padding(.horizontal,8).padding(.vertical,3)
+                                .background(index==0 ? Ink.text : Ink.pill,in:Capsule())
+                            Text(index==0 ? "最新升级" : "上版回顾").font(.system(size:12,weight:.bold))
+                                .foregroundStyle(index==0 ? Ink.text : Ink.muted)
+                        }.padding(.top,index==0 ? 0 : 6)
+                        ForEach(Array(release.1.enumerated()),id:\.offset) { _,item in
+                            HStack(spacing:11) {
+                                WelcomeSchematic(chart:item.chart).frame(width:62,height:46)
+                                VStack(alignment:.leading,spacing:3) {
+                                    Text(item.title).font(.system(size:13.5,weight:.bold)).foregroundStyle(Ink.text)
+                                    Text(item.detail).font(.system(size:11.8)).foregroundStyle(Ink.muted)
+                                        .fixedSize(horizontal:false,vertical:true)
+                                }.frame(maxWidth:.infinity,alignment:.leading)
+                            }.padding(10).background(Ink.pill,in:RoundedRectangle(cornerRadius:14))
+                                .overlay(RoundedRectangle(cornerRadius:14).strokeBorder(Ink.stroke,lineWidth:1))
+                        }
+                    }
+                }
+            }.frame(height:max(100,min(300,maxHeight-228)))
+            Button(action:dismiss) {
+                Text("开始体验").font(.system(size:15,weight:.bold)).foregroundStyle(Ink.background)
+                    .frame(maxWidth:.infinity,minHeight:44)
+                    .background(Ink.text,in:RoundedRectangle(cornerRadius:15))
+            }.buttonStyle(.plain)
+        }.padding(18)
+            .background(Ink.card,in:RoundedRectangle(cornerRadius:24))
+            .overlay(RoundedRectangle(cornerRadius:24).strokeBorder(Ink.stroke,lineWidth:1))
+            .shadow(color:.black.opacity(0.3),radius:18,y:4)
+            .onExitCommand(perform:dismiss)
+    }
+}
+private struct WelcomeChart:View {
+    var body:some View {
+        Canvas { context,size in
+            let w=size.width,h=size.height
+            for y in [0.35,0.72] {
+                var grid=Path(); grid.move(to:CGPoint(x:4,y:h*y)); grid.addLine(to:CGPoint(x:w-4,y:h*y))
+                context.stroke(grid,with:.color(Ink.muted.opacity(0.25)),lineWidth:1)
+            }
+            let points=[CGPoint(x:4,y:h*0.78),CGPoint(x:w*0.24,y:h*0.62),CGPoint(x:w*0.44,y:h*0.70),
+                        CGPoint(x:w*0.68,y:h*0.36),CGPoint(x:w-9,y:h*0.20)]
+            var line=Path(); line.addLines(points)
+            var area=line; area.addLine(to:CGPoint(x:w-9,y:h)); area.addLine(to:CGPoint(x:4,y:h)); area.closeSubpath()
+            context.fill(area,with:.linearGradient(Gradient(colors:[Ink.up.opacity(0.22),.clear]),
+                startPoint:.zero,endPoint:CGPoint(x:0,y:h)))
+            context.stroke(line,with:.color(Ink.up),style:StrokeStyle(lineWidth:2.1,lineCap:.round,lineJoin:.round))
+            if let end=points.last {
+                context.fill(Path(ellipseIn:CGRect(x:end.x-5,y:end.y-5,width:10,height:10)),with:.color(Ink.up.opacity(0.2)))
+                context.fill(Path(ellipseIn:CGRect(x:end.x-2.6,y:end.y-2.6,width:5.2,height:5.2)),with:.color(Ink.up))
+            }
+            context.draw(Text("✦").font(.system(size:10)).foregroundStyle(.orange),at:CGPoint(x:w*0.22,y:h*0.22))
+        }
+    }
+}
+private struct WelcomeSchematic:View {
+    let chart:Bool
+    var body:some View {
+        RoundedRectangle(cornerRadius:10).fill(Ink.background)
+            .overlay {
+                if chart { WelcomeChart().padding(6) }
+                else {
+                    VStack(alignment:.leading,spacing:4) {
+                        Capsule().fill(Ink.muted.opacity(0.5)).frame(width:17,height:3)
+                        Capsule().fill(Ink.text).frame(width:26,height:5)
+                        Capsule().fill(Ink.up).frame(width:16,height:3)
+                        Capsule().fill(Ink.muted.opacity(0.4)).frame(width:43,height:3)
+                    }.frame(maxWidth:.infinity,alignment:.leading).padding(7)
+                }
+            }
+            .overlay(RoundedRectangle(cornerRadius:10).strokeBorder(Ink.stroke,lineWidth:1))
+    }
+}

@@ -1,0 +1,452 @@
+{
+  "SPCX": [
+    "SpaceX",
+    "Space X",
+    "太空探索技术",
+    "太空探索技術",
+    "星链",
+    "星鏈",
+    "Starlink"
+  ],
+  "NVDA": [
+    "英伟达",
+    "英偉達",
+    "輝達",
+    "黄仁勋",
+    "黃仁勳",
+    "GeForce",
+    "NVIDIA Corp"
+  ],
+  "MSFT": [
+    "微软",
+    "微軟",
+    "Microsoft Azure",
+    "微软云"
+  ],
+  "AAPL": [
+    "苹果",
+    "蘋果",
+    "iPhone",
+    "iPad",
+    "MacBook",
+    "Apple Watch"
+  ],
+  "TSLA": [
+    "特斯拉",
+    "Tesla Motors",
+    "Cybertruck",
+    "Model Y",
+    "Model 3"
+  ],
+  "GOOGL": [
+    "谷歌",
+    "Google Cloud",
+    "DeepMind",
+    "YouTube"
+  ],
+  "GOOG": [
+    "谷歌",
+    "Google Cloud",
+    "DeepMind",
+    "YouTube"
+  ],
+  "META": [
+    "Meta",
+    "脸书",
+    "臉書",
+    "Facebook",
+    "Instagram",
+    "WhatsApp",
+    "扎克伯格"
+  ],
+  "AMZN": [
+    "亚马逊",
+    "亞馬遜",
+    "AWS",
+    "Amazon Web Services"
+  ],
+  "TSM": [
+    "台积电",
+    "台積電",
+    "臺積電",
+    "TSMC",
+    "台湾积体电路"
+  ],
+  "AMD": [
+    "超威半导体",
+    "超微半导体",
+    "超威半導體",
+    "超微半導體",
+    "苏姿丰",
+    "Ryzen"
+  ],
+  "SMCI": [
+    "超微电脑",
+    "超微電腦",
+    "Super Micro Computer",
+    "Supermicro"
+  ],
+  "AVGO": [
+    "博通",
+    "博通公司"
+  ],
+  "INTC": [
+    "英特尔",
+    "英特爾"
+  ],
+  "ASML": [
+    "阿斯麦",
+    "艾司摩尔",
+    "艾司摩爾",
+    "阿斯麥"
+  ],
+  "MU": [
+    "美光科技",
+    "Micron Technology"
+  ],
+  "LRCX": [
+    "泛林集团",
+    "拉姆研究"
+  ],
+  "MRVL": [
+    "迈威尔科技",
+    "Marvell",
+    "迈威尔"
+  ],
+  "QCOM": [
+    "高通",
+    "骁龙",
+    "Snapdragon"
+  ],
+  "ARM": [
+    "安谋",
+    "安謀"
+  ],
+  "STM": [
+    "意法半导体",
+    "STMicroelectronics"
+  ],
+  "ON": [
+    "安森美",
+    "ON Semiconductor",
+    "onsemi"
+  ],
+  "TER": [
+    "泰瑞达",
+    "Teradyne"
+  ],
+  "SWKS": [
+    "思佳讯",
+    "Skyworks"
+  ],
+  "ALAB": [
+    "Astera Labs",
+    "AsteraLabs"
+  ],
+  "BRK.B": [
+    "伯克希尔·哈撒韦",
+    "伯克希尔",
+    "伯克希爾",
+    "伯克夏",
+    "巴郡",
+    "Berkshire Hathaway",
+    "Berkshire",
+    "BRK/B"
+  ],
+  "BRK.A": [
+    "伯克希尔·哈撒韦 A",
+    "伯克希尔",
+    "Berkshire Hathaway"
+  ],
+  "SPY": [
+    "SPDR 标普500 ETF",
+    "SPDR S&P 500",
+    "SPDR标普500ETF"
+  ],
+  "QQQ": [
+    "景顺 QQQ",
+    "Invesco QQQ Trust",
+    "景顺QQQ",
+    "纳指100ETF",
+    "纳斯达克100 ETF"
+  ],
+  "QQQM": [
+    "景顺纳斯达克100 ETF",
+    "纳指100ETF",
+    "纳指一百ETF",
+    "纳斯达克100 ETF",
+    "Invesco NASDAQ-100 ETF"
+  ],
+  "SMH": [
+    "VanEck 半导体 ETF",
+    "VanEck半导体",
+    "VanEck Semiconductor"
+  ],
+  "NVDL": [
+    "两倍做多英伟达 ETF",
+    "2倍做多英伟达",
+    "GraniteShares 2x Long NVDA"
+  ],
+  "TQQQ": [
+    "三倍做多纳指100 ETF",
+    "3倍做多纳指"
+  ],
+  "SQQQ": [
+    "三倍做空纳指100 ETF",
+    "3倍做空纳指"
+  ],
+  "SOXL": [
+    "三倍做多半导体 ETF",
+    "3倍做多半导体"
+  ],
+  "SOXS": [
+    "三倍做空半导体 ETF",
+    "3倍做空半导体"
+  ],
+  "VOO": [
+    "先锋标普500 ETF",
+    "Vanguard S&P 500 ETF"
+  ],
+  "IVV": [
+    "安硕核心标普500 ETF"
+  ],
+  "TSLL": [
+    "两倍做多特斯拉 ETF",
+    "2倍做多特斯拉"
+  ],
+  "GLD": [
+    "SPDR 黄金 ETF",
+    "SPDR Gold Shares"
+  ],
+  "ANT": [
+    "Anthropic",
+    "Anthropic PBC",
+    "Claude Code"
+  ],
+  "CRWV": [
+    "CoreWeave",
+    "Core Weave"
+  ],
+  "NFLX": [
+    "奈飞",
+    "网飞",
+    "網飛"
+  ],
+  "ORCL": [
+    "甲骨文",
+    "Oracle"
+  ],
+  "CRM": [
+    "赛富时",
+    "Salesforce"
+  ],
+  "NOW": [
+    "ServiceNow"
+  ],
+  "ANET": [
+    "阿里斯塔网络",
+    "Arista Networks",
+    "Arista"
+  ],
+  "DELL": [
+    "戴尔",
+    "Dell Technologies"
+  ],
+  "ADBE": [
+    "奥多比",
+    "Adobe"
+  ],
+  "MSTR": [
+    "微策略",
+    "MicroStrategy",
+    "Strategy Inc"
+  ],
+  "COIN": [
+    "Coinbase",
+    "Coinbase Global"
+  ],
+  "HOOD": [
+    "Robinhood",
+    "罗宾汉"
+  ],
+  "IBKR": [
+    "盈透证券",
+    "Interactive Brokers"
+  ],
+  "PLTR": [
+    "帕兰提尔",
+    "帕兰蒂尔"
+  ],
+  "LITE": [
+    "Lumentum",
+    "鲁门特姆"
+  ],
+  "COHR": [
+    "相干公司",
+    "Coherent Corp"
+  ],
+  "CEG": [
+    "星座能源",
+    "Constellation Energy"
+  ],
+  "NBIS": [
+    "Nebius",
+    "Nebius Group"
+  ],
+  "IONQ": [
+    "IonQ"
+  ],
+  "RKLB": [
+    "火箭实验室",
+    "Rocket Lab"
+  ],
+  "AVAV": [
+    "AeroVironment"
+  ],
+  "JPM": [
+    "摩根大通",
+    "JPMorgan",
+    "J.P. Morgan",
+    "小摩"
+  ],
+  "MS": [
+    "摩根士丹利",
+    "Morgan Stanley",
+    "大摩"
+  ],
+  "GS": [
+    "高盛",
+    "Goldman Sachs"
+  ],
+  "BLK": [
+    "贝莱德",
+    "BlackRock"
+  ],
+  "V": [
+    "维萨",
+    "Visa Inc"
+  ],
+  "MA": [
+    "万事达",
+    "Mastercard"
+  ],
+  "UNH": [
+    "联合健康",
+    "UnitedHealth"
+  ],
+  "LLY": [
+    "礼来",
+    "Eli Lilly"
+  ],
+  "BA": [
+    "波音",
+    "Boeing"
+  ],
+  "DIS": [
+    "迪士尼",
+    "Disney"
+  ],
+  "XOM": [
+    "埃克森美孚",
+    "ExxonMobil"
+  ],
+  "FUTU": [
+    "富途控股",
+    "富途",
+    "富途证券",
+    "Futu Holdings"
+  ],
+  "PDD": [
+    "拼多多",
+    "Temu",
+    "PDD Holdings"
+  ],
+  "BABA": [
+    "阿里巴巴",
+    "阿里云",
+    "Alibaba"
+  ],
+  "JD": [
+    "京东",
+    "JD.com"
+  ],
+  "BIDU": [
+    "百度",
+    "Baidu"
+  ],
+  "XPEV": [
+    "小鹏汽车",
+    "小鹏",
+    "XPeng"
+  ],
+  "LI": [
+    "理想汽车",
+    "Li Auto"
+  ],
+  "HK00700": [
+    "腾讯控股",
+    "腾讯",
+    "騰訊",
+    "Tencent"
+  ],
+  "HK09988": [
+    "阿里巴巴",
+    "阿里云",
+    "Alibaba"
+  ],
+  "HK01810": [
+    "小米集团",
+    "小米",
+    "Xiaomi"
+  ],
+  "HK01211": [
+    "比亚迪",
+    "比亞迪",
+    "BYD"
+  ],
+  "HK09868": [
+    "小鹏汽车",
+    "小鹏",
+    "XPeng"
+  ],
+  "HK09618": [
+    "京东集团",
+    "京东",
+    "JD.com"
+  ],
+  "HK00981": [
+    "中芯国际",
+    "SMIC"
+  ],
+  "HK09888": [
+    "百度",
+    "Baidu"
+  ],
+  "HK00388": [
+    "香港交易所",
+    "港交所"
+  ],
+  "HK03750": [
+    "宁德时代",
+    "CATL"
+  ],
+  "300750": [
+    "宁德时代",
+    "CATL"
+  ],
+  "002594": [
+    "比亚迪",
+    "比亞迪",
+    "BYD"
+  ],
+  "688981": [
+    "中芯国际",
+    "SMIC"
+  ],
+  "300059": [
+    "东方财富"
+  ],
+  "688256": [
+    "寒武纪"
+  ]
+}

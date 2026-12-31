@@ -1,0 +1,67 @@
+name: Native macOS build
+on:
+  push:
+    branches: [mac-native]
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: Publish a GitHub release after validation
+        type: boolean
+        default: false
+        required: true
+      notes:
+        description: Release notes
+        type: string
+        default: ""
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Test Swift package
+        run: swift test --build-system native -debug-info-format none -j 4 -Xswiftc -gnone
+      - name: Build universal app and test update
+        env:
+          RELEASE_NOTES: ${{ inputs.notes }}
+        run: |
+          bash scripts/release-assets.sh
+          bash scripts/test-update.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: native-macos-release
+          path: dist/release/*
+          if-no-files-found: error
+  publish:
+    if: ${{ inputs.publish }}
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: native-macos-release
+          path: release
+      - name: Publish native release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TARGET_SHA: ${{ github.sha }}
+          RELEASE_NOTES: ${{ inputs.notes }}
+        run: |
+          set -euo pipefail
+          version=$(python3 -c 'import json; print(json.load(open("release/native-manifest.json"))["version"])')
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          tag="native-v$version"
+          archive="release/LangLiCai-Lite-Native-$version-macOS.zip"
+          test -f "$archive"
+          existing=$(gh api "repos/$GH_REPO/git/ref/tags/$tag" --jq '.object.sha' 2>/dev/null || true)
+          if [[ -n "$existing" && "$existing" != "$TARGET_SHA" ]]; then
+            echo "Tag already points to another commit" >&2
+            exit 1
+          fi
+          printf '%s\n' "$RELEASE_NOTES" > notes.txt
+          gh release create "$tag" "$archive" "$archive.sha256" release/native-manifest.json \
+            --target "$TARGET_SHA" --title "浪理财Lite 原生 $version" --notes-file notes.txt --latest=false
