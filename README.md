@@ -21,6 +21,17 @@
 
 ---
 
+## 两条技术路线
+
+本仓库同时维护两条 macOS 实现路线，分别对应不同分支，互不干扰、独立安装与存储数据：
+
+| 分支 | 技术路线 | 核心实现 | 适用场景 | 发布标签 |
+| --- | --- | --- | --- | --- |
+| [`main`](https://github.com/Longwishine/langlicai-lite-for-macos/tree/main) / [`mac`](https://github.com/Longwishine/langlicai-lite-for-macos/tree/mac) | **Android 沙盒容器版** | Hypervisor.framework + Android 14 + scrcpy 60fps 投屏 | 与 Android 端行为完全一致、快速同步 | 原有 Release 规则 |
+| [`mac-native`](https://github.com/Longwishine/langlicai-lite-for-macos/tree/mac-native) | **纯原生 macOS 版** | SwiftUI + AppKit + Swift Charts（最低 macOS 14） | 原生性能、动态窗口布局、独立本地账本 | `native-v*`（含 `.dmg` / `.zip`） |
+
+---
+
 ## 📸 实机演示
 
 <p align="center">
