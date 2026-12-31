@@ -196,7 +196,7 @@ enum NativeUpdateService {
     }
 }
 struct UpdatePage:View {
-    @Environment(\.dismiss) private var dismiss
+    @Environment(\.windowDismiss) private var dismiss
     @State private var release:NativeRelease?
     @State private var staged:URL?
     @State private var busy=false
@@ -204,6 +204,7 @@ struct UpdatePage:View {
     @State private var confirm=false
     var available:Bool { release?.version.map {$0>NativeUpdateService.installed} ?? false }
     var body:some View {
+        ScrollView {
         VStack(alignment:.leading,spacing:16) {
             HStack { Text("应用更新").font(.title2.bold()); Spacer(); Button("关闭") { dismiss() }.disabled(busy) }
             Text("当前版本 " + NativeUpdateService.installed.description).foregroundStyle(Ink.muted)
@@ -223,16 +224,20 @@ struct UpdatePage:View {
                 }
                 if staged != nil { Button("安装并重启") { confirm=true }.disabled(busy) }
             }
-        }.padding(22).frame(width:440)
+        }.padding(22).frame(maxWidth:.infinity,alignment:.leading)
+        }.frame(maxWidth:.infinity,maxHeight:.infinity)
         .task { await check() }
-        .confirmationDialog("安装原生更新并重启？",isPresented:$confirm) {
-            Button("安装并重启") {
-                guard let staged, let version=release?.version else { return }
-                do { try NativeUpdateService.install(staged,version:version) }
-                catch { status=error.localizedDescription }
-            }
-            Button("取消",role:.cancel) {}
-        } message: { Text("应用将退出并替换为已校验的新版本。账本保留在原位置。") }
+        .windowSheet(isPresented:$confirm,width:420,height:240) {
+            WindowNoticeContent(title:"安装原生更新并重启？",message:"应用将退出并替换为已校验的新版本。账本保留在原位置。",actions:[
+                ("取消",{ confirm=false }),
+                ("安装并重启",{
+                    confirm=false
+                    guard let staged,let version=release?.version else { return }
+                    do { try NativeUpdateService.install(staged,version:version) }
+                    catch { status=error.localizedDescription }
+                })
+            ])
+        }
     }
     @MainActor func check() async {
         busy=true; defer { busy=false }

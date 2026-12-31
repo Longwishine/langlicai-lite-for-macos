@@ -1,0 +1,76 @@
+import XCTest
+@testable import NativeLite
+
+final class PortfolioMixedMarketTests:XCTestCase {
+    private func date(_ c:Currency,_ day:Int,_ h:Int,_ m:Int,_ s:Int=0) -> Date {
+        ExchangeCalendar.calendar(c).date(from:DateComponents(year:2026,month:11,day:day,hour:h,minute:m,second:s))!
+    }
+    private func bar(_ t:Date,_ price:Double,_ source:String="腾讯") -> TrendBar {
+        TrendBar(date:t,open:price,high:price,low:price,close:price,source:source)
+    }
+
+    func testAsiaMondayCarriesFridayUSCloseWithoutFutureValues() {
+        let cn=[bar(date(.cny,6,14,59),10),bar(date(.cny,9,9,30),11),bar(date(.cny,9,10,0),12)]
+        let us=[bar(date(.usd,6,15,59),100),bar(date(.usd,6,16,0),101),
+                bar(date(.usd,9,9,30),105)]
+        let full=FinancialPlot.weightedMinutes(series:[cn,us],factors:[2,3],cash:10,
+            currencies:[.cny,.usd],activeMarkets:true)
+        let monday=PortfolioMinuteWindows.window(full,period:"1d",currencies:[.cny,.usd])
+        // The latest observation is US Monday, so the current US civil day is
+        // the full-day anchor. No later price is used on Asian Monday morning.
+        let asia=full.first {$0.date==date(.cny,9,9,30)}
+        XCTAssertEqual(asia?.close,10+11*2+101*3)
+        XCTAssertEqual(asia?.valuationInputs?[1].observedAt,date(.usd,6,16,0))
+        XCTAssertEqual(asia?.valuationInputs?[1].carried,true)
+        XCTAssertTrue(full.allSatisfy { b in (b.valuationInputs ?? []).allSatisfy {$0.observedAt<=b.date} })
+        XCTAssertEqual(monday.last?.close,10+12*2+105*3)
+        let beforeUS=FinancialPlot.weightedMinutes(series:[cn,Array(us.prefix(2))],factors:[2,3],cash:10,
+            currencies:[.cny,.usd],activeMarkets:true)
+        let asiaDay=PortfolioMinuteWindows.window(beforeUS,period:"1d",currencies:[.cny,.usd])
+        XCTAssertEqual(asiaDay.map(\.date),[date(.cny,9,9,30),date(.cny,9,10,0)])
+        XCTAssertEqual(asiaDay.last?.close,10+12*2+101*3)
+        XCTAssertEqual(PortfolioMinuteWindows.window(beforeUS,period:"5m",currencies:[.cny,.usd]).count,1)
+        let plot=FinancialPlot(bars:asiaDay,range:.day,markets:[.cny,.usd])
+        XCTAssertEqual(plot.start,date(.cny,9,9,15))
+        XCTAssertEqual(plot.end,date(.cny,9,15,0))
+    }
+
+    func testUSMondayUsesKnownAsiaCloseAndPreservesSeconds() {
+        let cn=[bar(date(.cny,9,15,0),20,"腾讯")]
+        let us=[bar(date(.usd,9,9,30,15),100,"百度"),bar(date(.usd,9,9,31,40),101,"百度")]
+        let result=FinancialPlot.weightedMinutes(series:[cn,us],factors:[1,1],cash:0,
+            currencies:[.cny,.usd],activeMarkets:true)
+        XCTAssertEqual(result.map(\.close),[120,121])
+        XCTAssertEqual(result.map(\.date),us.map(\.date))
+        XCTAssertEqual(result.last?.valuationInputs?.first?.observedAt,cn[0].date)
+        XCTAssertEqual(result.last?.valuationInputs?.first?.carried,true)
+        XCTAssertTrue(result.last?.source?.contains("百度")==true)
+    }
+
+    func testSparseLocalSamplesDoNotEraseHistoricalMinutes() {
+        let history=(0..<5).map {bar(date(.usd,9,10,0).addingTimeInterval(Double($0)*60),Double(100+$0))}
+        let local=[bar(date(.usd,9,10,0,20),200,"本地采样"),
+                   bar(date(.usd,9,10,4,20),204,"本地采样")]
+        let merged=PortfolioMinuteWindows.merge(history:history,local:local,period:"1h",currencies:[.usd])
+        XCTAssertEqual(merged.map(\.close),[200,101,102,103,204])
+        XCTAssertEqual(merged.first?.date,local.first?.date)
+    }
+
+    func testPinSurvivesVerticalDragAndRefreshesOrExpires() {
+        let t=date(.usd,9,10,0), next=date(.usd,9,10,1)
+        var cursor=FinancialCursorState()
+        XCTAssertEqual(cursor.tap(t),t)
+        XCTAssertFalse(cursor.endDrag()) // Vertical movement never starts a horizontal drag.
+        XCTAssertTrue(cursor.isPinned)
+        let refreshed=FinancialPlot(bars:[bar(t,105),bar(next,106)],range:.day,markets:[.usd])
+        XCTAssertEqual(cursor.reconcile(refreshed)?.close,105)
+        let expired=FinancialPlot(bars:[bar(next,106)],range:.day,markets:[.usd])
+        XCTAssertNil(cursor.reconcile(expired))
+        XCTAssertFalse(cursor.isPinned)
+        _=cursor.tap(next)
+        cursor.horizontalDrag()
+        XCTAssertFalse(cursor.isPinned)
+        XCTAssertTrue(cursor.endDrag())
+        XCTAssertFalse(cursor.dragging)
+    }
+}

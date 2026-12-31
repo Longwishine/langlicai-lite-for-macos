@@ -93,7 +93,7 @@ actor NewsTranslationCache {
 struct NewsReader: View {
     @EnvironmentObject var store: PortfolioStore
     @Environment(\.colorScheme) private var scheme
-    @Environment(\.dismiss) private var dismiss
+    @Environment(\.windowDismiss) private var dismiss
     let item: NewsItem
     @StateObject private var web = ReaderNavigation()
     @State private var showLinkCopied = false
@@ -134,8 +134,10 @@ struct NewsReader: View {
                     .overlay { if web.loading { ProgressView().padding(14).background(.regularMaterial,in:Capsule()) } }
             }
         }
-        .frame(minWidth:420,idealWidth:620,minHeight:480,idealHeight:690)
-        .alert("链接已复制",isPresented:$showLinkCopied) { Button("好",role:.cancel) {} }
+        .frame(maxWidth:.infinity,maxHeight:.infinity)
+        .windowSheet(isPresented:$showLinkCopied,width:380,height:190) {
+            WindowNoticeContent(title:"链接已复制",message:"",actions:[("好",{ showLinkCopied=false })])
+        }
     }
 }
 

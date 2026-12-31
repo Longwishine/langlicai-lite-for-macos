@@ -206,7 +206,7 @@ struct HoldingsWeather: View {
             }
         }.padding(.horizontal,15).padding(.top,14.125).padding(.bottom,19.125)
             .frame(maxWidth:.infinity,alignment:.leading).surface()
-            .sheet(isPresented:$detail) { WeatherDetail(title:"持仓天气",samples:samples,holdings:true) }
+            .windowSheet(isPresented:$detail,width:460,height:580) { WeatherDetail(title:"持仓天气",samples:samples,holdings:true) }
             .contentShape(Rectangle()).onTapGesture { detail=true }
     }
 }

@@ -84,27 +84,28 @@ enum HeatmapMovement {
 struct HeatmapStockDetail:View {
     @EnvironmentObject var store:PortfolioStore
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.windowDismiss) private var windowDismiss
     let stock:CatalogStock
-    let period:String
-    let quote:Quote?
-    let change:Double?
-    let area:Double
+    @ObservedObject var book:HeatmapQuoteBook
+    var close:(()->Void)?=nil
+    var panelHeight:CGFloat?=nil
     @State private var fundamentals:HeatmapFundamentals?
     @State private var interval="分时"
     @State private var bars:[TrendBar]=[]
     @State private var chartLoading=false
+    @State private var chartFailed=false
+    @State private var chartRetry=0
     @State private var depth=5
     @State private var movement:HeatmapMovement.Reading?
     @State private var translated:[String]=[]
     @State private var movementStatus="正在查询 Finviz…"
     @State private var report=false
     @State private var refreshID=0
-    private let intervals=["分时","五日","日K","周K","月K","5分钟","1小时"]
-    private var current:Quote? {
-        guard let live=fundamentals?.quote else { return quote }
-        if let quote, quote.sourceTime>live.sourceTime { return quote }
-        return live
-    }
+    private var period:String { book.period }
+    private var personal:Bool { book.scope=="持仓" }
+    private var change:Double? { book.change(for:stock.id) }
+    private var area:Double { book.area(for:stock.id) ?? 0 }
+    private var current:Quote? { book.quote(for:stock.id) }
     private var currency:Currency { currencyForSymbol(stock.id) }
     private var priceChange:Decimal? {
         guard let q=current, let base=q.previousClose else { return nil }
@@ -120,7 +121,7 @@ struct HeatmapStockDetail:View {
         return String(format:"%.2f",n)
     }
     private func price(_ n:Decimal?) -> String {
-        n.map { NSDecimalNumber(decimal:$0).stringValue } ?? "—"
+        n.map { StockPriceFormat.number(NSDecimalNumber(decimal:$0).doubleValue) } ?? "—"
     }
     private func metric(_ label:String,_ value:String,color:Color=Ink.text) -> some View {
         VStack(alignment:.leading,spacing:3) {
@@ -141,33 +142,48 @@ struct HeatmapStockDetail:View {
         let f=DateFormatter()
         f.locale=Locale(identifier:"en_US_POSIX"); f.dateFormat="MM-dd HH:mm"
         let labels:[ExchangeCalendar.Phase:String]=[.regular:"盘中",.pre:"盘前",.post:"盘后",.night:"夜盘",.closed:"休市"]
-        let label=currency == .usd ? labels[ExchangeCalendar.phase(q.sourceTime)] ?? "" : ""
+        let label:String
+        switch book.smartDisposition(for:stock.id) {
+        case .inherited(let name): label=name
+        case .live where ExchangeCalendar.weekendWindow(Date()) != nil: label="休市估值"
+        default: label=currency == .usd ? labels[ExchangeCalendar.phase(q.sourceTime)] ?? "" : ""
+        }
         return [label,source,f.string(from:q.sourceTime)].filter {!$0.isEmpty}.joined(separator:" · ")
     }
     @ViewBuilder private var quoteStamp:some View {
         if let stampText { Text(stampText).font(.system(size:11)).foregroundStyle(Ink.muted) }
     }
     var body:some View {
+        TimelineView(.periodic(from:.now,by:15)) { _ in detailContent }
+    }
+    private var detailContent:some View {
         VStack(alignment:.leading,spacing:0) {
+            if panelHeight != nil {
+                Capsule().fill(Ink.muted.opacity(0.65)).frame(width:36,height:4)
+                    .frame(maxWidth:.infinity).padding(.top,12).padding(.bottom,2)
+                Text(stock.name+" · "+stock.id).font(.system(size:18.75,weight:.bold))
+                    .padding(.horizontal,18.75).padding(.top,14.1).padding(.bottom,11.25)
+            }
             ScrollView {
-                VStack(alignment:.leading,spacing:14) {
-                    Text(stock.name+" · "+stock.id).font(.system(size:22,weight:.bold))
+                VStack(alignment:.leading,spacing:12.2) {
+                    if panelHeight == nil { Text(stock.name+" · "+stock.id).font(.system(size:22,weight:.bold)) }
                     HStack(spacing:10) {
-                        StockBadge(symbol:stock.id,size:42)
-                        Text(price(current?.price)).font(.system(size:26,weight:.bold)).foregroundStyle(Ink.text)
+                        StockBadge(symbol:stock.id,size:39.4)
+                        Text(price(current?.price)).font(.system(size:21.6,weight:.bold)).foregroundStyle(Ink.text)
                         Spacer()
                         Button { store.toggleWatch(stock.id) } label: {
                             Label(store.data.watchlist.contains(stock.id) ? "已自选" : "加自选",
                                   systemImage:store.data.watchlist.contains(stock.id) ? "star.fill" : "star")
-                                .font(.system(size:13,weight:.semibold)).padding(10)
-                                .background(Ink.pill,in:RoundedRectangle(cornerRadius:12))
+                                .font(.system(size:13,weight:.semibold)).frame(width:88,height:40)
+                                .foregroundStyle(store.data.watchlist.contains(stock.id) ? Ink.adaptive(0x14161a,0xffffff) : Ink.text)
+                                .background(store.data.watchlist.contains(stock.id) ? Ink.adaptive(0xe8ecf2,0x1a1e24) : Ink.pill,in:RoundedRectangle(cornerRadius:13))
                         }.buttonStyle(.plain)
                     }
                     quoteStamp
                     HStack {
                         metric(period=="1D" ? "今日涨跌" : period,shownChange.map {String(format:"%+.2f%%",$0)} ?? "—",color:shownChange.map {$0>=0 ? Ink.up : Ink.down} ?? Ink.muted)
-                        metric(period=="1D" ? "涨跌额" : "今日涨跌额",price(priceChange),color:tint)
-                        metric(position == nil ? "市值" : "持仓市值",amount(area))
+                        metric(period=="1D" ? "涨跌额" : "今日涨跌额",priceChange.map {($0>0 ? "+" : "")+price($0)} ?? "—",color:tint)
+                        metric(personal ? "持仓市值" : "市值",area>0 ? amount(area) : "—")
                     }
                     if currency == .usd {
                         Button { report=true } label: {
@@ -193,9 +209,7 @@ struct HeatmapStockDetail:View {
                         metric("成交额",amount(current?.turnover))
                         metric("成交量",amount(fundamentals?.volume))
                     }
-                    ScrollView(.horizontal,showsIndicators:false) {
-                        SegmentBar(options:intervals,selection:$interval,label:{$0})
-                    }
+                    StockRangePicker(selection:$interval,currency:currency)
                     chart
                     HStack {
                         Text("买卖盘口").font(.system(size:16,weight:.bold))
@@ -207,27 +221,29 @@ struct HeatmapStockDetail:View {
                         Divider()
                         ForEach(Array(data.bids.prefix(depth).enumerated()),id:\.offset) { i,l in level("买",i,l) }
                     } else { Text("暂无盘口数据").font(.caption).foregroundStyle(Ink.muted) }
-                    if let position {
-                        HStack {
-                            metric("持仓数量",decimalText(position.shares))
-                            metric("平均成本",money(position.average,position.currency))
-                        }
-                    }
                     if let url=URL(string:"https://gu.qq.com/"+(MarketService.code(stock.id) ?? stock.id)) {
                         Link("腾讯行情 ↗",destination:url).font(.caption)
                     }
-                }.padding(20)
-            }
-            Divider()
-            Button("关闭") { dismiss() }.frame(maxWidth:.infinity).padding(12)
-        }.frame(width:500,height:620)
+                }.padding(.horizontal,18.75).padding(.vertical,7.5)
+            }.frame(height:panelHeight)
+            if panelHeight == nil { Divider() }
+            Button {
+                if let close { close() } else if windowDismiss.isPresented { windowDismiss() } else { dismiss() }
+            } label: {
+                Text("关闭").font(.system(size:15,weight:.bold)).frame(maxWidth:.infinity,minHeight:47)
+                    .controlSurface(radius:15,pill:true)
+            }.buttonStyle(.plain).padding(.horizontal,18.75).padding(.top,9.4).padding(.bottom,16.9)
+        }.frame(width:panelHeight == nil ? 500 : nil,height:panelHeight == nil ? 620 : nil)
             .foregroundStyle(Ink.text)
-            .sheet(isPresented:$report) { movementSheet }
+            .windowSheet(isPresented:$report) { movementSheet }
             .task(id:stock.id+"|\(refreshID)") {
                 guard !store.preview else { movementStatus="示例预览"; return }
                 while !Task.isCancelled {
                     let fresh=await HeatmapFundamentals.fetch(stock.id)
-                    if !Task.isCancelled, let fresh { fundamentals=fresh }
+                    if !Task.isCancelled, let fresh {
+                        fundamentals=fresh
+                        book.mergeRegular(fresh.quote)
+                    }
                     if !store.autoRefresh { break }
                     try? await Task.sleep(for:.seconds(30))
                 }
@@ -255,41 +271,55 @@ struct HeatmapStockDetail:View {
             Text(amount(l.volume)).foregroundStyle(Ink.muted)
         }.font(.system(size:13,weight:.medium))
     }
+    private var chartBaseline:Double? {
+        guard interval=="分时",let q=current,let last=bars.last,
+              ExchangeCalendar.calendar(currency).isDate(q.sourceTime,inSameDayAs:last.date),
+              let close=q.previousClose,close>0 else { return nil }
+        return NSDecimalNumber(decimal:close).doubleValue
+    }
     private var chart:some View {
-        VStack(alignment:.leading,spacing:6) {
-            if let last=bars.last {
-                Text(last.date.formatted(date:.abbreviated,time:.shortened)+"  "+String(format:"%.2f",last.close))
-                    .font(.caption).foregroundStyle(Ink.muted)
-                Chart(bars) { b in
-                    if ["日K","周K","月K"].contains(interval) {
-                        RuleMark(x:.value("时间",b.date),yStart:.value("低",b.low),yEnd:.value("高",b.high))
-                            .foregroundStyle(b.close>=b.open ? Ink.up : Ink.down)
-                        BarMark(x:.value("时间",b.date),yStart:.value("开",min(b.open,b.close)),yEnd:.value("收",max(b.open,b.close)))
-                            .foregroundStyle(b.close>=b.open ? Ink.up : Ink.down)
-                    } else {
-                        LineMark(x:.value("时间",b.date),y:.value("价格",b.close)).foregroundStyle(tint)
-                    }
-                }.chartYScale(domain:.automatic(includesZero:false)).frame(height:180)
+        VStack(alignment:.leading,spacing:4) {
+            if !bars.isEmpty {
+                StockPriceChart(bars:bars,interval:interval,
+                    cost:position.map {NSDecimalNumber(decimal:$0.average).doubleValue},
+                    baseline:chartBaseline,currency:currency).id(interval)
+                if chartFailed { Text("更新失败 · 保留上次走势").font(.caption).foregroundStyle(Ink.muted) }
             } else {
                 ZStack {
                     RoundedRectangle(cornerRadius:12).fill(Ink.pill)
-                    if chartLoading { ProgressView() } else { Text("暂无走势").font(.caption).foregroundStyle(Ink.muted) }
+                    if chartLoading { ProgressView().controlSize(.small) }
+                    else {
+                        Button("暂无走势 · 点击重试") { chartRetry+=1 }
+                            .buttonStyle(.plain).foregroundStyle(Ink.muted)
+                    }
                 }.frame(height:150)
             }
-        }.task(id:interval) {
-            guard !store.preview else { return }
-            chartLoading=true; bars=[]
-            let periods=["日K":"day","周K":"week","月K":"month"]
-            var result:[TrendBar]
-            if let p=periods[interval] { result=await PortfolioHistory.candles(stock.id,period:p) }
-            else {
-                result=await PortfolioHistory.minutes(stock.id,five:interval=="五日")
-                if let last=result.last {
-                    if interval=="5分钟" { result=result.filter {$0.date>=last.date.addingTimeInterval(-300)} }
-                    if interval=="1小时" { result=result.filter {$0.date>=last.date.addingTimeInterval(-3600)} }
+        }
+        .task(id:"\(interval)|\(chartRetry)|\(store.autoRefresh)") {
+            if store.preview {
+                if let q=current {
+                    let price=NSDecimalNumber(decimal:q.price).doubleValue
+                    let delta=q.previousClose.map {price-NSDecimalNumber(decimal:$0).doubleValue}
+                    bars=PortfolioHistory.preview(totalUSD:price,range:interval=="分时" ? "全天" : interval=="五日" ? "5日" : interval,change:delta)
                 }
+                return
             }
-            if !Task.isCancelled { bars=result; chartLoading=false }
+            chartLoading=true; bars=[]; chartFailed=false
+            while !Task.isCancelled {
+                var result:[TrendBar]
+                if let period=FinancialRange(interval).historyKey {
+                    result=await PortfolioHistory.candles(stock.id,period:period)
+                } else {
+                    result=await PortfolioHistory.minutes(stock.id,five:interval=="五日")
+                }
+                guard !Task.isCancelled else { return }
+                let usable=FinancialRange(interval).candle ? !result.isEmpty : result.count>=2
+                chartFailed = !usable
+                if usable { bars=result }
+                chartLoading=false
+                if !store.autoRefresh { return }
+                do { try await Task.sleep(for:.seconds(46)) } catch { return }
+            }
         }
     }
     private var movementSheet:some View {
@@ -315,6 +345,6 @@ struct HeatmapStockDetail:View {
                     }
                 }
             }
-        }.padding(20).frame(width:420,height:300)
+        }.padding(20).frame(maxWidth:.infinity,maxHeight:.infinity,alignment:.topLeading)
     }
 }

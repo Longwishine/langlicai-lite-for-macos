@@ -8,11 +8,13 @@ enum LitePage: Int, CaseIterable {
     var icon: String { ["wallet.bifold","chart.pie","chart.line.uptrend.xyaxis","square.grid.2x2","text.bubble","slider.horizontal.3"][rawValue] }
 }
 enum LiteSheet: Identifiable {
-    case entry, symbol(String), holdingsShare([Position]), allocation([AllocationSlice]), realized(Bool), ledger, status, advisor, cloud, backup, fullBackup, updates
+    case entry, symbol(String), watchlistSymbol(String), heatmapStock(CatalogStock,HeatmapQuoteBook), holdingsShare([Position]), allocation([AllocationSlice]), realized(Bool), ledger, status, advisor, cloud, backup, fullBackup, updates
     var id: String {
         switch self {
         case .entry: return "entry"
         case .symbol(let s): return "symbol:" + s
+        case .watchlistSymbol(let s): return "watchlistSymbol:" + s
+        case .heatmapStock(let stock,_): return "heatmapStock:" + stock.id
         case .holdingsShare: return "holdingsShare"
         case .allocation: return "allocation"
         case .realized(let bySymbol): return "realized:" + String(bySymbol)
@@ -31,7 +33,7 @@ enum LiteSheet: Identifiable {
     init() { NativeTypography.register() }
     var body: some Scene {
         WindowGroup("浪理财Lite") {
-            LiteRoot().environmentObject(store)
+            WindowPresentationHost { LiteRoot() }.environmentObject(store)
                 .preferredColorScheme(store.darkMode == "dark" ? .dark : store.darkMode == "light" ? .light : nil)
                 .frame(minWidth:320,minHeight:480)
         }
@@ -46,7 +48,11 @@ enum LiteSheet: Identifiable {
                     Button("Android 对照尺寸") { WindowPreset.apply(width:341,height:740) }
                         .keyboardShortcut("1",modifiers:[.command,.option])
                     Button("桌面布局") { WindowPreset.apply(width:720,height:800) }
+                        .keyboardShortcut("2",modifiers:[.command,.option])
                     Button("宽屏布局") { WindowPreset.apply(width:1100,height:760) }
+                        .keyboardShortcut("3",modifiers:[.command,.option])
+                    Button("紧凑窗口") { WindowPreset.apply(width:320,height:480) }
+                        .keyboardShortcut("4",modifiers:[.command,.option])
                 }
             }
         }
@@ -73,6 +79,7 @@ struct LiteRoot: View {
     @State private var editingEntry:Entry?
     @State private var managedEntry:Entry?
     @State private var importReview:LedgerImportReview?
+    @State private var dataNewsKeywords=false
     @State private var confirmingEntry=false
     @State private var toast: String?
     @State private var dataSection = "数据"
@@ -95,19 +102,29 @@ struct LiteRoot: View {
                     AdvisorPage(back:{dataSection="数据"},availableHeight:geo.size.height)
                         .frame(maxWidth:720).padding(.horizontal,11).padding(.top,14)
                         .frame(maxWidth:.infinity,maxHeight:.infinity,alignment:.top)
+                } else if page == .heatmap {
+                    HeatmapPage(full:$heatmapFull,availableHeight:geo.size.height,availableWidth:geo.size.width,
+                        open:{ sheet = .symbol($0) },openStock:{ sheet = .heatmapStock($0,$1) },
+                        interactionsBlocked:isPanel || sheet != nil || showWelcome || store.error != nil || updateNotice != nil)
+                        .frame(maxWidth:heatmapFull ? .infinity : 1080,maxHeight:.infinity,alignment:.topLeading)
+                        .padding(.horizontal,heatmapFull ? 0 : 11)
+                        .padding(.top,heatmapFull ? 0 : 14)
+                        .padding(.bottom,heatmapFull ? 0 : 80)
+                        .frame(maxWidth:.infinity,maxHeight:.infinity,alignment:.top)
                 } else {
                 ScrollView {
                     VStack(alignment:.leading,spacing:14) {
                         switch page {
-                        case .overview: OverviewPage(open:{ sheet = .symbol($0) }, write:{ openEntry(nil) },wide:min(1080,geo.size.width-22)>=600)
+                        case .overview: OverviewPage(open:{ sheet = .symbol($0) }, write:{ openEntry(nil) },wide:min(1080,geo.size.width-22)>=600,
+                                                     openWatchlist:{ sheet = .watchlistSymbol($0) })
                         case .holdings: HoldingsPage(open:{ sheet = .symbol($0) },share:{ sheet = .holdingsShare($0) },
                             allocation:{ sheet = .allocation($0) },wide:min(1080,geo.size.width-22)>=600)
                         case .market: MarketPage(open:{ sheet = .symbol($0) },wide:min(1080,geo.size.width-22)>=600)
-                        case .heatmap: HeatmapPage(full:$heatmapFull,availableHeight:geo.size.height,availableWidth:geo.size.width,open:{ sheet = .symbol($0) })
+                        case .heatmap: EmptyView()
                         case .news: EmptyView()
                         case .data: DataPage(section:$dataSection, open:{ item in
                             if case .entry = item { openEntry(nil) } else { sheet=item }
-                        },edit:{ openEntry($0) },manage:{ managedEntry=$0; confirmingEntry=false },reviewImport:{ importReview=$0 })
+                        },edit:{ openEntry($0) },manage:{ managedEntry=$0; confirmingEntry=false },reviewImport:{ importReview=$0 },showNewsKeywords:{ dataNewsKeywords=true })
                         }
                     }
                     .frame(maxWidth:heatmapFull && page == .heatmap ? .infinity : 1080,alignment:.leading)
@@ -121,7 +138,7 @@ struct LiteRoot: View {
                 if !heatmapFull || page != .heatmap { nav
                     .frame(maxWidth:min(560,geo.size.width-22))
                     .padding(.horizontal,11).padding(.bottom,9) }
-                if store.preview {
+                if store.preview && page != .heatmap {
                     VStack { HStack { Spacer(); Text("示例预览").font(.caption.weight(.semibold))
                         .padding(7).background(.regularMaterial,in:Capsule()) }.padding(10); Spacer() }
                         .allowsHitTesting(false)
@@ -161,15 +178,16 @@ struct LiteRoot: View {
             guard !Task.isCancelled, sheet==nil else { return }
             withAnimation(.easeOut(duration:0.18)) { showWelcome=true }
         }
-        .sheet(item:Binding<LiteSheet?>(get:{ isPanel ? nil : sheet },set:{ sheet=$0 })) { item in
+        .windowSheet(item:Binding<LiteSheet?>(get:{ isPanel ? nil : sheet },set:{ sheet=$0 })) { item in
             Group {
                 switch item {
                 case .entry: EmptyView()
                 case .holdingsShare: EmptyView()
                 case .allocation: EmptyView()
                 case .realized: EmptyView()
-                case .symbol(let symbol):
-                    SymbolDetail(symbol:symbol,openHeatmap:{ sheet=nil; page = .heatmap })
+                case .symbol: EmptyView()
+                case .watchlistSymbol: EmptyView()
+                case .heatmapStock: EmptyView()
                 case .ledger: LedgerPage()
                 case .status: EmptyView()
                 case .advisor: AdvisorPage()
@@ -180,13 +198,13 @@ struct LiteRoot: View {
                 }
             }.environmentObject(store)
         }
-        .alert("提示",isPresented:Binding(get:{store.error != nil},set:{if !$0 { store.error = nil }})) {
-            Button("好") { store.error = nil }
-        } message: { Text(store.error ?? "") }
-        .alert("发现原生版更新",isPresented:Binding(get:{updateNotice != nil},set:{if !$0 { updateNotice=nil }})) {
-            Button("查看更新") { updateNotice=nil; sheet = .updates }
-            Button("稍后",role:.cancel) { updateNotice=nil }
-        } message: { Text("原生版 " + (updateNotice?.description ?? "") + " 已发布。") }
+        .windowSheet(isPresented:Binding(get:{store.error != nil},set:{if !$0 { store.error=nil }}),width:400,height:230) {
+            WindowNoticeContent(title:"提示",message:store.error ?? "",actions:[("好",{ store.error=nil })])
+        }
+        .windowSheet(isPresented:Binding(get:{updateNotice != nil},set:{if !$0 { updateNotice=nil }}),width:400,height:230) {
+            WindowNoticeContent(title:"发现原生版更新",message:"原生版 " + (updateNotice?.description ?? "") + " 已发布。",
+                actions:[("稍后",{ updateNotice=nil }),("查看更新",{ updateNotice=nil; sheet = .updates })])
+        }
         .task {
             if let result=NativeUpdateService.unreadResult() { store.error=result }
             let defaults=UserDefaults.standard
@@ -228,10 +246,39 @@ struct LiteRoot: View {
         }
     }
     @ViewBuilder private var activePanels:some View {
-            if isEntry {
+            if dataNewsKeywords {
+                GeometryReader { geo in
+                    EntryPanel(close:{ dataNewsKeywords=false },fitContent:true) {
+                        DataNewsKeywords(close:{ dataNewsKeywords=false },scrollHeight:geo.size.height*0.56)
+                            .environmentObject(store)
+                    }
+                }.transition(.opacity)
+            } else if case .heatmapStock(let stock,let book)? = sheet {
+                GeometryReader { geo in
+                    EntryPanel(close:{ sheet=nil },fitContent:true) {
+                        HeatmapStockDetail(stock:stock,book:book,
+                            close:{ sheet=nil },panelHeight:geo.size.height*0.56).environmentObject(store)
+                    }
+                }.transition(.opacity)
+            } else if case .watchlistSymbol(let symbol)? = sheet {
+                GeometryReader { geo in
+                    EntryPanel(close:{ sheet=nil },fitContent:true) {
+                        WatchlistSymbolDetail(symbol:symbol,close:{ sheet=nil },panelHeight:geo.size.height*0.56)
+                            .environmentObject(store)
+                    }
+                }.transition(.opacity)
+            } else if case .symbol(let symbol)? = sheet {
+                GeometryReader { geo in
+                    EntryPanel(close:{ sheet=nil },fitContent:true) {
+                        SymbolDetail(symbol:symbol,openHeatmap:{ sheet=nil; page = .heatmap },
+                                     onClose:{ sheet=nil },panelHeight:geo.size.height*0.56)
+                            .environmentObject(store)
+                    }
+                }.transition(.opacity)
+            } else if isEntry {
                 GeometryReader { geo in
                     EntryPanel(close:closeEntry) {
-                        EntryEditor(existing:editingEntry,maxBodyHeight:geo.size.height*0.50,onSaved:{ page = .data; dataSection="交易流水" },onCancel:closeEntry)
+                        EntryEditor(existing:editingEntry,maxBodyHeight:geo.size.height*0.56,onSaved:{ page = .data; dataSection="交易流水" },onCancel:closeEntry)
                             .environmentObject(store)
                     }
                 }.transition(.opacity)
@@ -286,7 +333,7 @@ struct LiteRoot: View {
                     }
                 }.transition(.opacity)
             } else if let entry=managedEntry {
-                EntryPanel(close:closeManagement) {
+                EntryPanel(close:closeManagement,fitContent:true) {
                     LedgerActionPanel(entry:entry,confirming:confirmingEntry,edit:{
                         closeManagement(); openEntry(entry)
                     },proceed:{ confirmingEntry=true },confirm:{
@@ -318,6 +365,12 @@ struct LiteRoot: View {
         if case .status? = sheet { return true }
         return false
     }
+    private var isSymbol:Bool {
+        if case .symbol? = sheet { return true }
+        if case .watchlistSymbol? = sheet { return true }
+        if case .heatmapStock? = sheet { return true }
+        return false
+    }
     private func closeManagement() { managedEntry=nil; confirmingEntry=false }
     private var isCloud:Bool {
         if case .cloud? = sheet { return true }
@@ -339,7 +392,7 @@ struct LiteRoot: View {
         if case .allocation? = sheet { return true }
         return false
     }
-    private var isPanel:Bool { isEntry || isStatus || isRecovery || isCloud || isHoldingShare || isRealized || isAllocation || managedEntry != nil || importReview != nil }
+    private var isPanel:Bool { dataNewsKeywords || isSymbol || isEntry || isStatus || isRecovery || isCloud || isHoldingShare || isRealized || isAllocation || managedEntry != nil || importReview != nil }
     private var isEntry:Bool {
         if case .entry? = sheet { return true }
         return false

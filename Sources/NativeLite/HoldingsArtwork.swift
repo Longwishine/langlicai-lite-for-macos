@@ -13,6 +13,20 @@ struct HoldingShareRow:Identifiable {
     }
     var weight:Decimal { valueUSD ?? 0 }
 }
+enum HoldingShareLayout {
+    // Android caps the virtual artwork at 8000 px and the bitmap at 16 MP.
+    static func visibleCount(_ count:Int) -> Int { min(max(0,count),120) }
+    static func height(count:Int,hasStage:Bool,hasAmount:Bool,hasTail:Bool) -> CGFloat {
+        let n=max(0,count)
+        let ledger:CGFloat = n<=6 ? CGFloat(n)*58+12 :
+            CGFloat((n+1)/2)*48+CGFloat(max(0,(n+1)/2-1))*8+24
+        return 191+(hasAmount ? 25 : 0)+(hasStage ? 210 : 8)+37+ledger+75+(hasTail ? 64 : 0)+12
+    }
+    static func scale(height:CGFloat) -> CGFloat {
+        guard height.isFinite, height>0 else { return 1 }
+        return min(2,sqrt(16_000_000/(540*height)),16000/height)
+    }
+}
 enum HoldingShareAnalysis {
     static func rows(_ positions:[Position],quotes:[String:Quote],fx:FX?,intraday:Bool=false) -> [HoldingShareRow] {
         func usd(_ value:Decimal,_ currency:Currency) -> Decimal? {
@@ -64,9 +78,28 @@ struct HoldingsSharePanel:View {
         }.buttonStyle(.plain)
     }
     private func share(intraday:Bool) {
+        if positions.count == 1,
+           let row=HoldingShareAnalysis.rows(positions,quotes:quotes,fx:fx,intraday:intraday).first,
+           let rate=row.rate {
+            let rateText=(rate>=0 ? "+" : "−")+String(format:"%.2f%%",NSDecimalNumber(decimal:absDecimal(rate)).doubleValue)
+            let amount:Decimal? = showAmounts ? row.valueUSD.flatMap { value in row.costUSD.map { value-$0 } } : nil
+            let displayAmount=amount.flatMap { n -> String? in
+                if currency == .usd { return money(n,.usd,signed:true) }
+                return fx.map { money($0.convert(n,from:.usd,to:currency),currency,signed:true) }
+            }
+            let artwork=ReturnArtwork(title:row.position.name,rate:rateText,symbol:row.position.symbol,
+                amount:displayAmount,cost:showAmounts ? row.referencePrice.map {money($0,row.position.currency)} : nil,
+                price:showAmounts ? row.quote.map {quoteMoney($0.price,row.position.currency)} : nil,
+                rateTitle:"",amountLabel:"未实现盈亏",dark:scheme == .dark,sample:sample,
+                footerLabel:"MyHoldings Watchlist")
+            let copied=copyArtwork(artwork)
+            close()
+            completed(copied ? "已复制 · ⌘V" : "复制失败")
+            return
+        }
         let artwork=HoldingsArtwork(positions:positions,quotes:quotes,fx:fx,currency:currency,
                                     showAmounts:showAmounts,dark:scheme == .dark,sample:sample,intraday:intraday)
-        let copied=copyArtwork(artwork)
+        let copied=copyArtwork(artwork,scale:artwork.exportScale)
         close()
         completed(copied ? "已复制 · ⌘V" : "复制失败")
     }
@@ -80,9 +113,27 @@ struct HoldingsArtwork:View {
     let dark:Bool
     var sample=false
     var intraday=false
-    private var rows:[HoldingShareRow] { HoldingShareAnalysis.rows(positions,quotes:quotes,fx:fx,intraday:intraday) }
-    private var summary:(rate:Decimal?,pnlUSD:Decimal?,missing:Int) { HoldingShareAnalysis.summary(rows) }
-    private var ranked:[HoldingShareRow] { rows.filter {$0.weight>0 && $0.rate != nil} }
+    private let rows:[HoldingShareRow]
+    private let summary:(rate:Decimal?,pnlUSD:Decimal?,missing:Int)
+    private let ranked:[HoldingShareRow]
+    private let totalWeight:Decimal
+    init(positions:[Position],quotes:[String:Quote],fx:FX?,currency:Currency,showAmounts:Bool,dark:Bool,
+         sample:Bool=false,intraday:Bool=false) {
+        self.positions=positions; self.quotes=quotes; self.fx=fx; self.currency=currency
+        self.showAmounts=showAmounts; self.dark=dark; self.sample=sample; self.intraday=intraday
+        let rows=HoldingShareAnalysis.rows(positions,quotes:quotes,fx:fx,intraday:intraday)
+        self.rows=rows
+        self.summary=HoldingShareAnalysis.summary(rows)
+        let ranked=rows.filter {$0.weight>0 && $0.rate != nil}
+        self.ranked=ranked
+        self.totalWeight=ranked.reduce(0) {$0+$1.weight}
+    }
+    private var shownCount:Int { HoldingShareLayout.visibleCount(rows.count) }
+    var exportScale:CGFloat {
+        let h=HoldingShareLayout.height(count:shownCount,hasStage:!ranked.isEmpty,
+                                        hasAmount:pnl != nil,hasTail:shownCount<rows.count)
+        return HoldingShareLayout.scale(height:h)
+    }
     private var fg:Color { dark ? Color(white:0.95) : Color(white:0.12) }
     private var muted:Color { fg.opacity(0.58) }
     private var paper:Color { dark ? Color(white:0.065) : Color(red:0.98,green:0.97,blue:0.95) }
@@ -98,13 +149,8 @@ struct HoldingsArtwork:View {
         let loss:Bool?
     }
     private var slices:[Slice] {
-        let visible=rows.count>=15 ? Array(ranked.prefix(8)) : ranked
-        var result=visible.map {Slice(id:$0.id,weight:$0.weight,loss:($0.rate ?? 0)<0)}
-        let tail=totalWeight-visible.reduce(Decimal.zero) {$0+$1.weight}
-        if tail>0 { result.append(Slice(id:"tail",weight:tail,loss:nil)) }
-        return result
+        ranked.map {Slice(id:$0.id,weight:$0.weight,loss:($0.rate ?? 0)<0)}
     }
-    private var totalWeight:Decimal { ranked.reduce(0) {$0+$1.weight} }
     private func share(_ row:HoldingShareRow) -> String {
         guard totalWeight>0 else { return "—" }
         return String(format:"%.1f%%",NSDecimalNumber(decimal:row.weight/totalWeight*100).doubleValue)
@@ -118,7 +164,7 @@ struct HoldingsArtwork:View {
     var body:some View {
         VStack(spacing:0) {
             masthead
-            if !ranked.isEmpty { orbit }
+            if !ranked.isEmpty { orbit } else { Color.clear.frame(height:8) }
             ribbon
             ledger
             footer
@@ -126,16 +172,9 @@ struct HoldingsArtwork:View {
         .frame(width:540)
         .foregroundStyle(fg)
         .background {
-            ZStack(alignment:.topTrailing) {
-                paper
-                RadialGradient(colors:[Color(red:0.30,green:0.22,blue:0.16).opacity(dark ? 0.38 : 0.15),.clear],
-                               center:.topTrailing,startRadius:0,endRadius:390)
-                Canvas { context,size in
-                    for i in 0..<6 {
-                        let r=CGFloat(70+i*17)
-                        let p=Path(ellipseIn:CGRect(x:size.width*0.78-r,y:-32-r*0.35,width:r*2,height:r*0.7))
-                        context.stroke(p,with:.color(Color(red:0.72,green:0.57,blue:0.36).opacity(0.13)),lineWidth:0.7)
-                    }
+            GeometryReader { geo in
+                ShareCanvas.canvas { c in
+                    ShareCanvas.background(c,height:geo.size.height*2,dark:dark)
                 }
             }
         }
@@ -148,14 +187,9 @@ struct HoldingsArtwork:View {
                 Text(sample ? "示例预览" : stamp()).font(.system(size:12)).foregroundStyle(muted)
             }.frame(width:468,height:28).position(x:270,y:44)
             rule.frame(width:468).position(x:270,y:89)
-            HStack(spacing:6) {
-                Image(systemName:"briefcase").font(.system(size:12,weight:.bold))
-                watchlistTitle("MyHoldings Watchlist").font(.system(size:13,weight:.bold))
-                Rectangle().fill(muted.opacity(0.4)).frame(width:1,height:13)
-                Text(intraday ? "今日盘中未实现收益率" : "持仓组合未实现收益率")
-                    .font(.system(size:13,weight:.semibold))
-            }.frame(width:468,alignment:.leading).position(x:270,y:108)
-            Text(rate(summary.rate)).font(.system(size:62,weight:.medium))
+            Text(intraday ? "今日盘中未实现收益率" : "持仓组合未实现收益率")
+                .font(.system(size:14,weight:.bold)).frame(width:468,alignment:.leading).position(x:270,y:110)
+            HoldingSharePercent(value:rate(summary.rate),size:64)
                 .lineLimit(1).minimumScaleFactor(0.55).foregroundStyle(fg)
                 .frame(width:310,height:72,alignment:.leading).position(x:188,y:153)
             HStack(spacing:6) {
@@ -193,7 +227,7 @@ struct HoldingsArtwork:View {
         if top.count>4 { xs[4]=xs[2]+(radii[2]+radii[4])*0.88 }
         let overflow=ranked.count>5
         let overflowD=min(diameters.last ?? 68,68)
-        let overflowX=(xs.max() ?? 270)+(radii.last ?? 34)+overflowD/2*0.88
+        let overflowX=(xs.max() ?? 270)+((radii.last ?? 34)+overflowD/2)*0.88
         var left=zip(xs,radii).map {$0-$1}.min() ?? 0
         var right=zip(xs,radii).map {$0+$1}.max() ?? 540
         if overflow { left=min(left,overflowX-overflowD/2); right=max(right,overflowX+overflowD/2) }
@@ -221,19 +255,13 @@ struct HoldingsArtwork:View {
             }
             ForEach([3,4,1,2,0].filter {$0<places.count},id:\.self) { i in
                 let place=places[i], row=top[i], d=place.diameter
-                ZStack {
-                    Circle().fill(LinearGradient(colors:[Color(red:0.93,green:0.87,blue:0.73),Color(red:0.42,green:0.33,blue:0.23),Color(white:0.92)],
-                                                 startPoint:.topLeading,endPoint:.bottomTrailing))
-                    StockBadge(symbol:row.position.symbol,size:d*0.80)
-                }.frame(width:d,height:d)
-                    .shadow(color:.black.opacity(0.5),radius:4,y:4)
-                    .rotationEffect(.degrees([-4.0,-9,8,-14,13][i]))
+                ShareCoin(symbol:row.position.symbol,diameter:d,tilt:[-4,-9,8,-14,13][i])
                     .position(x:place.x,y:place.y)
                 Text(rate(row.rate)).font(.system(size:i==0 ? 13 : 11,weight:.semibold))
                     .foregroundStyle(i==0 ? (dark ? Color(white:0.08) : .white) : color(row.rate))
                     .padding(.horizontal,8).frame(height:22)
                     .background(i==0 ? color(row.rate) : card,in:Capsule())
-                    .position(x:place.x,y:place.y+d/2+16)
+                    .position(x:place.x,y:place.y+d/2+d*18/532+20)
             }
         }.frame(width:540,height:210)
     }
@@ -244,32 +272,46 @@ struct HoldingsArtwork:View {
                 Spacer()
                 Text(summary.missing>0 ? "\(summary.missing) 只等待行情" : "按持仓市值").font(.system(size:11))
             }.foregroundStyle(muted)
-            GeometryReader { geo in
-                if totalWeight>0 {
-                    let segments=slices
-                    let width=max(0,geo.size.width-CGFloat(max(0,segments.count-1))*3)
-                    HStack(spacing:3) {
-                        ForEach(Array(segments.enumerated()),id:\.element.id) { index,slice in
-                            let fraction=NSDecimalNumber(decimal:slice.weight/totalWeight).doubleValue
-                            let tint:Color = slice.loss == nil ? muted : slice.loss == true ? loss : gain.opacity(max(0.45,1-Double(index)*0.09))
-                            Capsule().fill(tint).frame(width:max(2,width*fraction))
-                        }
+            ribbonBar.frame(height:7)
+        }.frame(width:468,height:37)
+    }
+    private func sliceColor(_ slice:Slice,index:Int) -> Color {
+        if slice.loss == nil { return muted }
+        if slice.loss == true { return loss }
+        let alphas:[Double]=[1,210.0/255,168.0/255,133.0/255,115.0/255]
+        return gain.opacity(alphas[min(index,4)])
+    }
+    private var ribbonBar:some View {
+        GeometryReader { geo in
+            let segments=slices
+            let reserved:CGFloat=summary.missing>0 ? geo.size.width*0.06 : 0
+            let gaps=max(0,segments.count-1)+(reserved>0 ? 1 : 0)
+            let width:CGFloat=max(0,geo.size.width-reserved-CGFloat(gaps)*3)
+            if totalWeight>0 {
+                HStack(spacing:3) {
+                    ForEach(Array(segments.enumerated()),id:\.element.id) { index,slice in
+                        let fraction=NSDecimalNumber(decimal:slice.weight/totalWeight).doubleValue
+                        Capsule().fill(sliceColor(slice,index:index)).frame(width:max(2,width*CGFloat(fraction)))
                     }
-                } else {
-                    Capsule().strokeBorder(muted.opacity(0.4),style:StrokeStyle(lineWidth:1,dash:[4,3]))
+                    if reserved>0 {
+                        Capsule().strokeBorder(muted.opacity(0.6),style:StrokeStyle(lineWidth:1,dash:[4,3]))
+                            .frame(width:reserved)
+                    }
                 }
-            }.frame(height:7)
-        }.frame(width:468,height:37).padding(.bottom,8)
+            } else {
+                Capsule().strokeBorder(muted.opacity(0.4),style:StrokeStyle(lineWidth:1,dash:[4,3]))
+            }
+        }
     }
     private var ledger:some View {
-        let long=rows.count>=15
-        let shown=long ? Array(rows.prefix(8)) : rows
+        let long=rows.count>shownCount
+        let shown=Array(rows.prefix(shownCount))
         return VStack(spacing:7) {
             if rows.count<=6 {
                 VStack(spacing:0) {
                     ForEach(shown) { row in
                         HStack(spacing:10) {
-                            StockBadge(symbol:row.position.symbol,size:33)
+                            ShareCoin(symbol:row.position.symbol,diameter:33,tilt:0)
                             VStack(alignment:.leading,spacing:3) {
                                 Text(displayName(row)).font(.system(size:14.5,weight:.bold)).lineLimit(1)
                                 Text(priceLine(row)).font(.system(size:10.5)).foregroundStyle(muted).lineLimit(1)
@@ -297,7 +339,7 @@ struct HoldingsArtwork:View {
                     }
                 }.padding(12).shareSurface(dark:dark)
                 if long {
-                    let tail=Array(rows.dropFirst(8))
+                    let tail=Array(rows.dropFirst(shownCount))
                     let valid=tail.filter {$0.rate != nil}
                     let cost=valid.reduce(Decimal.zero) {$0+($1.costUSD ?? 0)}
                     let amount=valid.reduce(Decimal.zero) {$0+($1.valueUSD ?? 0)-($1.costUSD ?? 0)}
@@ -343,13 +385,15 @@ struct HoldingsArtwork:View {
     }
     private func gridCell(_ row:HoldingShareRow) -> some View {
         HStack(spacing:6) {
-            StockBadge(symbol:row.position.symbol,size:24)
+            ShareCoin(symbol:row.position.symbol,diameter:24,tilt:0)
             VStack(alignment:.leading,spacing:3) {
                 Text(displayName(row)).font(.system(size:12,weight:.bold)).lineLimit(1).minimumScaleFactor(0.65)
-                Text("占比 "+share(row)).font(.system(size:10)).foregroundStyle(muted)
+                Text(row.rate == nil ? displayName(row) : "占比 "+share(row))
+                    .font(.system(size:10)).foregroundStyle(muted).lineLimit(1)
             }.frame(maxWidth:.infinity,alignment:.leading)
-            Text(rate(row.rate)).font(.system(size:10,weight:.semibold)).foregroundStyle(color(row.rate))
-                .padding(.horizontal,5).frame(height:21).background(color(row.rate).opacity(0.16),in:Capsule())
+            Text(row.rate == nil ? "等待" : rate(row.rate)).font(.system(size:10,weight:.semibold))
+                .foregroundStyle(color(row.rate)).frame(width:68,height:22)
+                .background(color(row.rate).opacity(0.16),in:Capsule())
         }.padding(.horizontal,7).frame(maxWidth:.infinity,minHeight:48)
             .background(card,in:RoundedRectangle(cornerRadius:10))
     }
@@ -357,7 +401,10 @@ struct HoldingsArtwork:View {
         VStack(spacing:14) {
             rule
             HStack {
+            HStack(spacing:5) {
+                ShareWatchlistBadge(kind:.holding,dark:dark).frame(width:14,height:14)
                 watchlistTitle("MyHoldings Watchlist").font(.system(size:11,weight:.bold))
+            }
                 Spacer()
                 Text("行情数据仅供参考").font(.system(size:11)).foregroundStyle(muted)
             }
@@ -367,6 +414,57 @@ struct HoldingsArtwork:View {
     private func stamp() -> String {
         let f=DateFormatter(); f.timeZone=TimeZone(identifier:"Asia/Shanghai"); f.dateFormat="yyyy/MM/dd HH:mm"
         return f.string(from:Date())
+    }
+}
+
+private struct HoldingSharePercent:View {
+    let value:String
+    let size:CGFloat
+    var body:some View {
+        let sign=String(value.prefix {$0=="+" || $0=="−" || $0=="-"})
+        let body=String(value.dropFirst(sign.count)).replacingOccurrences(of:"%",with:"")
+        let pieces=body.split(separator:".",maxSplits:1)
+        HStack(alignment:.firstTextBaseline,spacing:0) {
+            Text(sign).font(.system(size:size*0.74,weight:.medium))
+            Text(pieces.first.map(String.init) ?? "").font(.system(size:size,weight:.medium))
+            if pieces.count>1 { Text("."+pieces[1]).font(.system(size:size*0.82,weight:.medium)) }
+            if value.hasSuffix("%") { Text("%").font(.system(size:size*0.58,weight:.medium)).padding(.leading,size*0.05) }
+        }
+    }
+}
+
+/// The export badges use the same briefcase and index glyphs as the Android watchlist.
+struct ShareWatchlistBadge:View {
+    enum Kind { case holding,market }
+    let kind:Kind
+    let dark:Bool
+    var body:some View {
+        Canvas { c,size in
+            let w=size.width,h=size.height
+            let tile=Path(roundedRect:CGRect(x:0.6,y:0.6,width:max(0,w-1.2),height:max(0,h-1.2)),cornerRadius:w*0.30)
+            let bg=dark ? Color(white:0.925) : Color(white:0.095)
+            let fg=dark ? Color(white:0.08) : Color.white
+            c.fill(tile,with:.color(bg))
+            func p(_ x:CGFloat,_ y:CGFloat) -> CGPoint { CGPoint(x:w*x,y:h*y) }
+            let stroke=StrokeStyle(lineWidth:max(0.75,w*0.055),lineCap:.round,lineJoin:.round)
+            if kind == .holding {
+                let box=Path(roundedRect:CGRect(x:w*0.22,y:h*0.38,width:w*0.56,height:h*0.36),cornerRadius:w*0.08)
+                c.stroke(box,with:.color(fg),style:stroke)
+                var handle=Path()
+                handle.move(to:p(0.38,0.38)); handle.addQuadCurve(to:p(0.62,0.38),control:p(0.50,0.12))
+                handle.move(to:p(0.24,0.54)); handle.addLine(to:p(0.76,0.54))
+                c.stroke(handle,with:.color(fg),style:stroke)
+                c.fill(Path(ellipseIn:CGRect(x:w*0.448,y:h*0.488,width:w*0.104,height:h*0.104)),with:.color(fg))
+            } else {
+                var line=Path()
+                line.move(to:p(0.21,0.62)); line.addLine(to:p(0.38,0.48))
+                line.addLine(to:p(0.52,0.57)); line.addLine(to:p(0.75,0.31))
+                c.stroke(line,with:.color(fg),style:stroke)
+                var base=Path(); base.move(to:p(0.21,0.71)); base.addLine(to:p(0.79,0.71))
+                c.stroke(base,with:.color(fg.opacity(0.5)),style:stroke)
+                c.fill(Path(ellipseIn:CGRect(x:w*0.682,y:h*0.242,width:w*0.136,height:h*0.136)),with:.color(fg))
+            }
+        }.accessibilityHidden(true)
     }
 }
 private extension View {

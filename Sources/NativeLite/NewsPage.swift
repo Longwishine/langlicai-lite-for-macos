@@ -215,12 +215,12 @@ struct NewsPage: View {
                 if store.autoRefresh && channel != "收藏" { await reload(channel) }
             }
         }
-        .sheet(item:$selectedIndex) { IndexDetail(index:$0) }
-        .sheet(isPresented:Binding(get:{selectedSymbol != nil},set:{if !$0 { selectedSymbol=nil }})) {
+        .windowSheet(item:$selectedIndex,width:500,height:590) { IndexDetail(index:$0) }
+        .windowSheet(isPresented:Binding(get:{selectedSymbol != nil},set:{if !$0 { selectedSymbol=nil }}),width:500,height:640) {
             if let symbol=selectedSymbol { SymbolDetail(symbol:symbol).environmentObject(store) }
         }
-        .sheet(item:$reader) { NewsReader(item:$0).environmentObject(store) }
-        .sheet(isPresented:$settings) { NewsSettings().environmentObject(store) }
+        .windowSheet(item:$reader,width:700,height:760) { NewsReader(item:$0).environmentObject(store) }
+        .windowSheet(isPresented:$settings,width:500,height:580) { NewsSettings().environmentObject(store) }
         .overlay(alignment:.bottom) {
             if let shareFeedback {
                 Text(shareFeedback).font(.caption.weight(.medium)).padding(10)
@@ -228,22 +228,24 @@ struct NewsPage: View {
                     .allowsHitTesting(false)
             }
         }
-        .alert("删除这条新闻？",isPresented:Binding(get:{deleting != nil},set:{if !$0 { deleting=nil }})) {
-            Button("取消",role:.cancel) { deleting=nil }
-            Button("删除",role:.destructive) {
-                if let id=deleting?.id {
-                    do {
-                        try store.deleteNews(id)
-                        readIDs=readIDs.split(separator:"|").map(String.init).filter {$0 != id}.joined(separator:"|")
-                        if !readIDs.isEmpty { readIDs="|"+readIDs+"|" }
-                    } catch { store.error=error.localizedDescription }
-                }
-                deleting=nil
-            }
+        .windowSheet(isPresented:Binding(get:{deleting != nil},set:{if !$0 { deleting=nil }}),width:400,height:230) {
+            WindowNoticeContent(title:"删除这条新闻？",message:"删除后将从本机资讯归档移除。",actions:[
+                ("取消",{ deleting=nil }),
+                ("删除",{
+                    if let id=deleting?.id {
+                        do {
+                            try store.deleteNews(id)
+                            readIDs=readIDs.split(separator:"|").map(String.init).filter {$0 != id}.joined(separator:"|")
+                            if !readIDs.isEmpty { readIDs="|"+readIDs+"|" }
+                        } catch { store.error=error.localizedDescription }
+                    }
+                    deleting=nil
+                })
+            ])
         }
-        .alert("翻译",isPresented:Binding(get:{translationError != nil},set:{if !$0 { translationError=nil }})) {
-            Button("好") { translationError=nil }
-        } message:{ Text(translationError ?? "") }
+        .windowSheet(isPresented:Binding(get:{translationError != nil},set:{if !$0 { translationError=nil }}),width:400,height:230) {
+            WindowNoticeContent(title:"翻译",message:translationError ?? "",actions:[("好",{ translationError=nil })])
+        }
     }
     private func select(_ c:String) {
         guard c != channel else { return }

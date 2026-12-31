@@ -301,9 +301,7 @@ struct RealizedDetail:View {
                     Text("分享交割单").font(.system(size:12.7,weight:.bold))
                         .frame(maxWidth:.infinity,minHeight:39.4).controlSurface(radius:12,pill:true)
                 }.buttonStyle(.plain)
-                .popover(isPresented:Binding(get:{shareMessage != nil},set:{if !$0 { shareMessage=nil }})) {
-                    Text(shareMessage ?? "").padding(10)
-                }
+                .inlineShareFeedback($shareMessage)
             }
         }.font(.system(size:12.2)).padding(.bottom,2)
     }
@@ -316,106 +314,4 @@ struct RealizedShareRow {
     let symbol:String
     let pnl:Decimal
     let currency:Currency
-}
-struct RealizedArtwork:View {
-    let title:String
-    let currency:Currency
-    let net:Decimal
-    let gain:Decimal
-    let loss:Decimal
-    let wins:Int
-    let losses:Int
-    let showAmounts:Bool
-    let dark:Bool
-    var top:[RealizedShareRow]=[]
-    var settlement:Sale?=nil
-    private var fg:Color { dark ? Color(white:0.94) : Color(white:0.12) }
-    private var muted:Color { fg.opacity(0.58) }
-    private var card:Color { fg.opacity(dark ? 0.07 : 0.045) }
-    private var line:some View { Rectangle().fill(fg.opacity(0.16)).frame(height:1) }
-    private var rate:String {
-        guard let sale=settlement else { return "" }
-        return (sale.pnl>=0 ? "+" : "")+percent(sale.pnl,sale.releasedCost)
-    }
-    var body:some View {
-        VStack(alignment:.leading,spacing:18) {
-            HStack {
-                ArtworkBrandTitle(foreground:fg,secondary:muted)
-                Spacer()
-                Text(stamp).font(.system(size:13,weight:.medium)).foregroundStyle(muted)
-            }
-            line
-            if let sale=settlement {
-                Text(sale.symbol).font(.system(size:45,weight:.bold))
-                Text(title).font(.system(size:17)).foregroundStyle(muted)
-                Spacer()
-                Text("已实现收益率").font(.system(size:16,weight:.semibold)).foregroundStyle(muted)
-                Text(rate).font(.system(size:62,weight:.bold)).foregroundStyle(net>=0 ? Ink.up : Ink.down)
-                line
-                HStack {
-                    Text("已实现盈亏").foregroundStyle(muted)
-                    Spacer()
-                    Text(showAmounts ? money(net,currency,signed:true) : "••••").font(.system(size:24,weight:.bold))
-                }
-                line
-                HStack {
-                    priceColumn("买入均价",sale.averageCost)
-                    Spacer()
-                    priceColumn("卖出价",sale.price)
-                }
-            } else {
-                Text("累计已实现收益").font(.system(size:29,weight:.bold))
-                Text("按卖出流水结转统计").font(.system(size:14)).foregroundStyle(muted)
-                VStack(alignment:.leading,spacing:12) {
-                    Text("累计净盈亏").font(.system(size:14)).foregroundStyle(muted)
-                    Text(showAmounts ? money(net,currency,signed:true) : (net>0 ? "盈利" : net<0 ? "亏损" : "持平"))
-                        .font(.system(size:38,weight:.bold)).foregroundStyle(net>=0 ? Ink.up : Ink.down)
-                    Text("胜率 "+percent(Decimal(wins),Decimal(wins+losses))+"  (\(wins) 盈 / \(losses) 亏)")
-                        .font(.system(size:14)).foregroundStyle(muted)
-                }.padding(20).frame(maxWidth:.infinity,alignment:.leading).background(card,in:RoundedRectangle(cornerRadius:18))
-                HStack(spacing:12) {
-                    tile("盈利总计 · \(wins) 笔",gain,Ink.up)
-                    tile("亏损总计 · \(losses) 笔",loss,Ink.down)
-                }
-                if !top.isEmpty {
-                    Text("主要已结转标的").font(.system(size:15,weight:.semibold)).foregroundStyle(muted)
-                    ForEach(Array(top.prefix(4).enumerated()),id:\.offset) { _,row in
-                        HStack {
-                            StockBadge(symbol:row.symbol,size:38)
-                            Text(row.symbol).font(.system(size:18,weight:.bold))
-                            Spacer()
-                            Text(showAmounts ? money(row.pnl,row.currency,signed:true) : (row.pnl>0 ? "盈利" : row.pnl<0 ? "亏损" : "持平"))
-                                .font(.system(size:19,weight:.semibold)).foregroundStyle(Ink.movement(row.pnl))
-                        }.padding(12).background(card,in:RoundedRectangle(cornerRadius:14))
-                    }
-                }
-                Spacer(minLength:0)
-            }
-            line
-            HStack {
-                Text("浪理财 · 个人投资组合看板")
-                Spacer()
-                Text("按卖出流水结转计算")
-            }.font(.system(size:11)).foregroundStyle(muted)
-        }.padding(36).frame(width:540,height:960,alignment:.leading).foregroundStyle(fg)
-            .background(LinearGradient(colors:dark ? [Color(red:0.10,green:0.13,blue:0.17),Color(white:0.06)] :
-                [Color(white:1),Color(red:0.91,green:0.94,blue:0.97)],startPoint:.topLeading,endPoint:.bottomTrailing))
-    }
-    private var stamp:String {
-        let f=DateFormatter(); f.timeZone=TimeZone(identifier:"Asia/Shanghai"); f.dateFormat="yyyy/MM/dd HH:mm"
-        return f.string(from:Date())
-    }
-    private func priceColumn(_ title:String,_ amount:Decimal) -> some View {
-        VStack(alignment:.leading,spacing:6) {
-            Text(title).font(.system(size:14)).foregroundStyle(muted)
-            Text(money(amount,currency)).font(.system(size:22,weight:.bold))
-        }
-    }
-    private func tile(_ title:String,_ value:Decimal,_ color:Color) -> some View {
-        VStack(alignment:.leading,spacing:8) {
-            Text(title).font(.system(size:13)).foregroundStyle(muted)
-            Text(showAmounts ? money(value,currency,signed:true) : (value==0 ? "—" : "••••"))
-                .font(.system(size:21,weight:.bold)).foregroundStyle(color)
-        }.padding(14).frame(maxWidth:.infinity,alignment:.leading).background(card,in:RoundedRectangle(cornerRadius:15))
-    }
 }

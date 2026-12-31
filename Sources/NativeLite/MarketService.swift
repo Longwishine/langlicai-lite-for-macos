@@ -28,9 +28,10 @@ enum MarketService {
         if validSymbol(symbol), symbol.first?.isLetter == true { return "us" + symbol }
         return nil
     }
-    static func request(_ address: String, referer: String? = nil, headers: [String:String] = [:]) async throws -> Data {
+    static func request(_ address: String, referer: String? = nil, headers: [String:String] = [:],
+                        timeout:TimeInterval = 18) async throws -> Data {
         guard let url = URL(string: address), url.scheme == "https" else { throw URLError(.badURL) }
-        var req = URLRequest(url: url, timeoutInterval: 18)
+        var req = URLRequest(url: url, timeoutInterval: timeout)
         req.setValue("Mozilla/5.0", forHTTPHeaderField: "User-Agent")
         if let referer { req.setValue(referer, forHTTPHeaderField: "Referer") }
         for (key,value) in headers { req.setValue(value, forHTTPHeaderField: key) }
@@ -100,10 +101,10 @@ enum MarketService {
         guard let basic=code(symbol) else { return nil }
         guard currencyForSymbol(symbol) == .usd else { return basic }
         if let q=try? await quotes([symbol]), let vendor=q[symbol]?.vendor,
-           vendor.hasPrefix(symbol + ".") && [".OQ",".N",".AM"].contains(where:{ vendor.hasSuffix($0) }) {
+           ["\(symbol).OQ","\(symbol).N","\(symbol).AM"].contains(vendor) {
             return "us"+vendor
         }
-        return basic
+        return nil
     }
     static func fx() async throws -> FX {
         let raw = gbText(try await request("https://qt.gtimg.cn/q=whUSDCNY,whUSDHKD"))

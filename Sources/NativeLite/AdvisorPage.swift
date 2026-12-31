@@ -27,7 +27,7 @@ import AVFoundation
 
 struct AdvisorPage:View {
     @EnvironmentObject var store:PortfolioStore
-    @Environment(\.dismiss) private var dismiss
+    @Environment(\.windowDismiss) private var dismiss
     @Environment(\.scenePhase) private var scenePhase
     var back:(()->Void)?=nil
     var availableHeight:CGFloat=480
@@ -100,31 +100,33 @@ struct AdvisorPage:View {
             if let error=error ?? voice.error { Text(error).font(.caption).foregroundStyle(Ink.down) }
         }
         .padding(back == nil ? 22 : 0)
-        .frame(width:back == nil ? 520 : nil,height:back == nil ? 480 : max(250,availableHeight-106))
+        .frame(maxWidth:.infinity,maxHeight:back == nil ? .infinity : max(250,availableHeight-106))
         .task {
             if let data=try? Data(contentsOf:file), let saved=try? JSONDecoder().decode([AdvisorMessage].self,from:data) { messages=saved }
         }
         .onDisappear { voice.stop(); reader.stop(); request?.cancel() }
         .onChange(of:scenePhase) { _,phase in if phase != .active { voice.stop(); reader.stop() } }
-        .confirmationDialog("理财师设置",isPresented:$settings) {
-            Button(KeyVault.read()==nil ? "设置 API Key" : "更换 API Key") { configuring=true }
-            if KeyVault.read() != nil { Button("删除 API Key",role:.destructive) { confirmDelete=true } }
-            Button("清空对话",role:.destructive) { confirmClear=true }.disabled(messages.isEmpty || busy)
-            Button("取消",role:.cancel) {}
+        .windowSheet(isPresented:$settings,width:380,height:310) {
+            WindowChoiceContent(title:"理财师设置",actions:settingsActions)
         }
-        .confirmationDialog("删除本机 API Key？",isPresented:$confirmDelete) {
-            Button("删除",role:.destructive) { do { try KeyVault.delete() } catch { self.error=error.localizedDescription } }
+        .windowSheet(isPresented:$confirmDelete,width:400,height:220) {
+            WindowNoticeContent(title:"删除本机 API Key？",message:"",actions:[
+                ("取消",{ confirmDelete=false }),
+                ("删除",{ confirmDelete=false; do { try KeyVault.delete() } catch { self.error=error.localizedDescription } })
+            ])
         }
-        .confirmationDialog("清空本机理财师对话？",isPresented:$confirmClear) {
-            Button("清空",role:.destructive) {
-                do { try persist([]); messages=[]; reader.stop() } catch { self.error=error.localizedDescription }
-            }
+        .windowSheet(isPresented:$confirmClear,width:400,height:220) {
+            WindowNoticeContent(title:"清空本机理财师对话？",message:"",actions:[
+                ("取消",{ confirmClear=false }),
+                ("清空",{ confirmClear=false; do { try persist([]); messages=[]; reader.stop() } catch { self.error=error.localizedDescription } })
+            ])
         }
-        .confirmationDialog("发送持仓分析？",isPresented:$confirmSend) {
-            Button("发送至 DeepSeek") { send() }
-            Button("取消",role:.cancel) {}
-        } message:{ Text("将向 DeepSeek 发送问题、持仓代码、数量、成本和近期对话。") }
-        .sheet(isPresented:$configuring) {
+        .windowSheet(isPresented:$confirmSend,width:420,height:240) {
+            WindowNoticeContent(title:"发送持仓分析？",message:"将向 DeepSeek 发送问题、持仓代码、数量、成本和近期对话。",actions:[
+                ("取消",{ confirmSend=false }),("发送至 DeepSeek",{ confirmSend=false; send() })
+            ])
+        }
+        .windowSheet(isPresented:$configuring,width:380,height:220) {
             VStack(alignment:.leading,spacing:14) {
                 Text("DeepSeek API").font(.headline)
                 SecureField("API Key",text:$key).textFieldStyle(.roundedBorder)
@@ -139,8 +141,15 @@ struct AdvisorPage:View {
                         catch { self.error=error.localizedDescription; configuring=false }
                     }.disabled(key.isEmpty)
                 }
-            }.padding(22).frame(width:340)
+            }.padding(22).frame(maxWidth:.infinity,maxHeight:.infinity)
         }
+    }
+    private var settingsActions:[(String,()->Void)] {
+        var actions:[(String,()->Void)]=[(KeyVault.read()==nil ? "设置 API Key" : "更换 API Key",{ settings=false; configuring=true })]
+        if KeyVault.read() != nil { actions.append(("删除 API Key",{ settings=false; confirmDelete=true })) }
+        actions.append(("清空对话",{ settings=false; confirmClear=true }))
+        actions.append(("取消",{ settings=false }))
+        return actions
     }
     private func persist(_ values:[AdvisorMessage]) throws {
         try FileManager.default.createDirectory(at:file.deletingLastPathComponent(),withIntermediateDirectories:true)

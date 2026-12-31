@@ -1,0 +1,73 @@
+import XCTest
+@testable import NativeLite
+
+final class HeatmapQuoteBookTests:XCTestCase {
+    private func date(_ month:Int,_ day:Int,_ hour:Int,_ minute:Int,_ second:Int=0) -> Date {
+        ExchangeCalendar.calendar(.usd).date(from:DateComponents(year:2026,month:month,day:day,
+            hour:hour,minute:minute,second:second))!
+    }
+    private func quote(_ time:Date,_ price:Decimal=100,_ previous:Decimal=90) -> Quote {
+        Quote(symbol:"AAPL",name:"Apple",price:price,previousClose:previous,sourceTime:time,
+              fetchedAt:time,capitalization:1000,vendor:"AAPL.OQ")
+    }
+    func testSmartMarksMustMatchCurrentSessionAndFreshness() {
+        let pre=date(6,1,8,0)
+        XCTAssertEqual(HeatmapQuoteValidity.disposition(quote(date(6,1,7,45)),now:pre),.live)
+        XCTAssertNil(HeatmapQuoteValidity.disposition(quote(date(6,1,7,44,59)),now:pre))
+        XCTAssertNil(HeatmapQuoteValidity.disposition(quote(date(6,1,8,0,1)),now:pre))
+        XCTAssertNil(HeatmapQuoteValidity.disposition(quote(date(6,1,7,59)),now:date(6,1,10,0)))
+        XCTAssertNil(HeatmapQuoteValidity.disposition(quote(date(5,29,19,59)),now:pre))
+    }
+    func testInheritedMarksRetainTheirOriginalTimeAndBoundaries() {
+        XCTAssertEqual(HeatmapQuoteValidity.disposition(quote(date(6,1,3,59)),now:date(6,1,6,0)),
+                       .inherited("夜盘收盘"))
+        XCTAssertNil(HeatmapQuoteValidity.disposition(quote(date(5,29,3,59)),now:date(6,1,6,0)))
+        XCTAssertEqual(HeatmapQuoteValidity.disposition(quote(date(5,30,11,59,30)),now:date(5,30,12,0)),.live)
+        XCTAssertNil(HeatmapQuoteValidity.disposition(quote(date(5,30,11,58)),now:date(5,30,12,0)))
+        XCTAssertEqual(HeatmapQuoteValidity.disposition(quote(date(5,29,19,59)),now:date(5,30,12,0)),
+                       .inherited("盘后收盘"))
+        XCTAssertNil(HeatmapQuoteValidity.disposition(quote(date(5,28,19,59)),now:date(5,30,12,0)))
+    }
+    @MainActor func testBookRefreshAndCostReturnFollowCurrentQuote() async {
+        let now=date(6,1,8,0)
+        let book=HeatmapQuoteBook()
+        book.regularQuotes=["AAPL":quote(date(5,29,16,0),100,95)]
+        book.smartQuotes=["AAPL":quote(date(6,1,7,59),110,100)]
+        book.smart=true; book.scope="持仓"; book.period="开仓至今"
+        book.positions=["AAPL":Position(symbol:"AAPL",name:"Apple",currency:.usd,shares:2,cost:200)]
+        book.weights=["AAPL":220]
+        book.refresh(now:now)
+        XCTAssertEqual(book.quotes["AAPL"]?.price,110)
+        XCTAssertEqual(book.change(for:"AAPL",now:now),10)
+        XCTAssertEqual(book.area(for:"AAPL",now:now),220)
+        let later=date(6,1,10,0)
+        book.refresh(now:later)
+        XCTAssertEqual(book.quotes["AAPL"]?.price,100)
+        XCTAssertEqual(book.quotes["AAPL"]?.sourceTime,date(5,29,16,0))
+        XCTAssertEqual(book.change(for:"AAPL",now:later),0)
+        XCTAssertEqual(book.area(for:"AAPL",now:later),200)
+        book.period="1D"
+        XCTAssertEqual(book.change(for:"AAPL",now:later)!,(100.0/95-1)*100,accuracy:0.0001)
+        book.period="5D"; book.returns=["AAPL":3.5]
+        XCTAssertEqual(book.change(for:"AAPL",now:later),3.5)
+        var embedded=book.regularQuotes["AAPL"]!
+        embedded.fiveDay=4
+        book.regularQuotes["AAPL"]=embedded
+        XCTAssertEqual(book.change(for:"AAPL",now:later),4)
+    }
+    @MainActor func testDetailRegularMergeCannotOverwriteSmartOrRegress() async {
+        let now=date(6,1,8,0)
+        let book=HeatmapQuoteBook()
+        book.smart=true
+        var smart=quote(date(6,1,7,59),110,100)
+        smart.vendor="TradingView"
+        book.smartQuotes=["AAPL":smart]
+        book.mergeRegular(quote(date(5,29,16,0),100,95),now:now)
+        XCTAssertEqual(book.quote(for:"AAPL",now:now)?.price,110)
+        book.mergeRegular(smart,now:now)
+        XCTAssertEqual(book.regularQuotes["AAPL"]?.price,100)
+        book.mergeRegular(quote(date(5,28,16,0),90,85),now:now)
+        XCTAssertEqual(book.regularQuotes["AAPL"]?.price,100)
+        XCTAssertEqual(book.quote(for:"AAPL",now:date(6,1,10,0))?.price,100)
+    }
+}

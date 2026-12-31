@@ -1,7 +1,7 @@
 import SwiftUI
 
 struct WeatherDetail: View {
-    @Environment(\.dismiss) private var dismiss
+    @Environment(\.windowDismiss) private var dismiss
     @Environment(\.colorScheme) private var scheme
     let title: String
     let samples: [(Double,Double)]
@@ -18,6 +18,7 @@ struct WeatherDetail: View {
         return sqrt(valid.reduce(0.0) {$0+pow($1.0-score.average,2)*$1.1/maxWeight}/total)
     }
     var body: some View {
+        ScrollView {
         VStack(alignment:.leading,spacing:14) {
             HStack {
                 Text(title).font(.title2.bold())
@@ -70,8 +71,9 @@ struct WeatherDetail: View {
             }
             Text("按当前可用行情计算，不预测未来走势。").font(.caption).foregroundStyle(Ink.muted)
             if !indices.isEmpty { Button("选择指数") { choosing=true } }
-        }.padding(22).frame(width:420)
-        .sheet(isPresented:$choosing) { WeatherIndexSelection(indices:indices,marketSelection:marketSelection) }
+        }.padding(22).frame(maxWidth:.infinity,alignment:.leading)
+        }.frame(maxWidth:.infinity,maxHeight:.infinity)
+        .windowSheet(isPresented:$choosing,width:400,height:520) { WeatherIndexSelection(indices:indices,marketSelection:marketSelection) }
     }
     func tile(_ title:String,_ value:String,_ color:Color) -> some View {
         VStack(alignment:.leading,spacing:5) {
@@ -89,7 +91,7 @@ enum WeatherPreferences {
     }
 }
 struct WeatherIndexSelection: View {
-    @Environment(\.dismiss) private var dismiss
+    @Environment(\.windowDismiss) private var dismiss
     @AppStorage("weatherExcluded") private var excluded=""
     @AppStorage("marketWeatherSelection") private var selected="s_usINX|s_usIXIC|s_usDJI"
     let indices:[MarketIndex]
@@ -111,6 +113,6 @@ struct WeatherIndexSelection: View {
                     }
                 }
             }
-        }.padding(22).frame(width:360,height:450)
+        }.padding(22).frame(maxWidth:.infinity,maxHeight:.infinity)
     }
 }

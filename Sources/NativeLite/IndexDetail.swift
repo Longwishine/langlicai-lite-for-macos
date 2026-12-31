@@ -74,7 +74,7 @@ enum IndexSeries {
 }
 
 struct IndexDetail: View {
-    @Environment(\.dismiss) private var dismiss
+    @Environment(\.windowDismiss) private var dismiss
     @Environment(\.colorScheme) private var scheme
     let index: MarketIndex
     @State private var period="today"
@@ -82,6 +82,7 @@ struct IndexDetail: View {
     @State private var loading=false
     private let periods=["today","five","day","week","month"]
     var body: some View {
+        ScrollView {
         VStack(alignment:.leading,spacing:16) {
             HStack {
                 Text(index.name).font(.title2.bold())
@@ -111,7 +112,8 @@ struct IndexDetail: View {
             }
             Text(IndexSeries.tencent(index.id) != nil ? "腾讯行情 · 可能延迟" : "Yahoo Finance · 可能延迟")
                 .font(.caption).foregroundStyle(Ink.muted)
-        }.padding(22).frame(width:480)
+        }.padding(22).frame(maxWidth:.infinity,alignment:.leading)
+        }.frame(maxWidth:.infinity,maxHeight:.infinity)
         .task(id:period) {
             loading=true; bars=[]
             let result=await IndexSeries.fetch(index.id,period:period)

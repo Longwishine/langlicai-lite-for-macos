@@ -61,6 +61,13 @@ private actor IndexTrendCache {
         release()
         return result
     }
+    func snapshot(_ ids:[String]) -> [String:[TrendBar]] {
+        var result:[String:[TrendBar]]=[:]
+        for id in ids {
+            if let (bars,date)=cache[id], Date().timeIntervalSince(date)<120 { result[id]=bars }
+        }
+        return result
+    }
     func bars(_ id:String) async -> [TrendBar] {
         if let (bars,date)=cache[id], Date().timeIntervalSince(date)<120 { return bars }
         if let task=tasks[id] { return await task.value }
@@ -202,6 +209,9 @@ struct MarketIndexPanel:View {
     let wide:Bool
     let fetched:Date?
     var byPerformance=false
+    var scope="全部"
+    var liveOnly=false
+    var allIndices:[MarketIndex]?=nil
     let open:(MarketIndex)->Void
     @Environment(\.colorScheme) private var scheme
     @AppStorage("indexCompact") private var compact=true
@@ -241,7 +251,8 @@ struct MarketIndexPanel:View {
                 Spacer(minLength:0)
                 if !items.isEmpty {
                     ViewModeToggle(compact:$compact)
-                    CopyImageButton { MarketIndicesArtwork(items:ordered,dark:scheme == .dark) }
+                    MarketIndicesShareButton(items:ordered,dark:scheme == .dark,fetched:fetched,favorites:saved,
+                                            scope:scope,liveOnly:liveOnly,allIndices:allIndices)
                 }
             }
             if items.isEmpty { Text("暂无指数数据").foregroundStyle(Ink.muted).padding(12) }
@@ -363,60 +374,30 @@ struct MarketIndexPanel:View {
     }
 }
 
-private struct MarketIndicesArtwork:View {
+private struct MarketIndicesShareButton:View {
     let items:[MarketIndex]
     let dark:Bool
-    private var fg:Color { dark ? Color(white:0.95) : Color(white:0.12) }
-    private var muted:Color { fg.opacity(0.57) }
+    let fetched:Date?
+    let favorites:Set<String>
+    let scope:String
+    let liveOnly:Bool
+    let allIndices:[MarketIndex]?
+    @State private var feedback:String?
+    @State private var reset:Task<Void,Never>?
     var body:some View {
-        VStack(alignment:.leading,spacing:14) {
-            HStack {
-                Image(systemName:"waveform.path").font(.system(size:24,weight:.bold))
-                Text("浪理财").font(.system(size:21,weight:.bold))
-                Spacer()
-                Text(stamp).font(.system(size:12)).foregroundStyle(muted)
+        Button {
+            Task { @MainActor in
+                let bars=await IndexTrendCache.shared.snapshot(items.map(\.id))
+                let artwork=MarketIndicesArtwork(items:items,dark:dark,fetched:fetched,favorites:favorites,bars:bars,
+                                                scope:scope,liveOnly:liveOnly,allIndices:allIndices)
+                let ok=copyArtwork(artwork,scale:artwork.exportScale)
+                feedback=ok ? "已复制 · ⌘V" : "复制失败"
+                reset?.cancel()
+                reset=Task { try? await Task.sleep(for:.seconds(2)); if !Task.isCancelled { feedback=nil } }
             }
-            Rectangle().fill(fg.opacity(0.15)).frame(height:1)
-                watchlistTitle("MarketIndex Watchlist").font(.system(size:25,weight:.bold))
-            Text("全球市场指数 · \(items.count) 个").font(.system(size:14)).foregroundStyle(muted)
-            WorldMap(indices:items).frame(height:190)
-            let up=items.filter {(Double($0.change) ?? 0)>0}.count
-            let down=items.filter {(Double($0.change) ?? 0)<0}.count
-            HStack {
-                Text("上涨 \(up)").foregroundStyle(Ink.up)
-                Spacer()
-                Text("下跌 \(down)").foregroundStyle(Ink.down)
-            }.font(.system(size:13,weight:.bold))
-            Grid(alignment:.leading,horizontalSpacing:8,verticalSpacing:8) {
-                ForEach(Array(stride(from:0,to:items.count,by:3)),id:\.self) { start in
-                    GridRow {
-                        ForEach(0..<3) { offset in
-                            if start+offset < items.count {
-                                let item=items[start+offset]
-                    VStack(alignment:.leading,spacing:5) {
-                        HStack(spacing:5) {
-                            IndexFlag(code:IndexPresentation.flag(item.id))
-                            Text(item.name).font(.system(size:13,weight:.semibold)).lineLimit(1)
-                        }
-                        Text(IndexPresentation.value(item.value)).font(.system(size:18,weight:.bold)).lineLimit(1).minimumScaleFactor(0.65)
-                        Text(IndexPresentation.change(item.change)).font(.system(size:14,weight:.bold))
-                            .foregroundStyle((Double(item.change) ?? 0)>=0 ? Ink.up : Ink.down)
-                    }.padding(10).frame(maxWidth:.infinity,alignment:.leading)
-                        .background(fg.opacity(0.06),in:RoundedRectangle(cornerRadius:12))
-                            } else {
-                                Color.clear.frame(maxWidth:.infinity)
-                            }
-                        }
-                    }
-                }
-            }
-            Rectangle().fill(fg.opacity(0.15)).frame(height:1)
-            Text("浪理财 · 行情数据仅供参考").font(.system(size:12)).foregroundStyle(muted)
-        }.padding(24).frame(width:600,alignment:.leading).foregroundStyle(fg)
-            .background(dark ? Color(white:0.055) : Color(red:0.96,green:0.97,blue:0.99))
-    }
-    private var stamp:String {
-        let f=DateFormatter(); f.timeZone=TimeZone(identifier:"Asia/Shanghai"); f.dateFormat="yyyy/MM/dd HH:mm"
-        return f.string(from:Date())
+        } label: {
+            ShareGlyph().frame(width:30,height:30).controlSurface(radius:10,pill:true)
+        }.buttonStyle(.plain).help("复制分享图").accessibilityLabel("复制分享图")
+            .inlineShareFeedback($feedback)
     }
 }

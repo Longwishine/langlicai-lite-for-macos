@@ -1,17 +1,33 @@
 import Foundation
 
 enum LiveTrendSampling {
-    static func regular(_ now:Date,_ currency:Currency) -> Bool {
-        guard ExchangeCalendar.tradingDay(now,currency) else { return false }
-        let c=ExchangeCalendar.calendar(currency)
-        let minute=c.component(.hour,from:now)*60+c.component(.minute,from:now)
-        switch currency {
-        case .usd: return minute>=570 && now<ExchangeCalendar.close(now,.usd)
-        case .cny: return (555..<565).contains(minute) || (570..<690).contains(minute) || (780..<900).contains(minute)
-        case .hkd:
-            let close=ExchangeCalendar.close(now,.hkd)
-            return minute>=540 && now<close && (minute<720 || minute>=780)
+    struct RegularSession {
+        let currency:Currency
+        let calendar:Calendar
+        let day:Date
+        let close:Date
+        func contains(_ now:Date) -> Bool {
+            guard calendar.isDate(now,inSameDayAs:day) else { return false }
+            let minute=calendar.component(.hour,from:now)*60+calendar.component(.minute,from:now)
+            switch currency {
+            case .usd: return minute>=570 && now<close
+            case .cny: return (555..<565).contains(minute) || (570..<690).contains(minute) || (780..<900).contains(minute)
+            case .hkd:
+                if calendar.component(.hour,from:close)*60+calendar.component(.minute,from:close)<780 {
+                    return minute>=540 && now<close
+                }
+                return minute>=540 && now<close && (minute<720 || minute>=780)
+            }
         }
+    }
+    static func session(_ now:Date,_ currency:Currency) -> RegularSession? {
+        guard ExchangeCalendar.tradingDay(now,currency) else { return nil }
+        let calendar=ExchangeCalendar.calendar(currency)
+        return RegularSession(currency:currency,calendar:calendar,day:calendar.startOfDay(for:now),
+                              close:ExchangeCalendar.close(now,currency))
+    }
+    static func regular(_ now:Date,_ currency:Currency) -> Bool {
+        session(now,currency)?.contains(now) ?? false
     }
     static func quoteUsable(_ stamp:Date,now:Date,currency:Currency,multiple:Bool) -> Bool {
         guard stamp<=now else { return false }
@@ -47,7 +63,7 @@ enum LiveTrendSampling {
         let markets=Set(positions.map(\.currency))
         if markets.count==1 {
             guard let market=markets.first, regular(now,market) else { return nil }
-        } else if !markets.contains(where:{ExchangeCalendar.tradingDay(now,$0)}) { return nil }
+        } else if !markets.contains(where:{regular(now,$0)}) { return nil }
         let currencies=markets.union(state.cash.filter {$0.value != 0}.keys)
         if currencies.contains(where:{$0 != .usd}) {
             guard let fx, fx.cny>0, fx.hkd>0,

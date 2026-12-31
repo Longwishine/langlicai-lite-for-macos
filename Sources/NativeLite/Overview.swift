@@ -40,6 +40,7 @@ struct OverviewPage: View {
     var open: (String)->Void
     var write: ()->Void
     var wide=false
+    var openWatchlist:((String)->Void)?=nil
     @State private var watchFilter = "全部"
     @State private var searchingWatchlist = false
     @State private var notice: String?
@@ -104,11 +105,11 @@ struct OverviewPage: View {
             }.fixedSize(horizontal:false,vertical:true).padding(.top,6)
         }
         .padding(.horizontal,18.5).padding(.vertical,19).surface(hero:true,radius:22)
-        .alert(noticeTitle,isPresented:Binding(get:{notice != nil},set:{if !$0 { notice = nil; noticeTitle="收益" }})) {
-            Button("好") { notice = nil }
-        } message:{ Text(notice ?? "") }
-        PortfolioTrend()
-        WatchlistCard(open:open,wide:wide)
+        .windowSheet(isPresented:Binding(get:{notice != nil},set:{if !$0 { notice=nil; noticeTitle="收益" }}),width:400,height:240) {
+            WindowNoticeContent(title:noticeTitle,message:notice ?? "",actions:[("好",{ notice=nil })])
+        }
+        PortfolioTrend(wide:wide)
+        WatchlistCard(open:openWatchlist ?? open,wide:wide)
         if store.state.holdings.isEmpty && !store.preview {
             Button("录入第一笔交易",action:write).frame(maxWidth:.infinity).padding(12).surface()
         }

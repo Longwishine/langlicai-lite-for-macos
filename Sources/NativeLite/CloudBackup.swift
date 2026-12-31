@@ -313,6 +313,7 @@ struct SnapshotDocument: FileDocument {
 struct SnapshotPage: View {
     @EnvironmentObject var store: PortfolioStore
     @Environment(\.dismiss) var dismiss
+    @Environment(\.windowDismiss) private var windowDismiss
     @State private var importing=false
     @State private var exporting=false
     @State private var confirm=false
@@ -326,7 +327,7 @@ struct SnapshotPage: View {
     @State private var busy=false
     var body: some View {
         VStack(alignment:.leading,spacing:14) {
-            HStack { Text("本地全量备份").font(.title2.bold()); Spacer(); Button("关闭") { dismiss() } }
+            HStack { Text("本地全量备份").font(.title2.bold()); Spacer(); Button("关闭") { if windowDismiss.isPresented { windowDismiss() } else { dismiss() } } }
             Text("备份包含流水、自选、收藏、行情缓存和走势。请妥善保存备份密码。")
                 .font(.callout).foregroundStyle(Ink.muted)
             if entering {
@@ -343,7 +344,7 @@ struct SnapshotPage: View {
             }
             if busy { ProgressView().controlSize(.small) }
             Text(status).font(.caption).foregroundStyle(Ink.muted)
-        }.padding(22).frame(width:420).disabled(busy)
+        }.padding(22).frame(maxWidth:420).disabled(busy)
         .fileExporter(isPresented:$exporting,document:document,contentType:.json,defaultFilename:"浪理财Lite-加密全量备份") { result in
             if case .failure(let error)=result, (error as? CocoaError)?.code != .userCancelled {
                 status=error.localizedDescription
@@ -367,14 +368,15 @@ struct SnapshotPage: View {
                 if (error as? CocoaError)?.code != .userCancelled { status=error.localizedDescription }
             }
         }
-        .confirmationDialog("恢复全量备份？",isPresented:$confirm) {
-            Button("覆盖本机数据",role:.destructive) {
-                do { if let incoming { try store.restoreSnapshot(incoming) }; status="已恢复"; Task { await store.refresh() } }
-                catch { status=error.localizedDescription }
-                incoming=nil
-            }
-            Button("取消",role:.cancel) { incoming=nil }
-        } message: { Text("本机流水、自选、收藏和缓存将被替换。替换前会自动保存本机快照。") }
+        .windowSheet(isPresented:$confirm,width:400,height:240,onDismiss:{ if !confirm { incoming=nil } }) {
+            WindowNoticeContent(title:"恢复全量备份？",message:"本机流水、自选、收藏和缓存将被替换。替换前会自动保存本机快照。",actions:[
+                ("取消",{ confirm=false; incoming=nil }),
+                ("覆盖本机数据",{
+                    do { if let incoming { try store.restoreSnapshot(incoming) }; status="已恢复"; Task { await store.refresh() } }
+                    catch { status=error.localizedDescription }
+                    incoming=nil; confirm=false
+                })])
+        }
     }
     private func clearPassword() { password=""; repeated="" }
     private func process() {

@@ -21,6 +21,12 @@ struct WelcomePanel:View {
         let chart:Bool
     }
     private let releases:[(String,[Highlight])]=[
+        ("0.10.77",[
+            .init(title:"个股与组合图表",detail:"统一个股周期选择与 K 线显示，跨市场休市时按上次收盘价延续估值。",chart:true),
+            .init(title:"自选与流水面板",detail:"调整自选速览、数据设置和流水列表的布局及操作。",chart:false)]),
+        ("0.10.76",[
+            .init(title:"组合图与 K 线校准",detail:"调整七种周期的坐标、蜡烛与宽窗口布局，补充美股分时回退及来源标记。",chart:true),
+            .init(title:"流水与分享图",detail:"校准流水筛选、管理弹层及分享图，完善新闻关注词编辑。",chart:false)]),
         ("0.10.75",[
             .init(title:"新闻排版校准",detail:"对照安卓调整头条、快讯行距和标的标签。",chart:false),
             .init(title:"云备份保留策略",detail:"上传成功后清理七天前的旧流水备份，至少保留最新一份。",chart:true)]),

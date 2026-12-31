@@ -1,0 +1,377 @@
+import Foundation
+
+enum FinancialRange: String, CaseIterable {
+    case minutes5="5分钟", hour="1小时", day="全天", fiveDays="5日"
+    case daily="日K", weekly="周K", monthly="月K", quarterly="季K", yearly="年K"
+    case minute1="1分", minute5="5分", minute15="15分", minute30="30分", minute60="60分", minute120="120分"
+
+    var minuteKey:String? {
+        switch self {
+        case .minute1: return "m1"
+        case .minute5: return "m5"
+        case .minute15: return "m15"
+        case .minute30: return "m30"
+        case .minute60: return "m60"
+        case .minute120: return "m120"
+        default: return nil
+        }
+    }
+    var historyKey:String? {
+        if let minuteKey { return minuteKey }
+        switch self {
+        case .daily: return "day"
+        case .weekly: return "week"
+        case .monthly: return "month"
+        case .quarterly: return "season"
+        case .yearly: return "year"
+        default: return nil
+        }
+    }
+    static func stockOptions(_ currency:Currency) -> [FinancialRange] {
+        [.day,.fiveDays,.daily,.weekly,.monthly] +
+            (currency == .usd ? [.quarterly,.yearly] : currency == .cny ? [.minute1,.minute5,.minute15,.minute30,.minute60,.minute120] : [])
+    }
+
+    init(_ title:String) {
+        self = FinancialRange(rawValue:title) ?? (title=="分时" ? .day : title=="五日" ? .fiveDays : .day)
+    }
+    var candle:Bool { historyKey != nil }
+    var span:TimeInterval? {
+        switch self {
+        case .minutes5: return 300
+        case .hour: return 3600
+        default: return nil
+        }
+    }
+    var bucket:TimeInterval {
+        switch self {
+        case .minutes5: return 5
+        case .hour, .day: return 60
+        case .fiveDays: return 1800
+        default: return 0
+        }
+    }
+}
+
+/// Shared time and price projection for the screen and exported charts.
+struct FinancialPlot {
+    let range:FinancialRange
+    let markets:Set<Currency>
+    let bars:[TrendBar]
+    let slots:[Date]
+    let start:Date
+    let end:Date
+    let lower:Double
+    let upper:Double
+    let stock:Bool
+    private let fractions:[Double]
+    private let segmentStarts:[Bool]
+
+    static func number(_ value:Double) -> String {
+        guard value.isFinite else { return "—" }
+        return value.formatted(.number.locale(Locale(identifier:"en_US")).precision(.fractionLength(2)).grouping(.automatic))
+    }
+
+    static func groupingMarket(_ markets:Set<Currency>) -> Currency {
+        markets.contains(.cny) ? .cny : markets.contains(.hkd) ? .hkd : .usd
+    }
+    static func primaryMarket(_ markets:Set<Currency>) -> Currency {
+        markets.contains(.usd) ? .usd : markets.contains(.hkd) ? .hkd : .cny
+    }
+    static func key(_ date:Date, range:FinancialRange, markets:Set<Currency>) -> Date {
+        let c=ExchangeCalendar.calendar(groupingMarket(markets))
+        var grouped=date
+        if markets == Set([Currency.usd]), ExchangeCalendar.phase(date) == .night {
+            let us=ExchangeCalendar.calendar(.usd)
+            let minute=us.component(.hour,from:date)*60+us.component(.minute,from:date)
+            let day=us.startOfDay(for:date)
+            let target=minute>=1200 ? us.date(byAdding:.day,value:1,to:day) ?? day : day
+            grouped=us.date(bySettingHour:4,minute:0,second:0,of:target) ?? target
+        }
+        let day=c.startOfDay(for:grouped)
+        switch range {
+        case .weekly:
+            let offset=(c.component(.weekday,from:day)+5)%7
+            return c.date(byAdding:.day,value:-offset,to:day)!
+        case .monthly:
+            return c.date(from:c.dateComponents([.year,.month],from:day))!
+        case .quarterly:
+            let year=c.component(.year,from:day), month=c.component(.month,from:day)
+            return c.date(from:DateComponents(year:year,month:((month-1)/3)*3+1,day:1))!
+        case .yearly:
+            return c.date(from:DateComponents(year:c.component(.year,from:day),month:1,day:1))!
+        default: return range.minuteKey != nil ? date : day
+        }
+    }
+    static func slots(observed:[Date], range:FinancialRange, markets:Set<Currency>) -> [Date] {
+        guard let first=observed.first, let last=observed.last else { return [] }
+        if range.minuteKey != nil { return Array(observed.suffix(60)) }
+        let c=ExchangeCalendar.calendar(groupingMarket(markets))
+        let scope=markets.isEmpty ? Set([Currency.usd]) : markets
+        let present=Set(observed)
+        var result:[Date]=[], day=first
+        while day<=last && result.count<100_000 {
+            // Compare the same civil date in each exchange's own time zone.
+            let components=c.dateComponents([.year,.month,.day],from:day)
+            let include=range != .daily || present.contains(day) || scope.contains { market in
+                guard let local=ExchangeCalendar.calendar(market).date(from:components) else { return false }
+                return ExchangeCalendar.tradingDay(local,market)
+            }
+            if include { result.append(day) }
+            let component:Calendar.Component=[.monthly,.quarterly,.yearly].contains(range) ? .month : .day
+            let step=range == .weekly ? 7 : range == .quarterly ? 3 : range == .yearly ? 12 : 1
+            guard let next=c.date(byAdding:component,value:step,to:day), next>day else { break }
+            day=next
+        }
+        return Array(result.suffix(60))
+    }
+
+    init(bars input:[TrendBar], range:FinancialRange, markets:Set<Currency>, rate:Double=1, stock:Bool=false, fillCalendarGaps:Bool=false) {
+        self.range=range; self.markets=markets; self.stock=stock
+        let valid=input.filter {
+            $0.date.timeIntervalSince1970.isFinite && [$0.open,$0.high,$0.low,$0.close].allSatisfy { $0.isFinite && $0>0 } &&
+            $0.high>=max($0.open,$0.close) && $0.low<=min($0.open,$0.close)
+        }.sorted {$0.date<$1.date}
+        let scaled=valid.map { TrendBar(date:$0.date,open:$0.open*rate,high:$0.high*rate,low:$0.low*rate,close:$0.close*rate,source:$0.source,valuationInputs:$0.valuationInputs) }
+            .filter { $0.open.isFinite && $0.high.isFinite && $0.low.isFinite && $0.close.isFinite && $0.low>0 }
+        var values:[TrendBar]=[], keys:[Date]=[]
+        if range.candle {
+            var grouped:[Date:TrendBar]=[:]
+            for bar in scaled {
+                let k=Self.key(bar.date,range:range,markets:markets)
+                if var old=grouped[k] {
+                    old.high=max(old.high,bar.high); old.low=min(old.low,bar.low)
+                    old.close=bar.close; old.date=bar.date; old.source=bar.source; grouped[k]=old
+                } else { grouped[k]=bar }
+            }
+            let observed=grouped.keys.sorted()
+            // Android's precomputed portfolio candles use the observed keys directly.
+            // Gap-filled slots are used only for the raw sample fallback.
+            keys=stock ? Array(observed.suffix(120)) : fillCalendarGaps
+                ? Self.slots(observed:observed,range:range,markets:markets) : Array(observed.suffix(60))
+            values=keys.compactMap { grouped[$0] }
+        } else {
+            // The last observation at an identical timestamp wins.
+            var byTime:[Date:TrendBar]=[:]
+            for bar in scaled { byTime[bar.date]=bar }
+            values=byTime.values.sorted {$0.date<$1.date}
+            if let span=range.span, let last=values.last, let first=values.first, last.date.timeIntervalSince(first.date)>=span {
+                values=values.filter {$0.date>=last.date.addingTimeInterval(-span)}
+            }
+        }
+        bars=values; slots=keys
+        let first=values.first?.date ?? Date(timeIntervalSince1970:0)
+        let last=values.last?.date ?? first
+        var left=first, right=last
+        if let span=range.span {
+            if last.timeIntervalSince(first)<span { right=first.addingTimeInterval(span) }
+            else { left=last.addingTimeInterval(-span) }
+        } else if range == .day, !values.isEmpty, !stock {
+            let market=PortfolioMinuteWindows.anchor(values.last!,currencies:Array(markets)) ?? Self.primaryMarket(markets)
+            let openingMinute=markets.count>1 ? (market == .cny ? 555 : market == .hkd ? 540 : 570) : 570
+            let open=ExchangeCalendar.at(last,minute:openingMinute,currency:market)
+            if ExchangeCalendar.tradingDay(last,market) {
+                if open<=last { left=open }
+                right=max(last,ExchangeCalendar.close(last,market))
+            }
+        }
+        start=left; end=right
+        var compressed:[Date:Double]=[:]
+        if (range == .fiveDays || (stock && range == .day)), values.count>1 {
+            let c=ExchangeCalendar.calendar(Self.primaryMarket(markets))
+            var positions=[Double](repeating:0,count:values.count)
+            if stock {
+                let market=Self.primaryMarket(markets)
+                let stride:Double=market == .usd ? 390 : market == .hkd ? 330 : 240
+                var offset=0.0
+                for i in values.indices {
+                    if i>0 && !c.isDate(values[i-1].date,inSameDayAs:values[i].date) { offset+=stride+12 }
+                    let minute=c.component(.hour,from:values[i].date)*60+c.component(.minute,from:values[i].date)
+                    let lunch=market == .cny ? 690 : market == .hkd ? 720 : 1440
+                    let pause=market == .cny ? 90 : market == .hkd ? 60 : 0
+                    positions[i]=offset+Double(minute-min(pause,max(0,minute-lunch)))
+                }
+                let first=positions.first ?? 0, span=max(1,(positions.last ?? 0)-first)
+                for i in values.indices { compressed[values[i].date]=(positions[i]-first)/span }
+            } else {
+                for i in 1..<values.count {
+                    positions[i]=positions[i-1]+(c.isDate(values[i-1].date,inSameDayAs:values[i].date) ? 1 : 6)
+                }
+                let total=max(1,positions.last ?? 1)
+                for i in values.indices { compressed[values[i].date]=positions[i]/total }
+            }
+        }
+        if range.candle {
+            let indices=Dictionary(uniqueKeysWithValues:keys.enumerated().map {($0.element,$0.offset)})
+            self.fractions=values.map {
+                let k=Self.key($0.date,range:range,markets:markets)
+                return (Double(indices[k] ?? 0)+0.5)/Double(max(1,keys.count))
+            }
+        } else {
+            let span=right.timeIntervalSince(left)
+            self.fractions=values.map {
+                compressed[$0.date] ?? (span>0 ? min(1,max(0,$0.date.timeIntervalSince(left)/span)) : 0.5)
+            }
+        }
+        let market=Self.primaryMarket(markets), calendar=ExchangeCalendar.calendar(market)
+        func tradingMinute(_ date:Date) -> Int {
+            let minute=calendar.component(.hour,from:date)*60+calendar.component(.minute,from:date)
+            let lunch=market == .cny ? 690 : market == .hkd ? 720 : 1440
+            let pause=market == .cny ? 90 : market == .hkd ? 60 : 0
+            return minute-min(pause,max(0,minute-lunch))
+        }
+        var breaks=[Bool](repeating:false,count:values.count)
+        if !values.isEmpty { breaks[0]=true }
+        if values.count>1 {
+            for i in 1..<values.count {
+                let a=values[i-1].date, b=values[i].date
+                breaks[i] = !calendar.isDate(a,inSameDayAs:b) ||
+                    (stock ? tradingMinute(b)-tradingMinute(a)>5 : b.timeIntervalSince(a)>(range == .minutes5 ? 180 : 600))
+            }
+        }
+        self.segmentStarts=breaks
+        let lo=values.map(\.low).min() ?? 0, hi=values.map(\.high).max() ?? 0
+        let mid=lo+(hi-lo)/2, half=max((hi-lo)*0.59,abs(mid)*0.000001,0.02)
+        lower=mid-half; upper=mid+half
+    }
+    func fraction(_ index:Int) -> Double {
+        fractions.indices.contains(index) ? fractions[index] : 0.5
+    }
+    func startsSegment(_ index:Int) -> Bool {
+        guard segmentStarts.indices.contains(index) else { return true }
+        return segmentStarts[index]
+    }
+    func nearest(_ fraction:Double) -> Int? {
+        guard !fractions.isEmpty, fraction.isFinite else { return nil }
+        var lo=0, hi=fractions.count
+        while lo<hi {
+            let mid=(lo+hi)/2
+            if fractions[mid]<fraction { lo=mid+1 } else { hi=mid }
+        }
+        if lo==0 { return 0 }
+        if lo==fractions.count { return lo-1 }
+        return fraction-fractions[lo-1] <= fractions[lo]-fraction ? lo-1 : lo
+    }
+    func nearest(to date:Date) -> Int? {
+        guard !bars.isEmpty, date.timeIntervalSince1970.isFinite else { return nil }
+        var lo=0, hi=bars.count
+        while lo<hi {
+            let mid=(lo+hi)/2
+            if bars[mid].date<date { lo=mid+1 } else { hi=mid }
+        }
+        if lo==0 { return 0 }
+        if lo==bars.count { return lo-1 }
+        return date.timeIntervalSince(bars[lo-1].date)<=bars[lo].date.timeIntervalSince(date) ? lo-1 : lo
+    }
+    func label(_ date:Date, pattern:String) -> String {
+        let f=DateFormatter()
+        f.locale=Locale(identifier:"en_US_POSIX")
+        f.timeZone=range.candle ? ExchangeCalendar.calendar(Self.groupingMarket(markets)).timeZone :
+            stock ? ExchangeCalendar.calendar(Self.primaryMarket(markets)).timeZone : .current
+        f.dateFormat=pattern
+        return f.string(from:range.candle && !stock ? Self.key(date,range:range,markets:markets) : date)
+    }
+
+    /// Align observations to exchange minutes and carry only prices already observed.
+    static func weightedMinutes(series:[[TrendBar]],factors:[Double],cash:Double,
+                                currencies:[Currency],activeMarkets:Bool=false) -> [TrendBar] {
+        guard !series.isEmpty, series.count==factors.count, series.count==currencies.count,
+              cash.isFinite, factors.allSatisfy({$0.isFinite && $0>0}) else { return [] }
+        let calendars=Dictionary(uniqueKeysWithValues:Set(currencies).map {($0,ExchangeCalendar.calendar($0))})
+        var sessions:[Currency:[Date:LiveTrendSampling.RegularSession]]=[:]
+        var closedDays:[Currency:Set<Date>]=[:]
+        func regular(_ date:Date,_ currency:Currency) -> Bool {
+            guard let calendar=calendars[currency] else { return false }
+            let day=calendar.startOfDay(for:date)
+            if let session=sessions[currency]?[day] { return session.contains(date) }
+            if closedDays[currency]?.contains(day)==true { return false }
+            guard let session=LiveTrendSampling.session(date,currency) else {
+                closedDays[currency,default:[]].insert(day); return false
+            }
+            sessions[currency,default:[:]][day]=session
+            return session.contains(date)
+        }
+        let maps:[[Date:TrendBar]]=series.indices.map { i in
+            var map:[Date:TrendBar]=[:]
+            for bar in series[i].sorted(by:{$0.date<$1.date}) {
+                guard bar.date.timeIntervalSince1970.isFinite, bar.close.isFinite, bar.close>0 else { continue }
+                let t=Date(timeIntervalSince1970:floor(bar.date.timeIntervalSince1970/60)*60)
+                let currency=currencies[i]
+                if regular(t,currency) { map[t]=bar }
+                else if activeMarkets, let session=sessions[currency]?[calendars[currency]!.startOfDay(for:t)],
+                        t==session.close { map[t]=bar }
+            }
+            return map
+        }
+        guard maps.allSatisfy({ !$0.isEmpty }) else { return [] }
+        let markets=Set(currencies), primary=primaryMarket(markets)
+        let times=Set(maps.flatMap { $0.keys }).sorted()
+        var last=[TrendBar?](repeating:nil,count:maps.count), result:[TrendBar]=[]
+        for t in times {
+            var total=cash, complete=true
+            for i in maps.indices {
+                if let bar=maps[i][t] { last[i]=bar }
+                if let bar=last[i] { total+=bar.close*factors[i] } else { complete=false }
+            }
+            if complete && total.isFinite && total>0 &&
+                (activeMarkets || markets.count==1 || regular(t,primary)) {
+                // A minute bucket may contain observations with seconds. Publish
+                // no earlier than the latest constituent observation in it.
+                let observedTime=last.compactMap {$0?.date}.max() ?? t
+                let sources=Set(last.compactMap {$0?.source}).sorted()
+                let inputs:[TrendValuationInput]=last.enumerated().compactMap { index,bar in
+                    guard let bar else { return nil }
+                    return TrendValuationInput(positionIndex:index,currency:currencies[index],observedAt:bar.date,
+                        source:bar.source,carried:maps[index][t]==nil)
+                }
+                result.append(TrendBar(date:observedTime,open:total,high:total,low:total,close:total,
+                                       source:sources.isEmpty ? nil : sources.joined(separator:"/"),
+                                       valuationInputs:inputs))
+            }
+        }
+        return result
+    }
+
+    /// Aggregate like-for-like calendar bars. Missing older bars can carry forward,
+    /// but a later observation is never used to value an earlier date.
+    static func weightedCandles(series:[[TrendBar]], factors:[Double], cash:Double,
+                                range:FinancialRange, markets:Set<Currency>) -> [TrendBar] {
+        guard range.candle, !series.isEmpty, series.count==factors.count,
+              cash.isFinite, factors.allSatisfy({$0.isFinite && $0>0}) else { return [] }
+        let maps:[[Date:TrendBar]]=series.map { rows in
+            var map:[Date:TrendBar]=[:]
+            for bar in rows.sorted(by:{$0.date<$1.date}) {
+                guard [bar.open,bar.high,bar.low,bar.close].allSatisfy({$0.isFinite && $0>0}),
+                      bar.high>=max(bar.open,bar.close),bar.low<=min(bar.open,bar.close) else { continue }
+                map[key(bar.date,range:range,markets:markets)]=bar
+            }
+            return map
+        }
+        guard maps.allSatisfy({ !$0.isEmpty }) else { return [] }
+        let allKeys=Array(Set(maps.flatMap {$0.keys})).sorted().suffix(60)
+        let sorted=maps.map {$0.keys.sorted()}
+        var cursors=Array(repeating:0,count:maps.count), result:[TrendBar]=[]
+        for key in allKeys {
+            var o=cash,h=cash,l=cash,c=cash,complete=true,barTime=Date.distantPast
+            for i in maps.indices {
+                while cursors[i]+1<sorted[i].count && sorted[i][cursors[i]+1]<=key { cursors[i]+=1 }
+                let k=sorted[i][cursors[i]]
+                guard k<=key, let bar=maps[i][k] else { complete=false; break }
+                barTime=max(barTime,bar.date)
+                let factor=factors[i]
+                if k==key {
+                    o+=bar.open*factor; h+=bar.high*factor; l+=bar.low*factor; c+=bar.close*factor
+                } else {
+                    // Unlike Android's older reducer, carry only the last close.
+                    // Reusing its OHLC would repeat a move and wick on a closed day.
+                    let value=bar.close*factor
+                    o+=value; h+=value; l+=value; c+=value
+                }
+            }
+            if complete && l>0 && [o,h,l,c].allSatisfy(\.isFinite) {
+                result.append(TrendBar(date:barTime,open:o,high:max(h,o,c),low:min(l,o,c),close:c))
+            }
+        }
+        return result
+    }
+}

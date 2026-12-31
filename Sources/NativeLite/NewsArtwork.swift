@@ -2,70 +2,72 @@ import SwiftUI
 import CoreImage.CIFilterBuiltins
 import AppKit
 
-struct NewsArtwork: View {
+struct NewsArtwork:View {
     let item:NewsItem
     var title:String? = nil
     var dark:Bool = true
     var related:[String]? = nil
     private var copy:NewsHeadline { NewsHeadline.split(title ?? item.title) }
-    private var paper:Color { dark ? Color(red:0.09,green:0.10,blue:0.12) : Color(red:0.97,green:0.98,blue:0.99) }
-    private var ink:Color { dark ? Color(white:0.96) : Color(red:0.09,green:0.10,blue:0.12) }
-    private var secondary:Color { dark ? Color(red:0.71,green:0.73,blue:0.77) : Color(red:0.29,green:0.32,blue:0.37) }
-    private var line:Color { ink.opacity(0.14) }
-    var body:some View {
-        VStack(alignment:.leading,spacing:0) {
-            HStack(spacing:8) {
-                ArtworkBrandTitle(foreground:ink,secondary:secondary)
-                Text("财经快讯").font(.system(size:13,weight:.semibold)).foregroundStyle(secondary)
-                Spacer()
-                Text(item.source).font(.system(size:12,weight:.semibold))
-                    .padding(.horizontal,10).padding(.vertical,5)
-                    .background(ink.opacity(0.08),in:Capsule())
-            }
-            Rectangle().fill(line).frame(height:1).padding(.top,22)
-            Text(stamp).font(.system(size:12,weight:.medium)).foregroundStyle(secondary)
-                .padding(.top,19).padding(.bottom,12)
-            Text(copy.title).font(.system(size:26,weight:.bold)).lineLimit(7)
-                .fixedSize(horizontal:false,vertical:true)
-            if !copy.summary.isEmpty {
-                Text(copy.summary).font(.system(size:16)).foregroundStyle(secondary)
-                    .lineLimit(7).fixedSize(horizontal:false,vertical:true).padding(.top,20)
-            }
-            let tickers=related ?? NewsTickerDirectory.tickers(item.title,fallback:item.symbol)
-            if !tickers.isEmpty {
-                Text("关联标的").font(.system(size:11,weight:.semibold)).foregroundStyle(secondary).padding(.top,24)
-                HStack(spacing:8) {
-                    ForEach(tickers,id:\.self) { symbol in
-                        HStack(spacing:8) {
-                            StockBadge(symbol:symbol,size:26)
-                            Text(symbol).font(.system(size:15,weight:.bold))
-                        }.padding(9).padding(.horizontal,4).background(ink.opacity(0.07),in:RoundedRectangle(cornerRadius:11))
-                    }
-                }.padding(.top,7)
-            }
-            Rectangle().fill(line).frame(height:1).padding(.top,31).padding(.bottom,16)
-            HStack(alignment:.center,spacing:8) {
-                VStack(alignment:.leading,spacing:4) {
-                    HStack(spacing:5) {
-                        Text("浪理财").font(.system(size:13,weight:.bold))
-                        Text("Langlicai · 个人投资组合看板").font(.system(size:11)).foregroundStyle(secondary)
-                    }
-                    Text("资讯来自公开信源 · 内容仅供参考，不构成投资建议")
-                        .font(.system(size:10)).foregroundStyle(secondary)
-                }
-                Spacer(minLength:0)
-                if let qr=Self.qr(item.url) {
-                    Image(nsImage:qr).resizable().interpolation(.none).frame(width:58,height:58)
-                }
-            }
-        }.padding(36).frame(width:540,alignment:.leading).foregroundStyle(ink)
-            .background(paper).environment(\.colorScheme,dark ? .dark : .light)
+    private var white:UInt32 { dark ? 0xf4f3f0 : 0x14171d }
+    private var muted:UInt32 { dark ? 0xaaa9aa : 0x646c7a }
+    private var accent:UInt32 { dark ? 0xe7bc96 : 0x8a653e }
+    private var tickers:[String] {
+        Array((related ?? NewsTickerDirectory.tickers(item.title,fallback:item.symbol)).prefix(3))
     }
-    private var stamp:String {
-        let f=DateFormatter()
-        f.timeZone=TimeZone(identifier:"Asia/Shanghai")
-        f.dateFormat="yyyy.MM.dd  HH:mm"
-        return f.string(from:item.date)
+    var body:some View {
+        let headline=ShareCanvas.paragraph(copy.title,size:52,rgb:white,bold:true,spacing:14,width:936,lines:7)
+        let summary=ShareCanvas.paragraph(copy.summary,size:33,rgb:dark ? 0xb6bac4 : 0x4b525e,bold:false,spacing:12,width:936,lines:10)
+        let titleBottom=318+headline.1
+        let bodyTop=titleBottom+(copy.summary.isEmpty ? 0 : 42)
+        let bodyBottom=bodyTop+(copy.summary.isEmpty ? 0 : summary.1)
+        let tickerTop=bodyBottom+54
+        let divider=bodyBottom+(tickers.isEmpty ? 0 : 194)+64
+        let height=divider+178
+        return ZStack(alignment:.topLeading) {
+            ShareCanvas.canvas { c in
+                ShareCanvas.background(c,height:height,dark:dark)
+                func t(_ s:String,_ x:CGFloat,_ y:CGFloat,_ size:CGFloat,_ col:UInt32,_ bold:Bool=false,_ align:CGFloat=0,_ max:CGFloat=936) {
+                    ShareCanvas.text(c,s,x,y,size,col,bold:bold,align:align,maxWidth:max)
+                }
+                t("浪理财",148,118,32,white,true); t("财经快讯",260,117,24,accent,true)
+                let src=item.source.isEmpty ? "财经快讯" : item.source
+                let font=NSFont.systemFont(ofSize:23,weight:.bold)
+                let sw=min(420,(src as NSString).size(withAttributes:[.font:font]).width+40)
+                let pill=CGPath(roundedRect:CGRect(x:1008-sw,y:84,width:sw,height:46),cornerWidth:23,cornerHeight:23,transform:nil)
+                c.addPath(pill); c.setFillColor(ShareCanvas.color(dark ? 0xffffff : 0x000000,dark ? 0.14 : 0.06)); c.fillPath()
+                t(src,1008-sw/2,116,23,white,true,0.5,sw-32)
+                ShareCanvas.rule(c,72,190,1008,dark)
+                let f=DateFormatter(); f.locale=Locale(identifier:"en_US_POSIX"); f.timeZone=TimeZone(identifier:"Asia/Shanghai"); f.dateFormat="yyyy.MM.dd  HH:mm"
+                t(f.string(from:item.date),72,272,24,muted)
+                ShareCanvas.paragraphDraw(c,headline.0,CGRect(x:72,y:318,width:936,height:headline.1))
+                if !copy.summary.isEmpty {
+                    ShareCanvas.paragraphDraw(c,summary.0,CGRect(x:72,y:bodyTop,width:936,height:summary.1))
+                }
+                if !tickers.isEmpty {
+                    t("关联标的",72,tickerTop+26,22,muted,true)
+                    let pw=min(236,(936-18*CGFloat(tickers.count-1))/CGFloat(tickers.count))
+                    for (i,s) in tickers.enumerated() {
+                        let x=72+CGFloat(i)*(pw+18)
+                        ShareCanvas.card(c,CGRect(x:x,y:tickerTop+52,width:pw,height:88),22,dark)
+                        t(s,x+88,tickerTop+106,28,white,true,0,pw-108)
+                    }
+                }
+                ShareCanvas.rule(c,72,divider,1008,dark)
+                t("浪理财",72,divider+80,25,white,true)
+                t("Langlicai",160,divider+79,22,muted,true)
+                t("·  个人投资组合看板",268,divider+80,22,muted)
+                t("资讯来自公开信源 · 内容仅供参考，不构成投资建议",72,divider+116,20,muted)
+            }.frame(width:540,height:height/2)
+            ArtworkBrandMark(size:29).position(x:50.5,y:53.5)
+            let pw=min(CGFloat(236),(936-18*CGFloat(max(0,tickers.count-1)))/CGFloat(max(1,tickers.count)))
+            ForEach(Array(tickers.enumerated()),id:\.offset) { i,s in
+                StockBadge(symbol:s,size:26).position(x:(72+CGFloat(i)*(pw+18)+46)/2,y:(tickerTop+96)/2)
+            }
+            if let qr=Self.qr(item.url) {
+                Image(nsImage:qr).resizable().interpolation(.none).frame(width:60,height:60)
+                    .position(x:474,y:(divider+88)/2)
+            }
+        }.frame(width:540,height:height/2).environment(\.colorScheme,dark ? .dark : .light)
     }
     static func qr(_ url:URL) -> NSImage? {
         guard url.scheme=="https", let data=url.absoluteString.data(using:.utf8) else { return nil }

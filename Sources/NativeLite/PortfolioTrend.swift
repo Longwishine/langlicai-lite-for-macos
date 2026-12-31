@@ -1,12 +1,23 @@
 import SwiftUI
 import Charts
 
-struct TrendBar: Identifiable {
+/// A constituent observation used to value a portfolio point. The timestamp is
+/// the provider's observation time, never a synthetic trade timestamp.
+struct TrendValuationInput: Equatable {
+    let positionIndex:Int
+    let currency:Currency
+    let observedAt:Date
+    let source:String?
+    let carried:Bool
+}
+struct TrendBar: Identifiable, Equatable {
     var date: Date
     var open: Double
     var high: Double
     var low: Double
     var close: Double
+    var source:String? = nil
+    var valuationInputs:[TrendValuationInput]? = nil
     var id: Date { date }
 }
 enum PortfolioTrendSignature {
@@ -32,31 +43,92 @@ enum PortfolioHistory {
     }
     static func preview(totalUSD:Double,range:String,now:Date=Date(),change:Double?=nil) -> [TrendBar] {
         guard totalUSD.isFinite, totalUSD>0 else { return [] }
-        let interval:TimeInterval
-        let count:Int
-        switch range {
-        case "5分钟": interval=5; count=61
-        case "1小时": interval=60; count=61
-        case "全天": interval=300; count=79
-        case "5日": interval=900; count=130
-        case "日K": interval=86400; count=60
-        case "周K": interval=604800; count=60
-        default: interval=2_592_000; count=60
+        let period=FinancialRange(range), cal=ExchangeCalendar.calendar(.usd)
+        if period.candle {
+            let component:Calendar.Component = period == .daily ? .day : period == .weekly ? .weekOfYear : .month
+            let count=60
+            let delta=totalUSD*(period == .daily ? 0.12 : period == .weekly ? 0.24 : 0.38)
+            var result:[TrendBar]=[], previous=totalUSD-delta
+            var dates:[Date]=[]
+            if let minuteKey=period.minuteKey, let minutes=Int(minuteKey.dropFirst()) {
+                dates=(0..<count).map { now.addingTimeInterval(Double($0-(count-1))*Double(minutes)*60) }
+            } else if period == .quarterly || period == .yearly {
+                let first=cal.date(from:cal.dateComponents([.year,.month],from:now)) ?? now
+                let months=period == .quarterly ? 3 : 12
+                dates=(0..<count).map { cal.date(byAdding:.month,value:($0-(count-1))*months,to:first) ?? first }
+                dates[count-1]=now
+            } else if period == .daily {
+                var day=now
+                if !ExchangeCalendar.tradingDay(day,.usd) { day=ExchangeCalendar.previous(day,.usd) ?? day }
+                for _ in 0..<count {
+                    dates.append(day)
+                    day=ExchangeCalendar.previous(day,.usd) ?? day
+                }
+                dates.reverse()
+            } else if period == .monthly {
+                let first=cal.date(from:cal.dateComponents([.year,.month],from:now)) ?? now
+                dates=(0..<count).map { cal.date(byAdding:.month,value:$0-(count-1),to:first) ?? first }
+                dates[count-1]=now
+            } else {
+                dates=(0..<count).map { cal.date(byAdding:component,value:$0-(count-1),to:now) ?? now }
+            }
+            for i in 0..<count {
+                let t=Double(i+1)/Double(count)
+                let wave=(sin(t*15)*0.18+sin(t*39)*0.09+sin(t*83)*0.045)*(1-t)
+                let close=totalUSD-delta+delta*t+delta*wave
+                let gap=totalUSD*0.0014*sin(Double(i)*2.71)
+                let open=i==0 ? previous : previous+gap
+                let wick=totalUSD*(0.0009+0.0018*abs(sin(Double(i)*1.73)))
+                result.append(TrendBar(date:dates[i],open:open,high:max(open,close)+wick,
+                                       low:max(0.000001,min(open,close)-wick*0.8),close:close))
+                previous=close
+            }
+            return result
         }
-        let delta=change ?? totalUSD*0.015
+        let count:Int, interval:TimeInterval
+        switch period {
+        case .minutes5: count=61; interval=5
+        case .hour: count=61; interval=60
+        case .fiveDays: count=5*391; interval=60
+        default: count=391; interval=60
+        }
+        let delta=(period == .day ? change : nil) ?? totalUSD*(period == .minutes5 ? 0.001 : period == .hour ? 0.004 : period == .fiveDays ? 0.04 : 0.015)
         let start=totalUSD-delta
-        func value(_ i:Int) -> Double {
-            let t=Double(i)/Double(max(1,count-1))
-            let wave=0.002*sin(t*19)+0.001*(cos(t*37)-1)
-            return start+delta*t+totalUSD*wave*(1-t)
+        guard start>0 else { return [] }
+        var dates=(0..<count).map { now.addingTimeInterval(-Double(count-1-$0)*interval) }
+        if period == .fiveDays || period == .day {
+            var end=now
+            if !ExchangeCalendar.tradingDay(end,.usd) || end<ExchangeCalendar.at(end,minute:570,currency:.usd) {
+                if let prior=ExchangeCalendar.previous(end,.usd) { end=ExchangeCalendar.close(prior,.usd) }
+            }
+            end=min(end,ExchangeCalendar.close(end,.usd))
+            var day=end, sessions:[Date]=[]
+            for i in 0..<(period == .fiveDays ? 5 : 1) {
+                sessions.append(i==0 ? end : ExchangeCalendar.close(day,.usd))
+                day=ExchangeCalendar.previous(day,.usd) ?? day
+            }
+            dates=sessions.reversed().flatMap { d -> [Date] in
+                let open=ExchangeCalendar.at(d,minute:570,currency:.usd)
+                let close=min(d,ExchangeCalendar.close(d,.usd))
+                let minutes=max(1,Int(close.timeIntervalSince(open)/60)+1)
+                return (0..<minutes).map { open.addingTimeInterval(Double($0)*60) }
+            }
+            if dates.count<2 { dates=[end] }
         }
-        return (0..<count).map { i in
-            let open=value(max(0,i-1)), close=value(i)
-            return TrendBar(date:now.addingTimeInterval(-Double(count-1-i)*interval),
-                open:open,high:max(open,close)*1.0003,low:min(open,close)*0.9997,close:close)
+        return dates.enumerated().map { i,date in
+            let t=Double(i)/Double(max(1,dates.count-1))
+            let wave=(sin(t*19)*0.002+sin(t*71)*0.0008+sin(t*173)*0.0004)*(1-t)
+            let close=start+delta*t+totalUSD*wave
+            return TrendBar(date:date,open:close,high:close,low:close,close:close)
         }
     }
-    static func minutes(_ symbol: String, five: Bool) async -> [TrendBar] {
+    static func minutes(_ symbol:String,five:Bool) async -> [TrendBar] {
+        let now=Date()
+        let points=await tencentMinutes(symbol,five:five)
+        guard currencyForSymbol(symbol) == .usd else { return points }
+        return await BaiduIntradayHistory.fetch(symbol:symbol,now:now,fiveDays:five,tencent:points)
+    }
+    private static func tencentMinutes(_ symbol: String, five: Bool) async -> [TrendBar] {
         guard let code=MarketService.code(symbol) else { return [] }
         let path=currencyForSymbol(symbol) == .usd ? "dayus" : "day"
         guard let data=try? await MarketService.request("https://proxy.finance.qq.com/ifzqgtimg/appstock/app/\(path)/query?code=\(code)"),
@@ -73,30 +145,63 @@ enum PortfolioHistory {
                 guard f.count>=2, let stamp=fmt.date(from:date+" "+f[0]), stamp<=Date(),
                       let price=Double(f[1]), price>0, price.isFinite else { continue }
                 let m=cal.component(.hour,from:stamp)*60+cal.component(.minute,from:stamp)
-                let regular=c == .usd ? (570...960).contains(m) : c == .hkd ? ((570...720).contains(m) || (780...960).contains(m)) : ((570...690).contains(m) || (780...900).contains(m))
-                if regular { points.append(TrendBar(date:stamp,open:price,high:price,low:price,close:price)) }
+                let close=ExchangeCalendar.close(stamp,c)
+                let closeMinute=cal.component(.hour,from:close)*60+cal.component(.minute,from:close)
+                let boundary=m==closeMinute || (c == .cny && m==690) || (c == .hkd && m==720)
+                if ExchangeCalendar.tradingDay(stamp,c) && (LiveTrendSampling.regular(stamp,c) || boundary) {
+                    points.append(TrendBar(date:stamp,open:price,high:price,low:price,close:price,source:"腾讯"))
+                }
             }
         }
-        let sorted=points.sorted {$0.date<$1.date}
-        guard let last=sorted.last else { return [] }
-        let start=cal.date(byAdding:.day,value:five ? -7 : -1,to:cal.startOfDay(for:last.date))!
-        return sorted.filter {$0.date>=start && (five || cal.isDate($0.date,inSameDayAs:last.date))}
+        var byTime:[Date:TrendBar]=[:]
+        for point in points { byTime[point.date]=point }
+        let sorted=byTime.values.sorted {$0.date<$1.date}
+        let sessions=Set(sorted.map {cal.startOfDay(for:$0.date)}).sorted()
+        let allowed=Set(sessions.suffix(five ? 5 : 1))
+        return sorted.filter {allowed.contains(cal.startOfDay(for:$0.date))}
     }
-    static func candles(_ symbol: String, period: String) async -> [TrendBar] {
-        guard let code=await MarketService.historyCode(symbol) else { return [] }
-        let path=currencyForSymbol(symbol) == .usd ? "usfqkline" : "fqkline"
-        guard let data=try? await MarketService.request("https://proxy.finance.qq.com/ifzqgtimg/appstock/app/\(path)/get?param=\(code),\(period),,,60,qfq"),
+    /// Parses chart-only prices. Invalid or future observations never enter the chart.
+    static func parseCandles(data:Data,code:String,period:String,currency:Currency,now:Date) -> [TrendBar] {
+        let supported=["day","week","month","season","year","m1","m5","m15","m30","m60","m120"]
+        guard supported.contains(period),
               let root=try? JSONSerialization.jsonObject(with:data) as? [String:Any],
+              (root["code"] as? NSNumber)?.intValue ?? 0 == 0,
               let all=root["data"] as? [String:Any], let stock=all[code] as? [String:Any],
-              let rows=(stock["qfq"+period] ?? stock[period]) as? [[Any]] else { return [] }
-        let fmt=DateFormatter(); fmt.locale=Locale(identifier:"en_US_POSIX")
-        fmt.timeZone=ExchangeCalendar.calendar(currencyForSymbol(symbol)).timeZone; fmt.dateFormat="yyyy-MM-dd"
-        return rows.compactMap { row in
-            guard row.count>=5, let date=fmt.date(from:String(describing:row[0])),
-                  let o=Double(String(describing:row[1])), let cl=Double(String(describing:row[2])),
-                  let h=Double(String(describing:row[3])), let l=Double(String(describing:row[4])), min(o,cl,h,l)>0 else { return nil }
-            return TrendBar(date:date,open:o,high:max(h,o,cl),low:min(l,o,cl),close:cl)
-        }.sorted {$0.date<$1.date}
+              let rows=(stock["qfq"+period] as? [[Any]]) ?? (stock[period] as? [[Any]]) else { return [] }
+        let source=stock["qfq"+period] is [[Any]] ? "前复权" : "腾讯行情"
+        let fmt=DateFormatter()
+        fmt.locale=Locale(identifier:"en_US_POSIX")
+        fmt.calendar=Calendar(identifier:.gregorian)
+        fmt.timeZone=ExchangeCalendar.calendar(currency).timeZone
+        fmt.dateFormat=(period.hasPrefix("m") && period != "month") ? "yyyyMMddHHmm" : "yyyy-MM-dd"
+        fmt.isLenient=false
+        func string(_ value:Any) -> String { (value as? String) ?? (value as? NSNumber)?.stringValue ?? "" }
+        var result:[Date:TrendBar]=[:]
+        for row in rows where row.count>=5 {
+            let stamp=string(row[0])
+            guard let date=fmt.date(from:stamp), fmt.string(from:date)==stamp, date<=now,
+                  let o=Double(string(row[1])), let c=Double(string(row[2])),
+                  let h=Double(string(row[3])), let l=Double(string(row[4])),
+                  [o,c,h,l].allSatisfy({$0.isFinite && $0>0}),
+                  h>=max(o,c), l<=min(o,c) else { continue }
+            result[date]=TrendBar(date:date,open:o,high:h,low:l,close:c,source:source)
+        }
+        return Array(result.values.sorted {$0.date<$1.date}.suffix(120))
+    }
+    static func candles(_ symbol:String, period:String) async -> [TrendBar] {
+        let supported=["day","week","month","season","year","m1","m5","m15","m30","m60","m120"]
+        guard supported.contains(period), let code=await MarketService.historyCode(symbol) else { return [] }
+        let currency=currencyForSymbol(symbol)
+        let url:String
+        if period.hasPrefix("m") && period != "month" {
+            guard currency == .cny else { return [] }
+            url="https://ifzq.gtimg.cn/appstock/app/kline/mkline?param=\(code),\(period),,120"
+        } else {
+            let path=currency == .usd ? "usfqkline" : "fqkline"
+            url="https://web.ifzq.gtimg.cn/appstock/app/\(path)/get?param=\(code),\(period),,,120,qfq"
+        }
+        guard let data=try? await MarketService.request(url) else { return [] }
+        return parseCandles(data:data,code:code,period:period,currency:currency,now:Date())
     }
     static func portfolio(_ positions: [Position], cash: [Currency:Decimal], fx: FX?, period: String) async -> [TrendBar] {
         guard !positions.isEmpty else { return [] }
@@ -118,6 +223,7 @@ enum PortfolioHistory {
             return NSDecimalNumber(decimal:p.shares*rate).doubleValue
         }
         guard factors.count==positions.count else { return [] }
+        let mixed=Set(positions.map(\.currency)).count>1
         let series=await withTaskGroup(of:(Int,[TrendBar]).self,returning:[[TrendBar]].self) { group in
             var next=0, results=Array(repeating:[TrendBar](),count:positions.count)
             func start(_ i: Int) {
@@ -125,7 +231,7 @@ enum PortfolioHistory {
                 group.addTask {
                     let bars: [TrendBar]
                     if ["day","week","month"].contains(period) { bars=await candles(s,period:period) }
-                    else { bars=await minutes(s,five:period=="5d") }
+                    else { bars=await minutes(s,five:period=="5d" || mixed) }
                     return (i,bars)
                 }
             }
@@ -137,31 +243,59 @@ enum PortfolioHistory {
             return results
         }
         guard !Task.isCancelled, series.allSatisfy({ !$0.isEmpty }) else { return [] }
-        let times=Set(series.flatMap {$0.map(\.date)}).sorted()
-        var cursors=Array(repeating:0,count:series.count), out: [TrendBar]=[]
-        for time in times {
-            var o=cashUSD,h=cashUSD,l=cashUSD,c=cashUSD,valid=true
-            for i in series.indices {
-                while cursors[i]+1<series[i].count && series[i][cursors[i]+1].date<=time { cursors[i] += 1 }
-                let bar=series[i][cursors[i]]
-                if bar.date>time { valid=false; break }
-                o += bar.open*factors[i]; h += bar.high*factors[i]
-                l += bar.low*factors[i]; c += bar.close*factors[i]
-            }
-            if valid { out.append(TrendBar(date:time,open:o,high:max(h,o,c),low:min(l,o,c),close:c)) }
+        if ["day","week","month"].contains(period) {
+            let range:FinancialRange = period=="day" ? .daily : period=="week" ? .weekly : .monthly
+            return FinancialPlot.weightedCandles(series:series,factors:factors,cash:cashUSD,
+                range:range,markets:Set(positions.map(\.currency)))
         }
+        let currencies=positions.map(\.currency)
+        let out=FinancialPlot.weightedMinutes(series:series,factors:factors,cash:cashUSD,
+            currencies:currencies,activeMarkets:mixed)
+        if mixed { return PortfolioMinuteWindows.window(out,period:period,currencies:currencies) }
         if period=="5m" { return out.filter {$0.date >= (out.last?.date ?? .distantPast).addingTimeInterval(-300)} }
         if period=="1h" { return out.filter {$0.date >= (out.last?.date ?? .distantPast).addingTimeInterval(-3600)} }
-        if period=="day" || period=="week" || period=="month" { return Array(out.suffix(60)) }
         return out
     }
 }
+private struct TrendRangePicker:View {
+    let ranges:[String]
+    @Binding var selection:String
+    private func weight(_ i:Int) -> CGFloat { i<2 ? 1.12 : 0.94 }
+    var body:some View {
+        GeometryReader { geo in
+            let width=max(0,geo.size.width-5.6)
+            let total=ranges.indices.reduce(CGFloat.zero) {$0+weight($1)}
+            HStack(spacing:0) {
+                ForEach(ranges.indices,id:\.self) { i in
+                    let active=selection==ranges[i]
+                    Button {
+                        if !active { withAnimation(.easeInOut(duration:0.18)) { selection=ranges[i] } }
+                    } label: {
+                        Text(ranges[i]).font(.system(size:11.25,weight:active ? .bold : .regular))
+                            .foregroundStyle(active ? Ink.text : Ink.muted).lineLimit(1).minimumScaleFactor(0.65)
+                            .frame(width:total>0 ? width*weight(i)/total : 0,height:33.75)
+                            .background {
+                                if active {
+                                    RoundedRectangle(cornerRadius:8.5)
+                                        .fill(LinearGradient(colors:[Ink.adaptive(0x686a6d,0xffffff),Ink.adaptive(0x505153,0xe0e4e9)],
+                                            startPoint:.topLeading,endPoint:.bottomTrailing))
+                                        .overlay(RoundedRectangle(cornerRadius:8.5).strokeBorder(Ink.adaptive(0x77797d,0xd3d8df),lineWidth:0.75))
+                                }
+                            }
+                    }.buttonStyle(.plain).accessibilityAddTraits(active ? .isSelected : [])
+                }
+            }.padding(2.8).controlSurface(radius:11.25,pill:true)
+        }.frame(height:39.4)
+    }
+}
+
 struct PortfolioTrend: View {
+    var wide=false
+    private var chartHeight:CGFloat { wide ? 200.6 : 159.4 }
     @EnvironmentObject var store: PortfolioStore
     @State private var range="全天"
     @State private var bars: [TrendBar]=[]
     @State private var loading=false
-    @State private var selected:TrendBar?
     @AppStorage("shareAmounts") private var shareAmounts=false
     @Environment(\.colorScheme) private var scheme
     private let ranges=["5分钟","1小时","全天","5日","日K","周K","月K"]
@@ -174,157 +308,126 @@ struct PortfolioTrend: View {
     }
     private var plotBars:[TrendBar] {
         guard !store.preview, !["日K","周K","月K"].contains(range) else { return bars }
+        let currencies=store.state.holdings.map(\.currency)
         guard let latest=store.liveTrendSamples.last(where:{$0.origin=="regularLive"}) else { return bars }
         let end=max(latest.date,bars.last?.date ?? latest.date)
-        let start:Date
-        switch range {
-        case "5分钟": start=end.addingTimeInterval(-300)
-        case "1小时": start=end.addingTimeInterval(-3600)
-        case "5日": start=end.addingTimeInterval(-7*86400)
-        default:
-            let currency:Currency=store.state.holdings.contains(where:{$0.currency == .usd}) ? .usd :
-                store.state.holdings.contains(where:{$0.currency == .hkd}) ? .hkd : .cny
-            start=ExchangeCalendar.calendar(currency).startOfDay(for:end)
-        }
-        let bucket:TimeInterval=range=="5分钟" ? 5 : range=="5日" ? 1800 : 60
-        let samples=LiveTrendSampling.visibleSamples(store.liveTrendSamples,since:start,bucket:bucket)
-        guard let first=samples.first else { return bars.filter {$0.date>=start} }
-        let prefix=bars.filter {$0.date>=start && $0.date<first.date}
-        let points=samples.map { sample -> TrendBar in
+        let period=["5分钟":"5m","1小时":"1h","全天":"1d","5日":"5d"][range] ?? "1d"
+        let lookback:TimeInterval=period=="5m" ? 300 : period=="1h" ? 3600 : 21*86400
+        let bucket:TimeInterval=period=="5m" ? 5 : 60
+        let samples=LiveTrendSampling.visibleSamples(store.liveTrendSamples,since:end.addingTimeInterval(-lookback),bucket:bucket)
+        let local=samples.filter { sample in
+            currencies.contains { LiveTrendSampling.regular(sample.date,$0) }
+        }.map { sample -> TrendBar in
             let value=NSDecimalNumber(decimal:sample.usd).doubleValue
-            return TrendBar(date:sample.date,open:value,high:value,low:value,close:value)
+            return TrendBar(date:sample.date,open:value,high:value,low:value,close:value,source:"本地采样")
         }
-        // A historical feed can be newer than the last local sample.
-        if let last=bars.last, last.date>latest.date {
-            return bars.filter {$0.date>=start}
-        }
-        return prefix+points
+        return PortfolioMinuteWindows.merge(history:bars,local:local,period:period,currencies:currencies)
     }
     private var conversionRate:Double {
         store.currency == .usd ? 1 : NSDecimalNumber(decimal:store.currency == .cny ? store.data.fx?.cny ?? 0 : store.data.fx?.hkd ?? 0).doubleValue
     }
-    private var change: (amount:Decimal,base:Decimal)? {
-        guard let first=plotBars.first, let last=plotBars.last, conversionRate>0, plotBars.count>1 else { return nil }
+    private func change(_ visible:[TrendBar]) -> (amount:Decimal,base:Decimal)? {
+        guard let first=visible.first, let last=visible.last, conversionRate>0, visible.count>1 else { return nil }
         if range == "全天" {
             let v=Valuation.calculate(store.state,quotes:store.data.quotes,fx:store.data.fx,currency:store.currency)
-            if v.dayComplete && v.opening>0 { return (v.day,v.opening) }
+            let base=v.opening+v.cash
+            if v.dayComplete && base>0 { return (v.day,base) }
         }
-        let base=Decimal(first.open*conversionRate)
+        let base=Decimal(first.close*conversionRate)
         guard base>0 else { return nil }
         return (Decimal(last.close*conversionRate)-base,base)
     }
-    private var chartValue:String {
-        guard let last=plotBars.last, conversionRate>0 else { return "—" }
+    private var chartCost:Double? {
+        guard !store.state.holdings.isEmpty, conversionRate>0 else { return nil }
+        var total=0.0
+        func add(_ value:Decimal,_ currency:Currency) -> Bool {
+            if value==0 { return true }
+            let usd:Decimal
+            if currency == .usd { usd=value }
+            else if let fx=store.data.fx, fx.cny>0, fx.hkd>0 { usd=fx.convert(value,from:currency,to:.usd) }
+            else { return false }
+            total+=NSDecimalNumber(decimal:usd).doubleValue
+            return true
+        }
+        for (currency,value) in store.state.cash { if !add(value,currency) { return nil } }
+        for p in store.state.holdings { if !add(p.cost,p.currency) { return nil } }
+        return total.isFinite && total>0 ? total*conversionRate : nil
+    }
+    private var previousClose:Double? {
+        guard range=="全天", conversionRate>0, !store.state.holdings.isEmpty else { return nil }
+        var total=0.0
+        func add(_ value:Decimal,_ currency:Currency) -> Bool {
+            if value==0 { return true }
+            let usd:Decimal
+            if currency == .usd { usd=value }
+            else if let fx=store.data.fx, fx.cny>0, fx.hkd>0 { usd=fx.convert(value,from:currency,to:.usd) }
+            else { return false }
+            total+=NSDecimalNumber(decimal:usd).doubleValue
+            return true
+        }
+        for (currency,value) in store.state.cash { if !add(value,currency) { return nil } }
+        for p in store.state.holdings {
+            guard let q=store.data.quotes[p.symbol], let close=q.previousClose, close>0,
+                  add(close*p.shares,p.currency) else { return nil }
+        }
+        return total.isFinite && total>0 ? total*conversionRate : nil
+    }
+    private func chartValue(_ visible:[TrendBar]) -> String {
+        guard let last=visible.last, conversionRate>0 else { return "—" }
         return money(Decimal(last.close*conversionRate),store.currency)
     }
-    private var chartStamp:String {
-        guard let date=plotBars.last?.date else { return "等待更多数据点" }
+    private func chartStamp(_ visible:[TrendBar]) -> String {
+        guard let date=visible.last?.date else { return "等待更多数据点" }
         let formatter=DateFormatter()
         formatter.locale=Locale(identifier:"en_US_POSIX")
         formatter.dateFormat="MM-dd HH:mm"
-        let source=store.preview ? "示例预览" : (["日K","周K","月K"].contains(range) ? "腾讯 K 线加权" : "腾讯盘中加权")
-        return formatter.string(from:date)+" · "+source+" · 当前汇率"
-    }
-    private func select(at point:CGPoint,frame:CGRect,proxy:ChartProxy) {
-        guard frame.contains(point), let date:Date=proxy.value(atX:point.x-frame.minX), !plotBars.isEmpty else { return }
-        selected=PortfolioHistory.nearest(plotBars,to:date)
+        let feed=visible.last?.source
+        let source=store.preview ? "示例预览" : (["日K","周K","月K"].contains(range) ? "腾讯 K 线加权" :
+            feed=="本地采样" ? "本地盘中采样" : feed?.contains("百度")==true ? "\(feed ?? "百度")盘中加权" : "腾讯盘中加权")
+        let carried=visible.last?.valuationInputs?.contains(where:{$0.carried}) == true
+        return formatter.string(from:date)+" · "+source+(carried ? " · 含继承估值" : "")+" · 当前汇率"
     }
     var body: some View {
-        VStack(alignment:.leading,spacing:10) {
-            HStack {
-                Text("持仓组合表现").font(.system(size:17,weight:.bold)); Spacer()
-                Text(["日K","周K","月K"].contains(range) ? "当前持仓 · K 线" : "仅盘中 · 分钟回填")
-                    .font(.system(size:10,weight:.medium)).foregroundStyle(Ink.muted)
-                    .padding(.horizontal,8).padding(.vertical,4).background(Ink.pill,in:RoundedRectangle(cornerRadius:8))
-                if !plotBars.isEmpty && conversionRate>0 {
-                    CopyImageButton {
-                        TrendArtwork(bars:plotBars,range:range,rate:conversionRate,currency:store.currency,
-                                     showAmounts:shareAmounts,dark:scheme == .dark,sample:store.preview)
+        let visible=plotBars
+        let delta=change(visible)
+        VStack(alignment:.leading,spacing:0) {
+            HStack(spacing:5.6) {
+                Text("持仓组合表现").font(NativeTypography.heading(15.94)); Spacer(minLength:2)
+                Text("仅盘中 · 分钟回填")
+                    .font(.system(size:9.4)).foregroundStyle(Ink.muted)
+                    .padding(.horizontal,7.5).padding(.vertical,2.8).background(Ink.pill,in:RoundedRectangle(cornerRadius:8))
+                if !visible.isEmpty && conversionRate>0 {
+                    CopyImageButton(plain:true) {
+                        TrendArtwork(bars:visible,range:range,rate:conversionRate,currency:store.currency,
+                                     showAmounts:shareAmounts,dark:scheme == .dark,sample:store.preview,
+                                     markets:Set(store.state.holdings.map(\.currency)),baseline:previousClose,cost:chartCost)
                     }
+                } else {
+                    Color.clear.frame(width:39.4,height:1)
                 }
-            }
-            HStack(alignment:.firstTextBaseline) {
-                Text(chartValue).font(.system(size:24,weight:.bold)).lineLimit(1).minimumScaleFactor(0.6)
+            }.frame(height:39.4)
+            HStack(alignment:.center) {
+                Text(chartValue(visible)).font(.custom("HelveticaNeue-Bold",size:22)).lineLimit(1).minimumScaleFactor(0.6)
                 Spacer(minLength:4)
-                Text(store.currency.rawValue).font(.system(size:12,weight:.bold)).foregroundStyle(Ink.muted)
-            }
-            if let change {
-                HStack(spacing:9) {
-                    Text("区间变化").font(.system(size:13,weight:.semibold))
-                    Text(money(change.amount,store.currency,signed:true)).font(.system(size:14,weight:.bold))
-                    Text((change.amount>0 ? "+" : "")+percent(change.amount,change.base)).font(.system(size:13,weight:.bold))
-                }.foregroundStyle(Ink.movement(change.amount))
+                Text(store.currency.rawValue).font(.system(size:11.25,weight:.bold)).foregroundStyle(Ink.muted)
+            }.frame(height:31.9)
+            if let change=delta {
+                HStack(spacing:8) {
+                    Text("区间变化").font(NativeTypography.heading(12.2))
+                    Text(money(change.amount,store.currency,signed:true)).font(.custom("HelveticaNeue-Bold",size:12.5))
+                    Text((change.amount>0 ? "+" : "")+percent(change.amount,change.base)).font(.custom("HelveticaNeue-Bold",size:12.2))
+                }.foregroundStyle(Ink.movement(change.amount)).lineLimit(1).minimumScaleFactor(0.7)
+                    .frame(height:21.6)
             } else {
-                Text("等待更多数据点").font(.system(size:12)).foregroundStyle(Ink.muted)
+                Text("等待更多数据点").font(.system(size:12)).foregroundStyle(Ink.muted).frame(height:21.6)
             }
             let rate=conversionRate
-            if !plotBars.isEmpty && rate>0 {
-                let positive=(plotBars.last?.close ?? 0)>=(plotBars.first?.open ?? 0)
-                let trendColor=positive ? Ink.up : Ink.down
-                Chart {
-                    ForEach(plotBars) { b in
-                        if ["日K","周K","月K"].contains(range) {
-                            RuleMark(x:.value("日期",b.date),yStart:.value("低",b.low*rate),yEnd:.value("高",b.high*rate))
-                                .foregroundStyle(b.close>=b.open ? Ink.up : Ink.down)
-                            BarMark(x:.value("日期",b.date),yStart:.value("开",b.open*rate),yEnd:.value("收",b.close*rate),width:5)
-                                .foregroundStyle(b.close>=b.open ? Ink.up : Ink.down)
-                        } else {
-                            AreaMark(x:.value("时间",b.date),yStart:.value("基线",(plotBars.first?.open ?? b.close)*rate),yEnd:.value("资产",b.close*rate))
-                                .foregroundStyle(LinearGradient(colors:[trendColor.opacity(0.20),trendColor.opacity(0.01)],startPoint:.top,endPoint:.bottom))
-                            LineMark(x:.value("时间",b.date),y:.value("资产",b.close*rate)).foregroundStyle(trendColor)
-                        }
-                    }
-                    if let selected {
-                        RuleMark(x:.value("时间",selected.date)).foregroundStyle(Ink.muted.opacity(0.65))
-                        PointMark(x:.value("时间",selected.date),y:.value("资产",selected.close*rate))
-                            .foregroundStyle(Ink.text).symbolSize(38)
-                    }
-                }
-                .chartYScale(domain:.automatic(includesZero:false))
-                .chartYAxis {
-                    AxisMarks(position:.trailing,values:.automatic(desiredCount:3)) { value in
-                        AxisGridLine().foregroundStyle(Ink.stroke)
-                        AxisValueLabel {
-                            if let number=value.as(Double.self) {
-                                Text(number.formatted(.number.precision(.fractionLength(2))))
-                                    .font(.system(size:9)).foregroundStyle(Ink.muted)
-                            }
-                        }
-                    }
-                }
-                .chartXAxis {
-                    AxisMarks(values:.automatic(desiredCount:3)) { value in
-                        AxisValueLabel {
-                            if let date=value.as(Date.self) {
-                                Text(date,format: ["日K","周K","月K","5日"].contains(range) ? .dateTime.month().day() : .dateTime.hour().minute())
-                                    .font(.system(size:9)).foregroundStyle(Ink.muted)
-                            }
-                        }
-                    }
-                }
-                .chartOverlay { proxy in
-                    GeometryReader { geo in
-                        if let anchor=proxy.plotFrame {
-                            let frame=geo[anchor]
-                            Rectangle().fill(.clear).contentShape(Rectangle())
-                                .onContinuousHover { phase in
-                                    switch phase {
-                                    case .active(let p): select(at:p,frame:frame,proxy:proxy)
-                                    case .ended: selected=nil
-                                    }
-                                }
-                                .gesture(DragGesture(minimumDistance:0).onChanged { select(at:$0.location,frame:frame,proxy:proxy) }
-                                    .onEnded { _ in selected=nil })
-                        }
-                    }
-                }
-                .overlay(alignment:.topLeading) {
-                    if let selected {
-                        Text(selected.date.formatted(date:.omitted,time:.shortened)+" · "+money(Decimal(selected.close*rate),store.currency))
-                            .font(.caption2.weight(.semibold)).padding(5).background(.regularMaterial,in:Capsule())
-                            .allowsHitTesting(false)
-                    }
-                }.frame(height:160)
+            if !visible.isEmpty && rate>0 {
+                PortfolioFinancialChart(bars:visible,range:FinancialRange(range),
+                    markets:Set(store.state.holdings.map(\.currency)),rate:rate,
+                    cost:chartCost,baseline:previousClose)
+                    .id(range)
+                    .frame(height:chartHeight).padding(.top,6.6)
             } else {
                 ZStack {
                     RoundedRectangle(cornerRadius:12).fill(Ink.pill.opacity(0.4))
@@ -338,29 +441,29 @@ struct PortfolioTrend: View {
                                 .buttonStyle(.plain).font(.system(size:13)).foregroundStyle(Ink.muted)
                         }
                     }
-                }.frame(height:160)
+                }.frame(height:chartHeight).padding(.top,6.6)
             }
-            ScrollView(.horizontal,showsIndicators:false) {
-                SegmentBar(options:ranges,selection:$range,label:{$0})
-            }
-            if refreshFailed && !plotBars.isEmpty, let lastRefresh {
+            TrendRangePicker(ranges:ranges,selection:$range).padding(.top,8.4)
+            if refreshFailed && !visible.isEmpty, let lastRefresh {
                 Text("更新失败 · 保留上次曲线 · "+lastRefresh.formatted(date:.omitted,time:.shortened))
-                    .font(.caption2).foregroundStyle(Ink.muted)
+                    .font(.system(size:10.3)).foregroundStyle(Ink.muted).lineLimit(1)
+                    .frame(height:23.4,alignment:.leading).padding(.top,3.75)
             } else {
-                Text(chartStamp).font(.caption2).foregroundStyle(Ink.muted)
+                Text(chartStamp(visible)).font(.system(size:10.3)).foregroundStyle(Ink.muted).lineLimit(1)
+                    .frame(height:23.4,alignment:.leading).padding(.top,3.75)
             }
-        }.foregroundStyle(Ink.text).padding(16).surface()
+        }.foregroundStyle(Ink.text).padding(.horizontal,14.1).padding(.top,8.5).padding(.bottom,11.25).surface()
         .task(id:key) {
             if store.preview {
                 let total=store.valuation.total.map {NSDecimalNumber(decimal:$0).doubleValue} ?? 0
                 let day=store.valuation.dayComplete && conversionRate>0
                     ? NSDecimalNumber(decimal:store.valuation.day).doubleValue/conversionRate : nil
                 bars=PortfolioHistory.preview(totalUSD:conversionRate>0 ? total/conversionRate : 0,range:range,change:day)
-                loading=false; selected=nil; return
+                loading=false; return
             }
             let positions=store.state.holdings, cash=store.state.cash, fx=store.data.fx
             let period=["5分钟":"5m","1小时":"1h","全天":"1d","5日":"5d","日K":"day","周K":"week","月K":"month"][range] ?? "1d"
-            loading=true; bars=[]; selected=nil; refreshFailed=false; lastRefresh=nil
+            loading=true; bars=[]; refreshFailed=false; lastRefresh=nil
             guard !positions.isEmpty else { loading=false; return }
             while !Task.isCancelled {
                 let result=await PortfolioHistory.portfolio(positions,cash:cash,fx:fx,period:period)

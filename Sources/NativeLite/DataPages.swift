@@ -1,4 +1,5 @@
 import SwiftUI
+import AppKit
 import UniformTypeIdentifiers
 
 struct DataPage: View {
@@ -8,9 +9,8 @@ struct DataPage: View {
     var edit:((Entry?)->Void)? = nil
     var manage:((Entry)->Void)? = nil
     var reviewImport:(LedgerImportReview)->Void = {_ in}
+    var showNewsKeywords:()->Void = {}
     @AppStorage("realizedGroup") private var realizedGroup = "按标的"
-    @State private var newsSettings=false
-    @AppStorage("shareAmounts") private var shareAmounts=false
     var body: some View {
         if section == "交易流水" {
             LedgerPage(back:{section="数据"},presentEntry:edit,manageEntry:manage)
@@ -19,17 +19,17 @@ struct DataPage: View {
         } else {
             Text("数据").font(NativeTypography.heading(24)).offset(y:-0.5)
                 .frame(maxWidth:.infinity,minHeight:45,alignment:.leading).padding(.leading,4).padding(.bottom,-4)
-            LazyVGrid(columns:Array(repeating:GridItem(.flexible(),spacing:4),count:4),spacing:4) {
+            LazyVGrid(columns:Array(repeating:GridItem(.flexible(),spacing:0),count:4),spacing:0) {
                 shortcut("交易录入",.write) { open(.entry) }
                 shortcut("数据状态",.status) { open(.status) }
                 shortcut("交易流水",.book) { section="交易流水" }
                 shortcut("理财师",.advisor) { section="理财师" }
-            }.padding(.horizontal,8).padding(.vertical,10).surface(radius:22).padding(.bottom,-1)
+            }.padding(.horizontal,7.5).padding(.vertical,9.4).dataSurface(radius:20.6).padding(.bottom,-1)
             RealizedCard(group:$realizedGroup,openDetail:{ open(.realized($0)) })
             heading("行情模式")
             QuoteModePicker(advanced:$store.advanced) { Task { await store.refresh() } }
             heading("股票池市场")
-            SegmentBar(options:["美股","港股","沪深"],selection:$store.poolMarket,label:{$0},expanded:true)
+            DataMarketSelector(selection:$store.poolMarket)
             heading("外观")
             HStack(spacing:6) {
                 ForEach(["system","light","dark"],id:\.self) { mode in
@@ -37,24 +37,32 @@ struct DataPage: View {
                         VStack(spacing:7) {
                             ThemePreview(mode:mode,selected:store.darkMode==mode)
                             Text(["system":"跟随系统","light":"浅色","dark":"深色"][mode] ?? mode)
-                                .font(.system(size:12,weight:store.darkMode==mode ? .bold : .regular))
+                                .font(.system(size:11.7,weight:store.darkMode==mode ? .bold : .regular))
                                 .foregroundStyle(store.darkMode==mode ? Ink.text : Ink.muted)
-                        }.padding(8).frame(maxWidth:.infinity)
-                            .background(store.darkMode==mode ? Ink.primaryTile : Ink.card,in:RoundedRectangle(cornerRadius:15))
-                    }.buttonStyle(.plain)
+                        }.padding(.horizontal,5.6).padding(.top,5.6).padding(.bottom,6.6).frame(maxWidth:.infinity)
+                            .background(store.darkMode==mode ? Ink.pill : .clear,in:RoundedRectangle(cornerRadius:13))
+                            .overlay {
+                                if store.darkMode==mode { RoundedRectangle(cornerRadius:13).strokeBorder(Ink.stroke,lineWidth:1) }
+                            }
+                    }.buttonStyle(.plain).accessibilityAddTraits(store.darkMode==mode ? .isSelected : [])
                 }
-            }.padding(8).surface(radius:20)
+            }.padding(9.4).dataSurface(radius:18.75)
             heading("管理")
             DataGroup {
                 DataLink(icon:.cloud,title:"流水迁移与云备份") { section="迁移与备份" }
-                DataLink(icon:.news,title:"新闻关注词") { newsSettings=true }
+                DataLink(icon:.news,title:"新闻关注词",action:showNewsKeywords)
                 DataLink(icon:.update,title:"增量更新",value:NativeUpdateService.installed.description,last:true) { open(.updates) }
             }
-            VStack(spacing:4) {
-                Text("Co-Engineered with OpenAI and Gemini")
-                Text("Langlicai Finance Terminal 2026–2027 ©")
-            }.font(.system(size:10)).foregroundStyle(Ink.muted).frame(maxWidth:.infinity).padding(.vertical,10)
-                .sheet(isPresented:$newsSettings) { NewsSettings().environmentObject(store) }
+            VStack(spacing:3) {
+                HStack(spacing:4) {
+                    Text("Co-Engineered with OpenAI")
+                    DataFooterLogo.openAI.resizable().scaledToFit().frame(width:12,height:12)
+                    Text("and Gemini")
+                    DataFooterLogo.gemini.resizable().scaledToFit().frame(width:12,height:12)
+                }
+                (watchlistTitle("Langlicai") + Text(" Finance Terminal 2026-2027 ©"))
+            }.font(.system(size:10.3)).foregroundStyle(Ink.muted).frame(maxWidth:.infinity)
+                .padding(.top,17).padding(.bottom,11)
         }
     }
     func heading(_ text:String) -> some View {
@@ -63,16 +71,112 @@ struct DataPage: View {
     func shortcut(_ text:String,_ icon:DataGlyph,action:@escaping ()->Void) -> some View {
         Button(action:action) {
             VStack(spacing:7) {
-                DataGlyphView(glyph:icon).frame(width:45,height:45)
-                    .controlSurface(radius:16,pill:true)
-                Text(text).font(.system(size:12,weight:.semibold)).lineLimit(1).minimumScaleFactor(0.7)
-            }.frame(maxWidth:.infinity).padding(.vertical,5.625).foregroundStyle(Ink.text)
+                DataRowGlyph(glyph:icon,size:21.6,color:icon == .advisor ? Ink.adaptive(0xe4e6eb,0x1f2328) : Ink.text)
+                    .frame(width:45,height:45).dataSurface(radius:15,pill:true)
+                Text(text).font(.system(size:11.7,weight:.bold)).lineLimit(1).minimumScaleFactor(0.7)
+            }.frame(maxWidth:.infinity).padding(.horizontal,1.875).padding(.vertical,5.625).foregroundStyle(Ink.text)
         }.buttonStyle(.plain)
+    }
+}
+// The footer marks use the same vector outlines as the Android data page.
+private enum DataFooterLogo {
+    private static func mark(_ path:String) -> Image {
+        let svg = """
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="24" height="24"><path fill="white" d="\(path)"/></svg>
+        """
+        if let image=NSImage(data:Data(svg.utf8)) {
+            image.isTemplate=true
+            return Image(nsImage:image).renderingMode(.template)
+        }
+        return Image(systemName:"sparkle")
+    }
+    static let openAI = mark("M22.2819,9.8211a5.9847,5.9847 0,0 0,-0.5157 -4.9108a6.0462,6.0462 0,0 0,-6.5098 -2.9A6.0651,6.0651 0,0 0,4.9807 4.1818a5.9847,5.9847 0,0 0,-3.9977 2.9a6.0462,6.0462 0,0 0,0.7427 7.0966a5.98,5.98 0,0 0,0.511 4.9107a6.051,6.051 0,0 0,6.5146 2.9001A5.9847,5.9847 0,0 0,13.2599 24a6.0557,6.0557 0,0 0,5.7718 -4.2058a5.9894,5.9894 0,0 0,3.9977 -2.9001a6.0557,6.0557 0,0 0,-0.7475 -7.0729zM13.2599,22.4292a4.4755,4.4755 0,0 1,-2.8764 -1.0408l0.1419,-0.0804l4.7783,-2.7582a0.7948,0.7948 0,0 0,0.3927 -0.6813v-6.7369l2.02,1.1686a0.071,0.071 0,0 1,0.038 0.052v5.5826a4.504,4.504 0,0 1,-4.4945 4.4944zM3.5992,18.3038a4.4708,4.4708 0,0 1,-0.5346 -3.0137l0.142,0.0852l4.783,2.7582a0.7712,0.7712 0,0 0,0.7806 0l5.8428,-3.3685v2.3324a0.0804,0.0804 0,0 1,-0.0332 0.0615L9.74,19.9502a4.4992,4.4992 0,0 1,-6.1408 -1.6464zM2.3408,7.8956a4.485,4.485 0,0 1,2.3655 -1.9728V11.6a0.7664,0.7664 0,0 0,0.3879 0.6765l5.8144,3.3543l-2.0201,1.1685a0.0757,0.0757 0,0 1,-0.071 0l-4.8303,-2.7865A4.504,4.504 0,0 1,2.3408 7.872zM18.9371,11.7514L13.1038,8.364L15.1192,7.2a0.0757,0.0757 0,0 1,0.071 0l4.8303,2.7913a4.4944,4.4944 0,0 1,-0.6765 8.1042v-5.6772a0.79,0.79 0,0 0,-0.407 -0.667zM20.9478,8.7283l-0.142,-0.0852l-4.7735,-2.7818a0.7759,0.7759 0,0 0,-0.7854 0L9.409,9.2297V6.8974a0.0662,0.0662 0,0 1,0.0284 -0.0615l4.8303,-2.7866a4.4992,4.4992 0,0 1,6.6802 4.66zM8.3065,12.863l-2.02,-1.1638a0.0804,0.0804 0,0 1,-0.038 -0.0567V6.0742a4.4992,4.4992 0,0 1,7.3757 -3.4537l-0.142,0.0805L8.704,5.459a0.7948,0.7948 0,0 0,-0.3927 0.6813zM9.4041,10.4976l2.602,-1.4998l2.6069,1.4998v2.9994l-2.5974,1.4997l-2.6067,-1.4997Z")
+    static let gemini = mark("M12,1C12,7.075 16.925,12 23,12C16.925,12 12,16.925 12,23C12,16.925 7.075,12 1,12C7.075,12 12,7.075 12,1Z")
+}
+// Matches the Android CONTROL container and LENS selection in the data page.
+private struct DataMarketSelector:View {
+    @Binding var selection:String
+    private let markets=["美股","港股","沪深"]
+    private let dp:CGFloat=0.9375
+    var body:some View {
+        HStack(spacing:0) {
+            ForEach(markets,id:\.self) { market in
+                let selected=selection==market
+                Button {
+                    guard !selected else { return }
+                    selection=market
+                } label: {
+                    Text(market).font(.system(size:13.5*dp,weight:selected ? .bold : .regular))
+                        .foregroundStyle(selected ? Ink.text : Ink.muted)
+                        .frame(maxWidth:.infinity,minHeight:40*dp)
+                        .background {
+                            if selected {
+                                let shape=RoundedRectangle(cornerRadius:12*dp)
+                                shape.fill(LinearGradient(colors:[
+                                    Ink.adaptive(0x55565a,0xffffff),
+                                    Ink.adaptive(0x404146,0xf4f6fa)
+                                ],startPoint:.top,endPoint:.bottom))
+                                shape.strokeBorder(LinearGradient(colors:[
+                                    Ink.adaptive(0x66676b,0xe1e1e1),
+                                    Ink.adaptive(0x45464b,0xd6d8dd)
+                                ],startPoint:.top,endPoint:.bottom),lineWidth:dp)
+                            }
+                        }
+                        .contentShape(Rectangle())
+                }.buttonStyle(.plain)
+                    .accessibilityAddTraits(selected ? .isSelected : [])
+            }
+        }
+        .padding(4*dp)
+        .controlSurface(radius:16*dp)
+    }
+}
+
+private struct DataSurface:ViewModifier {
+    let radius:CGFloat
+    var pill=false
+    func body(content:Content) -> some View {
+        let shape=RoundedRectangle(cornerRadius:radius)
+        let top=pill ? Ink.adaptive(0x2c2e33,0xf0f2f6) : Ink.adaptive(0x232428,0xffffff)
+        let bottom=pill ? Ink.adaptive(0x26282c,0xe9ecf2) : Ink.adaptive(0x1d1e22,0xf7f8fb)
+        let edge=Ink.adaptive(0xffffff,0x000000)
+        return content.background(shape.fill(LinearGradient(colors:[top,bottom],startPoint:.top,endPoint:.bottom)))
+            .overlay(shape.strokeBorder(LinearGradient(colors:[edge.opacity(pill ? 0.125 : 0.133),
+                edge.opacity(pill ? 0.04 : 0.055)],startPoint:.top,endPoint:.bottom),lineWidth:0.94))
+    }
+}
+private extension View {
+    func dataSurface(radius:CGFloat,pill:Bool=false) -> some View {
+        modifier(DataSurface(radius:radius,pill:pill))
+    }
+}
+private struct DataRowGlyph:View {
+    let glyph:DataGlyph
+    let size:CGFloat
+    let color:Color
+    var body:some View {
+        Canvas { context,canvas in
+            let path=glyph.path.applying(CGAffineTransform(scaleX:canvas.width/24,y:canvas.height/24))
+            context.stroke(path,with:.color(color),style:StrokeStyle(lineWidth:canvas.width*1.85/24,lineCap:.round,lineJoin:.round))
+        }.frame(width:size,height:size).accessibilityHidden(true)
+    }
+}
+private struct DataRightGlyph:View {
+    var back=false
+    var size:CGFloat=14.1
+    var body:some View {
+        Canvas { context,size in
+            var path=Path()
+            path.move(to:CGPoint(x:size.width*(back ? 15 : 9)/24,y:size.height*5/24))
+            path.addLine(to:CGPoint(x:size.width*(back ? 8 : 16)/24,y:size.height*12/24))
+            path.addLine(to:CGPoint(x:size.width*(back ? 15 : 9)/24,y:size.height*19/24))
+            context.stroke(path,with:.color(back ? Ink.text : Ink.muted),style:StrokeStyle(lineWidth:size.width*1.85/24,lineCap:.round,lineJoin:.round))
+        }.frame(width:size,height:size).accessibilityHidden(true)
     }
 }
 struct DataGroup<Content:View>:View {
     @ViewBuilder var content:()->Content
-    var body:some View { VStack(spacing:0,content:content).padding(.vertical,2).surface(radius:22) }
+    var body:some View { VStack(spacing:0,content:content).padding(.vertical,1.875).dataSurface(radius:20.625) }
 }
 struct DataLink:View {
     let icon:DataGlyph
@@ -83,16 +187,182 @@ struct DataLink:View {
     var body:some View {
         VStack(spacing:0) {
             Button(action:action) {
-                HStack(spacing:12) {
-                    DataGlyphView(glyph:icon,size:17).frame(width:28,height:28)
-                        .controlSurface(radius:10,pill:true)
-                    Text(title).font(.system(size:14.1))
-                    Spacer()
-                    if !value.isEmpty { Text(value).font(.system(size:13)).foregroundStyle(Ink.muted) }
-                    Image(systemName:"chevron.right").font(.system(size:12,weight:.semibold)).foregroundStyle(Ink.muted)
-                }.foregroundStyle(Ink.text).padding(.horizontal,15).frame(minHeight:52.5).contentShape(Rectangle())
+                HStack(spacing:0) {
+                    DataRowGlyph(glyph:icon,size:16.875,color:Ink.adaptive(0xd1d3d8,0x3b3f47))
+                        .frame(width:28.125,height:28.125).dataSurface(radius:9.375,pill:true)
+                    Text(title).font(.system(size:14.06)).padding(.leading,11.25)
+                    Spacer(minLength:5.625)
+                    if !value.isEmpty {
+                        Text(value).font(.system(size:12.19)).foregroundStyle(Ink.muted).padding(.trailing,5.625)
+                    }
+                    DataRightGlyph()
+                }.foregroundStyle(Ink.text).padding(.leading,15).padding(.trailing,13.125)
+                    .frame(minHeight:52.5).contentShape(Rectangle())
             }.buttonStyle(.plain)
-            if !last { Rectangle().fill(.white.opacity(0.10)).frame(height:0.5).padding(.leading,50).padding(.trailing,16) }
+            if !last { Rectangle().fill(Ink.adaptive(0x2d2d30,0xe4e6e9)).frame(height:1).padding(.leading,50).padding(.trailing,16) }
+        }
+    }
+}
+
+// The data-page entry opens the follow-word editor. Changes are committed on Done.
+struct DataNewsKeywords:View {
+    let close:()->Void
+    var scrollHeight:CGFloat=420
+    @EnvironmentObject private var store:PortfolioStore
+    @AppStorage("newsPreferences") private var raw=""
+    @State private var draft=NewsPreferences()
+    @State private var input=""
+    @State private var error:String?
+    @State private var expanded:Set<String>=[]
+    private var positions:[Position] {
+        var order:[String:Int]=[:]
+        for (index,entry) in store.data.entries.enumerated() where !entry.voided && entry.kind == .buy {
+            let key=entry.currency.rawValue+":"+entry.symbol
+            if order[key]==nil { order[key]=index }
+        }
+        return store.state.holdings.sorted {
+            let a=order[$0.id] ?? Int.max, b=order[$1.id] ?? Int.max
+            return a==b ? $0.symbol<$1.symbol : a<b
+        }
+    }
+    var body:some View {
+        VStack(alignment:.leading,spacing:0) {
+            Capsule().fill(Ink.muted.opacity(0.65)).frame(width:36,height:4)
+                .frame(maxWidth:.infinity).padding(.bottom,15)
+            Text("新闻关注词").font(.system(size:20,weight:.bold)).padding(.bottom,12)
+            HStack(spacing:8) {
+                TextField("公司、代码或关键词",text:$input)
+                    .textFieldStyle(.plain).font(.system(size:15))
+                    .padding(.horizontal,13).frame(height:47)
+                    .controlSurface(radius:14,pill:true)
+                    .onSubmit { add() }
+                    .onChange(of:input) { _,value in
+                        if value.count>40 { input=String(value.prefix(40)) }
+                        error=nil
+                    }
+                Button { add() } label: {
+                    Text("添加").font(.system(size:14,weight:.bold))
+                        .foregroundStyle(Ink.background)
+                        .frame(width:64,height:47)
+                        .background(Ink.text,in:RoundedRectangle(cornerRadius:13))
+                }.buttonStyle(.plain)
+            }
+            if let error { Text(error).font(.caption).foregroundStyle(Ink.down).padding(.top,5) }
+            if positions.count<=4 && expanded.isEmpty && draft.custom.isEmpty {
+                keywordList.fixedSize(horizontal:false,vertical:true)
+            } else {
+                ScrollView { keywordList }.frame(height:scrollHeight)
+            }
+            HStack(spacing:10) {
+                Button("取消",action:close)
+                    .frame(maxWidth:.infinity,minHeight:47).controlSurface(radius:15,pill:true)
+                Button {
+                    if !input.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty && !add() { return }
+                    raw=draft.encode(); close()
+                } label: {
+                    Text("完成").foregroundStyle(Ink.background)
+                        .frame(maxWidth:.infinity,minHeight:47)
+                        .background(Ink.text,in:RoundedRectangle(cornerRadius:15))
+                }
+            }.font(.system(size:14.1,weight:.bold)).buttonStyle(.plain).padding(.top,12)
+        }
+        .padding(.horizontal,19).padding(.top,12).padding(.bottom,17)
+        .frame(maxWidth:.infinity).foregroundStyle(Ink.text)
+        .onAppear { draft=NewsPreferences.decode(raw) }
+    }
+    private var keywordList:some View {
+        VStack(alignment:.leading,spacing:7) {
+            sectionTitle("我的关注  \(draft.custom.count)")
+            if draft.custom.isEmpty {
+                Text("还没有手动添加的关注词").font(.system(size:12.2)).foregroundStyle(Ink.muted)
+            } else {
+                wordChips(draft.custom.sorted(),custom:true)
+            }
+            if !positions.isEmpty {
+                HStack {
+                    sectionTitle("持仓自动关注")
+                    Spacer()
+                    if !draft.suppressed.isEmpty {
+                        Button("全部恢复") { draft.suppressed.removeAll() }
+                            .font(.system(size:12.2)).buttonStyle(.plain)
+                    }
+                }.padding(.top,5)
+                ForEach(positions) { position in
+                    let words=NewsPreferences.words(position)
+                    let open=expanded.contains(position.id)
+                    Button {
+                        if open { expanded.remove(position.id) } else { expanded.insert(position.id) }
+                    } label: {
+                        HStack {
+                            Text(position.symbol).font(.system(size:14.1,weight:.bold)).foregroundStyle(Ink.text)
+                            Spacer()
+                            Text("\(words.filter {!draft.suppressed.contains(NewsPreferences.key($0))}.count) 个词    \(open ? "收起" : "展开")")
+                                .font(.system(size:12.2)).foregroundStyle(Ink.muted)
+                        }.frame(minHeight:45).contentShape(Rectangle())
+                    }.buttonStyle(.plain)
+                    if open { wordChips(words,custom:false) }
+                    Rectangle().fill(Ink.stroke).frame(height:1)
+                }
+            }
+        }.frame(maxWidth:.infinity,alignment:.leading)
+    }
+    @discardableResult private func add() -> Bool {
+        let word=input.trimmingCharacters(in:.whitespacesAndNewlines)
+        guard (2...40).contains(word.count) else { error="请输入 2 至 40 个字符"; return false }
+        let key=NewsPreferences.key(word)
+        draft.custom=Set(draft.custom.filter { NewsPreferences.key($0) != key })
+        draft.custom.insert(word); draft.suppressed.remove(key)
+        input=""; error=nil
+        return true
+    }
+    private func sectionTitle(_ title:String) -> some View {
+        Text(title).font(.system(size:12.2,weight:.bold)).foregroundStyle(Ink.muted)
+            .frame(minHeight:36,alignment:.leading)
+    }
+    private func wordChips(_ words:[String],custom:Bool) -> some View {
+        DataWordFlow {
+            ForEach(words,id:\.self) { word in
+                let key=NewsPreferences.key(word)
+                let on=custom || !draft.suppressed.contains(key)
+                Button {
+                    if on {
+                        draft.custom=Set(draft.custom.filter { NewsPreferences.key($0) != key })
+                        draft.suppressed.insert(key)
+                    } else { draft.suppressed.remove(key) }
+                } label: {
+                    Text(word+(on ? "   ×" : "   ＋")).font(.system(size:13.1))
+                        .lineLimit(1).truncationMode(.middle)
+                        .foregroundStyle(on ? Ink.text : Ink.muted)
+                        .padding(.horizontal,12).frame(height:37.5)
+                        .background(on ? Ink.primaryTile : Ink.cardLow,in:RoundedRectangle(cornerRadius:13))
+                        .overlay(RoundedRectangle(cornerRadius:13).strokeBorder(Ink.stroke,lineWidth:0.8))
+                }.buttonStyle(.plain).accessibilityLabel((on ? "移除 " : "恢复 ")+word)
+            }
+        }
+    }
+}
+
+private struct DataWordFlow:Layout {
+    private func arrange(_ subviews:Subviews,width:CGFloat) -> (CGSize,[CGPoint]) {
+        let gap:CGFloat=6.6
+        var x:CGFloat=0, y:CGFloat=0, rowHeight:CGFloat=0
+        var points:[CGPoint]=[]
+        for view in subviews {
+            let size=view.sizeThatFits(ProposedViewSize(width:width,height:nil))
+            if x>0 && x+size.width>width { x=0; y+=rowHeight+gap; rowHeight=0 }
+            points.append(CGPoint(x:x,y:y))
+            x+=size.width+gap; rowHeight=max(rowHeight,size.height)
+        }
+        return (CGSize(width:width,height:y+rowHeight),points)
+    }
+    func sizeThatFits(proposal:ProposedViewSize,subviews:Subviews,cache:inout ()) -> CGSize {
+        arrange(subviews,width:proposal.width ?? 500).0
+    }
+    func placeSubviews(in bounds:CGRect,proposal:ProposedViewSize,subviews:Subviews,cache:inout ()) {
+        let points=arrange(subviews,width:bounds.width).1
+        for (view,point) in zip(subviews,points) {
+            view.place(at:CGPoint(x:bounds.minX+point.x,y:bounds.minY+point.y),anchor:.topLeading,
+                       proposal:ProposedViewSize(width:bounds.width,height:nil))
         }
     }
 }
@@ -140,7 +410,7 @@ struct ThemePreview:View {
                 skeleton(dark:mode=="dark")
                 if mode=="system" {
                     skeleton(dark:true).mask {
-                        LinearGradient(colors:[.clear,.black],startPoint:.leading,endPoint:.trailing)
+                        LinearGradient(colors:[.clear,.black],startPoint:UnitPoint(x:0.18,y:0),endPoint:UnitPoint(x:0.82,y:0.35))
                     }
                 }
             }.frame(width:w,height:h).clipShape(RoundedRectangle(cornerRadius:10))
@@ -148,7 +418,7 @@ struct ThemePreview:View {
                     RoundedRectangle(cornerRadius:10).strokeBorder(selected ? Ink.text : Ink.stroke,lineWidth:selected ? 1.9 : 1)
                 }
                 .frame(width:g.size.width,height:g.size.height)
-        }.frame(height:64)
+        }.frame(height:67.5)
     }
 }
 struct MigrationPage:View {
@@ -163,14 +433,14 @@ struct MigrationPage:View {
     var body:some View {
         HStack(spacing:12) {
             Button(action:back) {
-                Image(systemName:"chevron.left").font(.system(size:17,weight:.semibold))
-                    .frame(width:40,height:40).controlSurface(radius:15,pill:true)
+                DataRightGlyph(back:true,size:19.7)
+                    .frame(width:39.4,height:39.4).dataSurface(radius:14.1,pill:true)
             }.buttonStyle(.plain).accessibilityLabel("返回数据")
-            Text("迁移与备份").font(.system(size:21,weight:.bold))
+            Text("迁移与备份").font(.system(size:19.7,weight:.bold))
         }.frame(minHeight:45)
         heading("云端与本地快照").padding(.bottom,-4)
         DataGroup {
-            DataLink(icon:.cloud,title:"OneDrive 云备份",value:"云端同步") { open(.cloud) }
+            DataLink(icon:.cloud,title:"OneDrive 云备份",value:"加密同步") { open(.cloud) }
             DataLink(icon:.history,title:"本地安全快照",value:"一键回退",last:true) { open(.backup) }
         }.padding(.bottom,3)
         heading("CSV 账本文件").padding(.bottom,-4)
@@ -182,14 +452,20 @@ struct MigrationPage:View {
             DataLink(icon:.merge,title:"导入并合并流水",value:"CSV",last:true) { importing=true }
         }.padding(.bottom,3)
         heading("分享隐私").padding(.bottom,-4)
-        HStack(spacing:12) {
-            DataGlyphView(glyph:.eye,size:17).frame(width:28,height:28)
-                .controlSurface(radius:10,pill:true)
-            Text("分享时显示金额").font(.system(size:14.1))
-            Spacer()
-            Toggle("",isOn:$shareAmounts).labelsHidden().toggleStyle(StatusSwitchStyle())
-                .accessibilityLabel("分享时显示金额")
-        }.padding(.horizontal,15).frame(minHeight:56).controlSurface(radius:22)
+        DataGroup {
+            Button { withAnimation(.easeInOut(duration:0.18)) { shareAmounts.toggle() } } label: {
+                HStack(spacing:12) {
+                    DataRowGlyph(glyph:.eye,size:16.875,color:Ink.adaptive(0xd1d3d8,0x3b3f47))
+                        .frame(width:28.125,height:28.125).dataSurface(radius:9.375,pill:true)
+                    Text("分享时显示金额").font(.system(size:14.1))
+                    Spacer()
+                    Toggle("",isOn:$shareAmounts).labelsHidden().toggleStyle(StatusSwitchStyle())
+                        .allowsHitTesting(false).accessibilityHidden(true)
+                }.foregroundStyle(Ink.text).padding(.horizontal,15).frame(minHeight:52.5)
+                    .contentShape(Rectangle())
+            }.buttonStyle(.plain).accessibilityLabel("分享时显示金额")
+                .accessibilityValue(shareAmounts ? "开" : "关")
+        }
         .fileImporter(isPresented:$importing,allowedContentTypes:[.commaSeparatedText,.plainText]) { result in
             do {
                 let url=try result.get(), access=url.startAccessingSecurityScopedResource()
@@ -217,6 +493,52 @@ struct MigrationPage:View {
 }
 
 enum EntryInput {
+    static func currencyHint(symbol:String,currency:Currency) -> String? {
+        let s=normalizeSymbol(symbol)
+        guard validSymbol(s) else { return nil }
+        let expected=currencyForSymbol(s)
+        return expected==currency ? nil : "证券代码对应 \(expected.rawValue)，请检查币种"
+    }
+    // Android multiplies BigDecimal values and rejects products with precision > 40.
+    // Build the unscaled product first so Decimal cannot silently round it.
+    static func tradeTotal(shares:String,price:String) -> Decimal? {
+        guard positiveDecimal(shares) != nil, positiveDecimal(price) != nil else { return nil }
+        func parts(_ text:String) -> ([Int],Int) {
+            let clean=text.trimmingCharacters(in:.whitespacesAndNewlines)
+            let components=clean.split(separator:".")
+            let scale=components.count == 2 ? components[1].count : 0
+            let digits=components.joined().utf8.map { Int($0)-48 }
+            return (Array(digits.reversed()),scale)
+        }
+        let (a,sa)=parts(shares), (b,sb)=parts(price)
+        var product=Array(repeating:0,count:a.count+b.count)
+        for i in a.indices {
+            for j in b.indices { product[i+j] += a[i]*b[j] }
+        }
+        for i in 0..<(product.count-1) {
+            product[i+1] += product[i]/10
+            product[i] %= 10
+        }
+        while product.count>1 && product.last==0 { product.removeLast() }
+        // BigDecimal precision includes trailing zeros in the unscaled product.
+        guard product.count<=40 else { return nil }
+        let scale=sa+sb
+        var digits=Array(product.reversed()).map(String.init).joined()
+        if scale>0 {
+            if digits.count<=scale { digits=String(repeating:"0",count:scale-digits.count+1)+digits }
+            digits.insert(".",at:digits.index(digits.endIndex,offsetBy:-scale))
+        }
+        func canonical(_ value:String) -> String {
+            let p=value.split(separator:".",omittingEmptySubsequences:false)
+            let integer=String(p[0].drop(while:{$0=="0"}))
+            var fraction=p.count>1 ? String(p[1]) : ""
+            while fraction.last=="0" { fraction.removeLast() }
+            return (integer.isEmpty ? "0" : integer)+(fraction.isEmpty ? "" : "."+fraction)
+        }
+        guard let result=Decimal(string:digits,locale:Locale(identifier:"en_US_POSIX")),
+              !result.isNaN, canonical(NSDecimalNumber(decimal:result).stringValue)==canonical(digits) else { return nil }
+        return result
+    }
     static func displayTotal(_ value:Decimal) -> String {
         let formatter=NumberFormatter()
         formatter.locale=Locale(identifier:"en_US_POSIX")
@@ -238,23 +560,33 @@ enum EntryInput {
 }
 struct EntryPanel<Content:View>:View {
     let close:()->Void
+    var fitContent=false
     @ViewBuilder var content:()->Content
     var body:some View {
         GeometryReader { geo in
             ZStack(alignment:.bottom) {
                 Color.black.opacity(0.55).ignoresSafeArea()
                     .onTapGesture(perform:close)
-                ViewThatFits(in:.vertical) {
-                    content().fixedSize(horizontal:false,vertical:true)
-                    ScrollView { content() }.frame(height:max(80,geo.size.height*0.90))
+                Group {
+                    if fitContent {
+                        ViewThatFits(in:.vertical) {
+                            content().fixedSize(horizontal:false,vertical:true)
+                            ScrollView { content() }.frame(height:max(80,geo.size.height*0.90))
+                        }
+                    } else {
+                        ViewThatFits(in:.vertical) {
+                            content().fixedSize(horizontal:false,vertical:true)
+                            ScrollView { content() }.frame(height:max(80,geo.size.height*0.90))
+                        }
+                    }
                 }
                 .frame(maxWidth:520)
-                .background(Ink.card,in:RoundedRectangle(cornerRadius:22))
-                .overlay(RoundedRectangle(cornerRadius:22).strokeBorder(Ink.stroke,lineWidth:1))
+                .surface(radius:24)
                 .padding(.horizontal,11).padding(.bottom,8)
                 .frame(maxWidth:.infinity)
             }
         }
+        .background { WindowPanelEscape(close:close) }
     }
 }
 
@@ -270,6 +602,7 @@ struct EntryEditor: View {
     var onCancel:(()->Void)? = nil
     @EnvironmentObject var store: PortfolioStore
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.windowDismiss) private var windowDismiss
     @State private var kind: EntryKind = .buy
     @State private var currency: Currency = .usd
     @State private var initialDate = Date()
@@ -283,7 +616,10 @@ struct EntryEditor: View {
     @State private var error: String?
     @State private var loaded=false
     @State private var fieldsHeight:CGFloat=400
-    private var tradeAmount: Decimal { (EntryInput.positiveDecimal(shares) ?? 0) * (EntryInput.positiveDecimal(price) ?? 0) }
+    private var tradeAmount: Decimal? { EntryInput.tradeTotal(shares:shares,price:price) }
+    private var currencyHint:String? {
+        kind.isTrade ? EntryInput.currencyHint(symbol:symbol,currency:currency) : nil
+    }
     private static let currencies:[Currency]=[.usd,.hkd,.cny]
     private static func formatter() -> DateFormatter {
         let f=DateFormatter()
@@ -300,7 +636,7 @@ struct EntryEditor: View {
             Text(existing == nil ? "新增流水" : "编辑流水").font(.system(size:20,weight:.bold))
             Text("时间采用本机时区").font(.system(size:13)).foregroundStyle(Ink.muted)
                 .padding(.bottom,2)
-            if let maxBodyHeight, kind.isTrade {
+            if let maxBodyHeight {
                 ScrollView {
                     formFields.fixedSize(horizontal:false,vertical:true)
                         .background(GeometryReader { geo in Color.clear.preference(key:EntryFieldsHeight.self,value:geo.size.height) })
@@ -309,6 +645,11 @@ struct EntryEditor: View {
                 .frame(height:min(fieldsHeight,maxBodyHeight))
                 .onPreferenceChange(EntryFieldsHeight.self) { if $0>0 && abs(fieldsHeight-$0)>0.5 { fieldsHeight=$0 } }
             } else { formFields }
+            if let error {
+                Text(error).font(.system(size:12)).foregroundStyle(Ink.down)
+                    .fixedSize(horizontal:false,vertical:true)
+                    .accessibilityLabel("输入错误，"+error)
+            }
             HStack(spacing:10) {
                 Button { cancel() } label: {
                     Text("取消").font(.system(size:15,weight:.bold))
@@ -318,9 +659,9 @@ struct EntryEditor: View {
                 }.keyboardShortcut(.cancelAction)
                 Button { save() } label: {
                     Text("保存").font(.system(size:15,weight:.bold))
-                        .foregroundStyle(Color(white:0.12))
+                        .foregroundStyle(Ink.adaptive(0x14161a,0xffffff))
                         .frame(maxWidth:.infinity,minHeight:48*0.9375)
-                        .background(Color(white:0.92),in:RoundedRectangle(cornerRadius:16))
+                        .background(Ink.adaptive(0xe8ecf2,0x1a1e24),in:RoundedRectangle(cornerRadius:16))
                 }.keyboardShortcut(.defaultAction)
             }.buttonStyle(.plain).padding(.top,8)
         }
@@ -341,10 +682,8 @@ struct EntryEditor: View {
             }
             dateText=Self.formatter().string(from:initialDate)
         }
-        .onChange(of:symbol) { _,new in
-            let s=normalizeSymbol(new)
-            if validSymbol(s), MarketService.code(s) != nil { currency=currencyForSymbol(s) }
-        }
+        .onChange(of:kind) { _,_ in error=nil }
+        .onChange(of:currency) { _,_ in error=nil }
     }
     private var formFields:some View {
         VStack(alignment:.leading,spacing:10*0.9375) {
@@ -356,12 +695,17 @@ struct EntryEditor: View {
                     field("证券代码",hint:"如 AAPL",value:$symbol)
                     field("证券名称",hint:"选填",value:$name)
                 }
+                if let currencyHint {
+                    Text(currencyHint).font(.system(size:12)).foregroundStyle(Ink.muted)
+                        .fixedSize(horizontal:false,vertical:true)
+                }
                 HStack(alignment:.top,spacing:8) {
                     field("数量",hint:"股数",value:$shares)
                     field("成交价格",hint:"单价",value:$price)
                 }
-                Text("预估成交总额：" + (tradeAmount>0
-                     ? currency.rawValue+" "+EntryInput.displayTotal(tradeAmount) : "—"))
+                Text("预估成交总额：" + (tradeAmount.map {
+                    currency.rawValue+" "+EntryInput.displayTotal($0)
+                } ?? "—"))
                     .font(.system(size:12,weight:.semibold)).foregroundStyle(Ink.muted)
                     .padding(.horizontal,12).padding(.vertical,8)
                     .frame(maxWidth:.infinity,alignment:.leading)
@@ -370,7 +714,6 @@ struct EntryEditor: View {
                 field("金额",hint:"请输入金额",value:$amount)
             }
             field("备注",hint:"选填",value:$note)
-            if let error { Text(error).font(.caption).foregroundStyle(Ink.down) }
         }
     }
     private func entrySegments<T:Hashable>(_ options:[T],selection:Binding<T>,label:@escaping (T)->String) -> some View {
@@ -380,7 +723,12 @@ struct EntryEditor: View {
                     Text(label(item)).font(.system(size:13,weight:selection.wrappedValue==item ? .bold : .regular))
                         .foregroundStyle(selection.wrappedValue==item ? Ink.text : Ink.muted)
                         .frame(maxWidth:.infinity,minHeight:36*0.9375)
-                        .background(selection.wrappedValue==item ? Ink.primaryTile : .clear,in:RoundedRectangle(cornerRadius:9))
+                        .background(selection.wrappedValue==item ? Ink.adaptive(0x42444a,0xffffff) : .clear,in:RoundedRectangle(cornerRadius:9))
+                        .overlay {
+                            if selection.wrappedValue==item {
+                                RoundedRectangle(cornerRadius:9).strokeBorder(Ink.stroke,lineWidth:0.8)
+                            }
+                        }
                 }.buttonStyle(.plain)
             }
         }.padding(3).background(Ink.pill,in:RoundedRectangle(cornerRadius:12))
@@ -391,14 +739,14 @@ struct EntryEditor: View {
             Text(title).font(.system(size:11.5)).foregroundStyle(Ink.muted)
             TextField("",text:value,prompt:Text(hint).foregroundStyle(Ink.muted)).textFieldStyle(.plain)
                 .font(.system(size:15)).padding(.horizontal,13)
-                .frame(maxWidth:.infinity,minHeight:48*0.9375)
-                .background(Ink.pill,in:RoundedRectangle(cornerRadius:15))
-                .overlay(RoundedRectangle(cornerRadius:15).strokeBorder(Ink.stroke,lineWidth:0.8))
+                .frame(maxWidth:.infinity,minHeight:52*0.9375)
+                .dataSurface(radius:13.125,pill:true)
                 .accessibilityLabel(title)
+                .onChange(of:value.wrappedValue) { _,_ in error=nil }
         }.frame(maxWidth:.infinity,alignment:.leading)
     }
     private func cancel() {
-        if let onCancel { onCancel() } else { dismiss() }
+        if let onCancel { onCancel() } else if windowDismiss.isPresented { windowDismiss() } else { dismiss() }
     }
     func save() {
         let f=Self.formatter(), raw=dateText.trimmingCharacters(in:.whitespacesAndNewlines)
@@ -410,9 +758,18 @@ struct EntryEditor: View {
             error="请输入大于零的有效数字，最多 24 位小数"; return
         }
         let s=normalizeSymbol(symbol)
+        if kind.isTrade {
+            guard validSymbol(s) else { error="请输入有效的证券代码"; return }
+            guard currencyForSymbol(s)==currency else {
+                error="证券市场与币种不一致，请检查代码及币种"; return
+            }
+            guard tradeAmount != nil else {
+                error="成交金额位数过多，请减少数量或价格的位数"; return
+            }
+        }
         var entry=Entry(kind:kind,currency:currency,symbol:kind.isTrade ? s : "",name:kind.isTrade ? (name.isEmpty ? s : name) : "",
                         date:raw==f.string(from:initialDate) ? initialDate : parsed,
-                        amount:kind.isTrade ? tradeAmount : EntryInput.positiveDecimal(amount) ?? 0,
+                        amount:kind.isTrade ? (tradeAmount ?? 0) : EntryInput.positiveDecimal(amount) ?? 0,
                         shares:kind.isTrade ? EntryInput.positiveDecimal(shares) ?? 0 : 0,price:kind.isTrade ? EntryInput.positiveDecimal(price) ?? 0 : 0,note:note)
         if let existing {
             entry.id=existing.id; entry.voided=existing.voided
@@ -422,7 +779,7 @@ struct EntryEditor: View {
         }
         do {
             if existing != nil { try store.updateEntry(entry) } else { try store.add(entry) }
-            if let onCancel { onCancel() } else { dismiss() }
+            if let onCancel { onCancel() } else if windowDismiss.isPresented { windowDismiss() } else { dismiss() }
             onSaved?(); Task { await store.refresh() }
         } catch { self.error=error.localizedDescription }
     }
@@ -432,7 +789,7 @@ struct EntryStandalone:View {
     var initialSymbol:String? = nil
     var body:some View {
         EntryEditor(existing:existing,initialSymbol:initialSymbol)
-            .frame(width:341)
+            .frame(maxWidth:520)
             .background(Ink.card)
     }
 }
@@ -461,93 +818,112 @@ struct LedgerPage: View {
             HStack(spacing:12) {
                 if let back {
                     Button(action:back) {
-                        Image(systemName:"chevron.left").font(.system(size:17,weight:.semibold))
-                            .frame(width:40,height:40).surface(radius:15)
-                    }.buttonStyle(.plain)
+                        DataRightGlyph(back:true,size:19.7)
+                            .frame(width:39.4,height:39.4).dataSurface(radius:14.1,pill:true)
+                    }.buttonStyle(.plain).accessibilityLabel("返回数据")
                 }
-                Text("交易流水 · \(store.data.entries.count) 条").font(.system(size:21,weight:.bold))
-            }.frame(minHeight:45)
+                Text("交易流水 · \(store.data.entries.count) 条").font(.system(size:19.7,weight:.bold))
+            }.frame(minHeight:45).padding(.bottom,-4)
             HStack(spacing:0) {
                 ForEach(["全部","买入","卖出","出入金"],id:\.self) { item in
                     Button { withAnimation(.easeInOut(duration:0.16)) { filter=item } } label: {
                         Text(item).font(.system(size:12.2,weight:filter==item ? .bold : .regular))
                             .foregroundStyle(filter==item ? Ink.text : Ink.muted)
-                            .frame(maxWidth:.infinity,minHeight:36)
-                            .background(filter==item ? Ink.primaryTile : .clear,in:RoundedRectangle(cornerRadius:10))
+                            .frame(maxWidth:.infinity,minHeight:35.625)
+                            .background(filter==item ? Ink.adaptive(0x42444a,0xffffff) : .clear,in:RoundedRectangle(cornerRadius:10))
+                            .overlay {
+                                if filter==item { RoundedRectangle(cornerRadius:10).strokeBorder(Ink.stroke,lineWidth:0.8) }
+                            }
                     }.buttonStyle(.plain)
                 }
             }.padding(4).background(Ink.pill,in:RoundedRectangle(cornerRadius:14))
                 .overlay(RoundedRectangle(cornerRadius:14).strokeBorder(Ink.stroke,lineWidth:1))
+                .padding(.bottom,-6)
             if entries.isEmpty {
                 Text(store.data.entries.isEmpty ? "暂无流水记录" : "该分类下暂无流水")
                     .font(.callout).foregroundStyle(Ink.muted).padding(24).frame(maxWidth:.infinity)
             } else {
-                DataGroup {
-                    ForEach(entries) { e in
+                VStack(spacing:0) {
+                    ForEach(Array(entries.enumerated()),id:\.element.id) { index,e in
                         Button { if let manageEntry { manageEntry(e) } else { pending=e } } label: {
                             HStack(spacing:10) {
-                                if !e.symbol.isEmpty { StockBadge(symbol:e.symbol,size:34) }
+                                if !e.symbol.isEmpty {
+                                    if BadgeCache.shared.image(e.symbol) != nil { StockBadge(symbol:e.symbol,size:33.75) }
+                                    else {
+                                        Text(String(e.symbol.prefix(3))).font(.system(size:9.4,weight:.bold))
+                                            .foregroundStyle(.black).frame(width:33.75,height:33.75)
+                                            .background(.white,in:Circle())
+                                            .overlay(Circle().strokeBorder(Ink.stroke,lineWidth:0.94))
+                                    }
+                                }
                                 else {
-                                    Text(e.kind.title).font(.caption.weight(.bold)).foregroundStyle(e.voided ? Ink.muted : e.kind == .deposit ? Ink.up : Ink.down)
-                                        .frame(width:34,height:34).background((e.voided ? Ink.muted : e.kind == .deposit ? Ink.up : Ink.down).opacity(0.17),in:RoundedRectangle(cornerRadius:10))
+                                    Text(e.kind.title).font(.system(size:10.3,weight:.bold)).foregroundStyle(kindColor(e))
+                                        .frame(width:34,height:34).background(kindBackground(e),in:RoundedRectangle(cornerRadius:9.4))
                                 }
                                 VStack(alignment:.leading,spacing:4) {
                                     HStack(spacing:5) {
                                         Text(e.symbol.isEmpty ? e.kind.title : e.symbol+(e.name.isEmpty || e.name==e.symbol ? "" : "  "+e.name))
-                                            .font(.system(size:14,weight:.bold)).lineLimit(1)
+                                            .font(.system(size:13.6,weight:.bold)).lineLimit(1).truncationMode(.tail)
                                         if !e.symbol.isEmpty {
-                                            Text(e.kind.title).font(.system(size:10,weight:.bold))
-                                                .foregroundStyle(e.voided ? Ink.muted : e.kind == .buy ? Ink.up : Ink.down)
-                                                .padding(.horizontal,5).padding(.vertical,3).background(Ink.pill,in:RoundedRectangle(cornerRadius:6))
+                                            Text(e.kind.title).font(.system(size:9.85,weight:.bold))
+                                                .foregroundStyle(kindColor(e)).fixedSize()
+                                                .padding(.horizontal,5.6).padding(.vertical,2)
+                                                .background(kindBackground(e),in:RoundedRectangle(cornerRadius:5.6))
                                         }
-                                        if e.voided { Text("已作废").font(.caption2).foregroundStyle(Ink.muted) }
+                                        if e.voided {
+                                            Text("已作废").font(.system(size:9.85,weight:.bold)).foregroundStyle(Ink.muted)
+                                                .fixedSize().padding(.horizontal,5.6).padding(.vertical,2)
+                                                .background(Ink.pill,in:RoundedRectangle(cornerRadius:5.6))
+                                        }
                                     }
                                     Text(LedgerPresentation.timestamp(e.date)+(e.note.isEmpty ? "" : " · "+e.note))
-                                        .font(.system(size:11)).foregroundStyle(Ink.muted).lineLimit(1)
+                                        .font(.system(size:10.8)).foregroundStyle(Ink.muted).lineLimit(1)
                                 }
-                                Spacer(minLength:4)
+                                Spacer(minLength:0)
                                 VStack(alignment:.trailing,spacing:4) {
-                                    Text((e.kind == .deposit ? "+" : e.kind == .withdrawal ? "−" : "")+e.currency.rawValue+" "+EntryInput.displayTotal(e.amount)).font(.system(size:14,weight:.bold)).monospacedDigit()
+                                    Text((e.kind == .deposit ? "+" : e.kind == .withdrawal ? "−" : "")+e.currency.rawValue+" "+EntryInput.displayTotal(e.amount)).font(.system(size:13.6,weight:.bold)).monospacedDigit().fixedSize()
                                     if e.kind.isTrade {
-                                        Text(EntryInput.displayTotal(e.shares)+" 股 · "+EntryInput.displayTotal(e.price)).font(.system(size:11)).foregroundStyle(Ink.muted)
+                                        Text(EntryInput.displayTotal(e.shares)+" 股 · "+EntryInput.displayTotal(e.price)).font(.system(size:10.8)).foregroundStyle(Ink.muted).fixedSize()
                                     }
                                 }
-                            }.foregroundStyle(Ink.text).padding(.horizontal,14).padding(.vertical,11)
+                            }.foregroundStyle(Ink.text).padding(.horizontal,14).padding(.vertical,11.75)
                                 .frame(maxWidth:.infinity,alignment:.leading).contentShape(Rectangle()).opacity(e.voided ? 0.52 : 1)
                         }.buttonStyle(.plain)
-                        Divider().padding(.horizontal,14)
+                        .accessibilityHint("点击管理流水")
+                        if index<entries.count-1 { Rectangle().fill(Ink.adaptive(0x2d2d30,0xe4e6e9)).frame(height:1).padding(.horizontal,14) }
                     }
-                }
+                }.padding(.vertical,3.75).surface(radius:18.75)
             }
             Button { if let presentEntry { presentEntry(nil) } else { creating=true } } label: {
-                Label("新增流水",systemImage:"plus").font(.system(size:15,weight:.semibold))
-                    .frame(maxWidth:.infinity,minHeight:44).background(Ink.primaryTile,in:RoundedRectangle(cornerRadius:14))
+                Text("新增流水").font(.system(size:14.1,weight:.bold))
+                    .frame(maxWidth:.infinity,minHeight:46.9).dataSurface(radius:14.1,pill:true)
             }.buttonStyle(.plain)
         }
         .padding(back == nil ? 22 : 0)
-        .frame(width:back == nil ? 480 : nil,alignment:.leading)
+        .frame(maxWidth:back == nil ? 480 : .infinity,alignment:.leading)
         .frame(minHeight:back == nil ? 480 : nil,alignment:.topLeading)
-        .confirmationDialog("管理流水",isPresented:Binding(get:{pending != nil},set:{if !$0 { pending=nil }}),presenting:pending) { e in
-            Button("编辑流水") {
-                pending=nil
-                if let presentEntry { presentEntry(e) } else { editing=e }
-            }
-            Button(e.voided ? "恢复流水" : "作废流水") {
-                operation=e
-                pending=nil
-            }
-            Button("取消",role:.cancel) { pending=nil }
-        } message:{ e in Text(e.voided ? "恢复后将重新计入账本。" : "作废后不再计入账本。后续卖出持仓不足时操作会被拒绝。") }
-        .confirmationDialog(operation?.voided == true ? "恢复这条流水？" : "作废这条流水？",
-                            isPresented:Binding(get:{operation != nil},set:{if !$0 { operation=nil }}),presenting:operation) { e in
-            Button("确认",role:e.voided ? nil : .destructive) {
-                do { try store.setVoided(e.id,!e.voided) } catch { store.error=error.localizedDescription }
-                operation=nil
-            }
-            Button("取消",role:.cancel) { operation=nil }
-        } message:{ e in Text(e.voided ? "恢复后将重新计入账本。" : "作废后不再计入账本。后续卖出持仓不足时操作会被拒绝。") }
-        .sheet(item:$editing) { EntryStandalone(existing:$0).environmentObject(store) }
-        .sheet(isPresented:$creating) { EntryStandalone().environmentObject(store) }
+        .windowSheet(item:$pending,width:440,height:240) { e in
+            WindowNoticeContent(title:"管理流水",message:e.voided ? "恢复后将重新计入账本。" : "作废后不再计入账本。后续卖出持仓不足时操作会被拒绝。",actions:[
+                ("编辑流水",{ pending=nil; if let presentEntry { presentEntry(e) } else { editing=e } }),
+                (e.voided ? "恢复流水" : "作废流水",{ pending=nil; operation=e }),
+                ("取消",{ pending=nil })])
+        }
+        .windowSheet(item:$operation,width:440,height:230) { e in
+            WindowNoticeContent(title:e.voided ? "恢复这条流水？" : "作废这条流水？",
+                message:e.voided ? "恢复后将重新计入账本。" : "作废后不再计入账本。后续卖出持仓不足时操作会被拒绝。",actions:[
+                    ("取消",{ operation=nil }),
+                    ("确认",{ do { try store.setVoided(e.id,!e.voided) } catch { store.error=error.localizedDescription }; operation=nil })])
+        }
+        .windowSheet(item:$editing) { EntryStandalone(existing:$0).environmentObject(store) }
+        .windowSheet(isPresented:$creating) { EntryStandalone().environmentObject(store) }
+    }
+    private func kindColor(_ e:Entry) -> Color {
+        e.voided ? Ink.muted : e.kind == .buy || e.kind == .deposit ? Ink.up : Ink.down
+    }
+    private func kindBackground(_ e:Entry) -> Color {
+        if e.voided { return Ink.pill }
+        return e.kind == .buy || e.kind == .deposit
+            ? Ink.adaptive(0x1f3a2e,0xe6f4ec) : Ink.adaptive(0x45282a,0xfbe9e8)
     }
 }
 
@@ -568,36 +944,39 @@ struct LedgerActionPanel:View {
     let cancel:()->Void
     private var operation:String { entry.voided ? "恢复流水" : "作废流水" }
     var body:some View {
-        VStack(alignment:.leading,spacing:12) {
+        VStack(alignment:.leading,spacing:0) {
             Capsule().fill(Ink.muted.opacity(0.65)).frame(width:36,height:4)
-                .frame(maxWidth:.infinity)
+                .frame(maxWidth:.infinity).padding(.bottom,15)
             Text(confirming ? operation : "管理流水").font(.system(size:20,weight:.bold))
-                .padding(.vertical,3)
+                .padding(.bottom,11)
             if confirming {
                 Text(entry.voided ? "恢复后重新计入账本。如果导致后续余额或持仓不足，操作将被拒绝。"
                                   : "作废后不再计入账本。如果导致后续余额或持仓不足，操作将被拒绝。")
-                    .font(.system(size:14)).foregroundStyle(Ink.muted)
+                    .font(.system(size:13.1)).foregroundStyle(Ink.muted)
                     .fixedSize(horizontal:false,vertical:true)
+                    .padding(.bottom,6)
                 HStack(spacing:10) {
                     action("取消",primary:false,run:cancel)
                     action(operation,primary:true,run:confirm)
-                }.padding(.top,6)
+                }.padding(.top,11)
             } else {
-                action("编辑流水",primary:false,leading:true,run:edit)
-                action(operation,primary:false,leading:true,run:proceed)
-                action("取消",primary:false,run:cancel).padding(.top,4)
+                VStack(spacing:7.5) {
+                    action("编辑流水",primary:false,leading:true,run:edit)
+                    action(operation,primary:false,leading:true,run:proceed)
+                }
+                action("取消",primary:false,run:cancel).padding(.top,19.5)
             }
-        }.padding(.horizontal,18).padding(.top,12).padding(.bottom,16)
+        }.padding(.horizontal,18.75).padding(.top,11.25).padding(.bottom,16.9)
             .frame(maxWidth:.infinity,alignment:.leading).foregroundStyle(Ink.text)
     }
     private func action(_ title:String,primary:Bool,leading:Bool=false,run:@escaping ()->Void) -> some View {
         Button(action:run) {
-            Text(title).font(.system(size:15,weight:leading ? .regular : .bold))
-                .foregroundStyle(primary ? Color(white:0.12) : Ink.text)
-                .frame(maxWidth:.infinity,minHeight:50*0.9375,alignment:leading ? .leading : .center)
+            Text(title).font(.system(size:14.1,weight:leading ? .regular : .bold))
+                .foregroundStyle(primary ? Ink.adaptive(0x14161a,0xffffff) : Ink.text)
+                .frame(maxWidth:.infinity,minHeight:(leading ? 54 : 50)*0.9375,alignment:leading ? .leading : .center)
                 .padding(.horizontal,leading ? 14 : 0)
-                .background(primary ? Color(white:0.92) : Ink.pill,in:RoundedRectangle(cornerRadius:16))
-                .overlay(RoundedRectangle(cornerRadius:16).strokeBorder(Ink.stroke,lineWidth:primary ? 0 : 0.8))
+                .background(primary ? Ink.adaptive(0xe8ecf2,0x1a1e24) : Ink.pill,in:RoundedRectangle(cornerRadius:15))
+                .overlay(RoundedRectangle(cornerRadius:15).strokeBorder(Ink.stroke,lineWidth:primary ? 0 : 0.8))
         }.buttonStyle(.plain)
     }
 }

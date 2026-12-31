@@ -60,7 +60,29 @@ struct ArtworkBrandTitle:View {
     board.clearContents()
     return board.writeObjects([image])
 }
+struct InlineShareFeedback:ViewModifier {
+    @Binding var message:String?
+    func body(content:Content) -> some View {
+        content.overlay(alignment:.topTrailing) {
+            if let message {
+                Text(message).font(.caption.weight(.medium)).foregroundStyle(Ink.text)
+                    .padding(.horizontal,10).padding(.vertical,6)
+                    .background(Ink.card,in:RoundedRectangle(cornerRadius:9))
+                    .overlay(RoundedRectangle(cornerRadius:9).strokeBorder(Ink.stroke,lineWidth:1))
+                    .fixedSize().offset(y:-34).allowsHitTesting(false)
+            }
+        }.task(id:message) {
+            guard message != nil else { return }
+            do { try await Task.sleep(for:.seconds(2)) } catch { return }
+            message=nil
+        }
+    }
+}
+extension View {
+    func inlineShareFeedback(_ message:Binding<String?>) -> some View { modifier(InlineShareFeedback(message:message)) }
+}
 struct CopyImageButton<Artwork:View>: View {
+    var plain=false
     @ViewBuilder var artwork: () -> Artwork
     @State private var feedback: String?
     @State private var reset: Task<Void,Never>?
@@ -70,12 +92,13 @@ struct CopyImageButton<Artwork:View>: View {
             reset?.cancel()
             reset=Task { try? await Task.sleep(for:.seconds(2)); if !Task.isCancelled { feedback=nil } }
         } label: {
-            ShareGlyph()
-                .frame(width:30,height:30).controlSurface(radius:10,pill:true)
+            if plain {
+                ShareGlyph(size:18.75).frame(width:39.4,height:39.4).contentShape(Rectangle())
+            } else {
+                ShareGlyph().frame(width:30,height:30).controlSurface(radius:10,pill:true)
+            }
         }.buttonStyle(.plain).help("复制分享图").accessibilityLabel("复制分享图")
-        .popover(isPresented:Binding(get:{feedback != nil},set:{if !$0 { feedback=nil }}),arrowEdge:.bottom) {
-            Text(feedback ?? "").font(.caption.weight(.medium)).padding(10)
-        }
+        .inlineShareFeedback($feedback)
     }
 }
 struct TextArtwork: View {

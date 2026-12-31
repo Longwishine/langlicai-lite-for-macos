@@ -42,6 +42,15 @@ final class LiveTrendSamplingTests:XCTestCase {
         XCTAssertTrue(LiveTrendSampling.regular(time(.cny,2026,6,1,13,0),.cny))
         XCTAssertFalse(LiveTrendSampling.regular(time(.usd,2026,7,3,10,0),.usd))
     }
+    func testHongKongHalfDayTradesThroughNoon() {
+        XCTAssertTrue(LiveTrendSampling.regular(time(.hkd,2026,12,24,11,59),.hkd))
+        XCTAssertTrue(LiveTrendSampling.regular(time(.hkd,2026,12,24,12,0),.hkd))
+        XCTAssertTrue(LiveTrendSampling.regular(time(.hkd,2026,12,24,12,9),.hkd))
+        XCTAssertFalse(LiveTrendSampling.regular(time(.hkd,2026,12,24,12,10),.hkd))
+        XCTAssertFalse(LiveTrendSampling.regular(time(.hkd,2026,12,24,13,0),.hkd))
+        XCTAssertFalse(LiveTrendSampling.regular(time(.hkd,2026,12,23,12,5),.hkd))
+        XCTAssertTrue(LiveTrendSampling.regular(time(.hkd,2026,12,23,13,0),.hkd))
+    }
     func testVisibleSamplesKeepLatestObservationPerBucket() {
         let start=Date(timeIntervalSince1970:1_700_000_000)
         let samples=(0..<30).map { i in

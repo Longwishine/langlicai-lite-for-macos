@@ -78,7 +78,7 @@ struct NewsMatcher {
 }
 struct NewsSettings: View {
     @EnvironmentObject var store:PortfolioStore
-    @Environment(\.dismiss) private var dismiss
+    @Environment(\.windowDismiss) private var dismiss
     @AppStorage("newsPreferences") private var raw=""
     @State private var mode="关注词"
     @State private var entry=""
@@ -130,14 +130,14 @@ struct NewsSettings: View {
                 }.frame(maxWidth:.infinity,alignment:.leading)
             }
             Button("清空本地新闻与收藏",role:.destructive) { confirmClear=true }
-        }.padding(22).frame(width:420,height:500)
+        }.padding(22).frame(maxWidth:.infinity,maxHeight:.infinity)
         .onChange(of:mode) { _,_ in entry="" }
-        .confirmationDialog("清空本地新闻与收藏？",isPresented:$confirmClear) {
-            Button("清空",role:.destructive) {
-                do { try store.clearNews() } catch { store.error=error.localizedDescription }
-            }
-            Button("取消",role:.cancel) {}
-        } message: { Text("本地新闻和收藏将被清空，后续更新可能再次获取新闻。") }
+        .windowSheet(isPresented:$confirmClear,width:420,height:240) {
+            WindowNoticeContent(title:"清空本地新闻与收藏？",message:"本地新闻和收藏将被清空，后续更新可能再次获取新闻。",actions:[
+                ("取消",{ confirmClear=false }),
+                ("清空",{ confirmClear=false; do { try store.clearNews() } catch { store.error=error.localizedDescription } })
+            ])
+        }
     }
     private func edit(_ change:(inout NewsPreferences)->Void) {
         var next=rules; change(&next); raw=next.encode()

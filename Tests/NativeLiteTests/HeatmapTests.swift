@@ -2,6 +2,36 @@ import XCTest
 @testable import NativeLite
 
 final class HeatmapTests:XCTestCase {
+    func testFullscreenStageUsesAvailableWindowHeightEvenWhenSmall() {
+        XCTAssertEqual(HeatmapPageViewport.stageHeight(available:720,full:true,hasRoute:false),720)
+        XCTAssertEqual(HeatmapPageViewport.stageHeight(available:180,full:true,hasRoute:true),180)
+        XCTAssertEqual(HeatmapPageViewport.stageHeight(available:0,full:true,hasRoute:false),0)
+        XCTAssertEqual(HeatmapPageViewport.stageHeight(available:720,full:false,hasRoute:false),529.5)
+        XCTAssertEqual(HeatmapPageViewport.stageHeight(available:720,full:false,hasRoute:true),506.5)
+    }
+    func testZoomPreservesPointerAndResizePreservesViewportFraction() {
+        let size=CGSize(width:1000,height:600), point=CGPoint(x:400,y:250)
+        let pan=HeatmapPageViewport.zoomPan(.zero,from:1,to:2,at:point,size:size)
+        XCTAssertEqual(pan,CGSize(width:-400,height:-250))
+        XCTAssertEqual((point.x-pan.width)/2,point.x,accuracy:0.0001)
+        XCTAssertEqual((point.y-pan.height)/2,point.y,accuracy:0.0001)
+        let resized=HeatmapPageViewport.resized(pan,from:size,to:CGSize(width:500,height:900),scale:2)
+        XCTAssertEqual(resized,CGSize(width:-200,height:-375))
+        XCTAssertEqual(HeatmapPageViewport.bounded(CGSize(width:20,height:-2000),size:size,scale:2),
+                       CGSize(width:0,height:-600))
+        XCTAssertEqual(HeatmapPageViewport.zoomPan(pan,from:2,to:1,at:point,size:size),.zero)
+        XCTAssertEqual(HeatmapPageViewport.resized(pan,from:.zero,to:size,scale:2),.zero)
+    }
+    func testFullscreenResizeRoundTripKeepsZoomedRegion() {
+        let normal=CGSize(width:720,height:400), full=CGSize(width:1200,height:800)
+        let pan=CGSize(width:-300,height:-160)
+        let expanded=HeatmapPageViewport.resized(pan,from:normal,to:full,scale:2.5)
+        XCTAssertEqual(expanded.width,-500,accuracy:0.0001)
+        XCTAssertEqual(expanded.height,-320,accuracy:0.0001)
+        let restored=HeatmapPageViewport.resized(expanded,from:full,to:normal,scale:2.5)
+        XCTAssertEqual(restored.width,pan.width,accuracy:0.0001)
+        XCTAssertEqual(restored.height,pan.height,accuracy:0.0001)
+    }
     func testRegularRefreshPreservesNewerSmartMarkAndUpdatesFundamentals() {
         let time=Date(timeIntervalSince1970:1000)
         let regular=Quote(symbol:"AAPL",name:"Apple",price:100,previousClose:99,

@@ -73,7 +73,7 @@ enum SecuritySearch {
 
 struct WatchSearchPage: View {
     @EnvironmentObject var store: PortfolioStore
-    @Environment(\.dismiss) private var dismiss
+    @Environment(\.windowDismiss) private var dismiss
     @State private var query=""
     @State private var remote: [SecurityHit]=[]
     @State private var loading=false
@@ -117,7 +117,7 @@ struct WatchSearchPage: View {
                     }
                 }
             }
-        }.padding(22).frame(width:470,height:480)
+        }.padding(22).frame(maxWidth:.infinity,maxHeight:.infinity)
         .task(id:query) {
             remote=[]; unavailable=false; loading=false
             let q=query.trimmingCharacters(in:.whitespacesAndNewlines)

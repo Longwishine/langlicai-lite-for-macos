@@ -71,7 +71,8 @@ struct MarketPage: View {
                 }
             }.padding(.bottom,14).surface().clipShape(RoundedRectangle(cornerRadius:20))
         }
-        MarketIndexPanel(items:visible,grouped:region == "全部",wide:wide,fetched:store.indicesFetched,byPerformance:region == "表现") { selectedIndex=$0 }
+        MarketIndexPanel(items:visible,grouped:region == "全部",wide:wide,fetched:store.indicesFetched,
+                         byPerformance:region == "表现",scope:region,liveOnly:liveOnly,allIndices:store.indices) { selectedIndex=$0 }
             .task {
                 while !Task.isCancelled {
                     if store.indicesFetched == nil || Date().timeIntervalSince(store.indicesFetched ?? .distantPast)>60 {
@@ -83,8 +84,8 @@ struct MarketPage: View {
                     if !store.autoRefresh { break }
                 }
             }
-            .sheet(item:$selectedIndex) { IndexDetail(index:$0) }
-            .sheet(isPresented:Binding(get:{weatherScope != nil},set:{if !$0 { weatherScope=nil }})) {
+            .windowSheet(item:$selectedIndex,width:500,height:590) { IndexDetail(index:$0) }
+            .windowSheet(isPresented:Binding(get:{weatherScope != nil},set:{if !$0 { weatherScope=nil }}),width:460,height:580) {
                 let local=weatherScope == "市场天气"
                 let items=local ? localWeather : globalWeather
                 WeatherDetail(title:weatherScope ?? "市场天气",

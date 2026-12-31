@@ -121,14 +121,16 @@ struct WatchlistCard: View {
                 ForEach(visible,id:\.self) { item($0) }
             }
         }.foregroundStyle(Ink.text).padding(16).frame(maxWidth:.infinity,alignment:.leading).surface()
-            .sheet(isPresented:$searching) { WatchSearchPage().environmentObject(store) }
-            .confirmationDialog("选择分享自选口径",isPresented:$sharing) {
-                Button("加入至今表现") { share(true) }
-                Button("最新行情涨跌") { share(false) }
-                Button("取消",role:.cancel) {}
+            .windowSheet(isPresented:$searching,width:500,height:600) { WatchSearchPage().environmentObject(store) }
+            .windowSheet(isPresented:$sharing,width:380,height:260) {
+                WindowChoiceContent(title:"选择分享自选口径",actions:[
+                    ("加入至今表现",{ sharing=false; share(true) }),
+                    ("最新行情涨跌",{ sharing=false; share(false) }),
+                    ("取消",{ sharing=false })
+                ])
             }
-            .alert(shareFeedback ?? "",isPresented:Binding(get:{shareFeedback != nil},set:{if !$0 { shareFeedback=nil }})) {
-                Button("好") { shareFeedback=nil }
+            .windowSheet(isPresented:Binding(get:{shareFeedback != nil},set:{if !$0 { shareFeedback=nil }}),width:380,height:190) {
+                WindowNoticeContent(title:shareFeedback ?? "",message:"",actions:[("好",{ shareFeedback=nil })])
             }
             .onDisappear { dragging=nil }
     }
@@ -314,6 +316,16 @@ struct WatchlistCard: View {
                 positive:sinceAdded ? store.watchQuote(s).flatMap { q in store.watchReference(s).map { q.price >= $0 } } : change(s).map { $0 >= 0 },
                 held:held.contains(s))
         }
+        if rows.count == 1,let row=rows.first,row.rate != nil {
+            let q=store.watchQuote(row.symbol)
+            let reference=sinceAdded ? store.watchReference(row.symbol) : q?.previousClose
+            let art=ReturnArtwork(title:row.name,rate:row.value,symbol:row.symbol,
+                cost:shareAmounts ? reference.map {money($0,currencyForSymbol(row.symbol))} : nil,
+                price:row.price,rateTitle:sinceAdded ? "加入至今表现" : "最新行情涨跌",
+                dark:scheme == .dark,sample:store.preview,footerLabel:"MyPicks Watchlist",costLabel:sinceAdded ? "加入价" : "昨收")
+            shareFeedback=copyArtwork(art) ? "已复制 · ⌘V" : "复制失败"
+            return
+        }
         let art=WatchlistArtwork(rows:rows,sinceAdded:sinceAdded,filter:filter == 0 ? "全部" : filter == 1 ? "仅持仓" : "未持仓",
                                  dark:scheme == .dark,sample:store.preview)
         let scale=min(2,sqrt(16_000_000/(540*art.estimatedHeight)),16000/art.estimatedHeight)
@@ -336,7 +348,7 @@ private struct WatchDrop:DropDelegate {
     func validateDrop(info:DropInfo) -> Bool { dragging != nil }
 }
 
-private struct WatchArtworkRow {
+struct WatchArtworkRow {
     let symbol:String
     let name:String
     let value:String
@@ -348,124 +360,169 @@ private struct WatchArtworkRow {
             .trimmingCharacters(in:.whitespacesAndNewlines))
     }
 }
-private struct WatchlistArtwork:View {
+struct WatchlistArtwork:View {
     let rows:[WatchArtworkRow]
     let sinceAdded:Bool
     let filter:String
     let dark:Bool
     let sample:Bool
-    private var fg:Color { dark ? Color(white:0.95) : Color(white:0.12) }
-    private var muted:Color { fg.opacity(0.58) }
-    private var card:Color { fg.opacity(0.065) }
+    private var white:UInt32 { dark ? 0xf4f3f0 : 0x14171d }
+    private var muted:UInt32 { dark ? 0xaaa9aa : 0x646c7a }
+    private var up:UInt32 { dark ? 0x89d5b4 : 0x12894f }
+    private var down:UInt32 { dark ? 0xff938a : 0xcc3b35 }
     private var rates:[Double] { rows.compactMap(\.rate).filter {$0.isFinite} }
     private var ranked:[WatchArtworkRow] {
-        rows.enumerated().filter {$0.element.rate != nil}.sorted {
+        rows.enumerated().filter {$0.element.rate?.isFinite == true}.sorted {
             if $0.element.rate != $1.element.rate { return ($0.element.rate ?? 0)>($1.element.rate ?? 0) }
             if $0.element.held != $1.element.held { return $0.element.held }
             return $0.offset<$1.offset
         }.map(\.element)
     }
-    var estimatedHeight:CGFloat {
-        let count=CGFloat(rows.count)
-        return 610+(rows.count<=6 ? count*76 : ceil(count/2)*70)
-    }
     private func pct(_ n:Double) -> String { (n>=0 ? "+" : "−")+String(format:"%.2f%%",abs(n)) }
-    private var line:some View { Rectangle().fill(fg.opacity(0.15)).frame(height:1) }
-    var body:some View {
-        VStack(alignment:.leading,spacing:14) {
-            HStack {
-                Image(systemName:"waveform.path").font(.system(size:24,weight:.bold))
-                Text("浪理财").font(.system(size:21,weight:.bold))
-                Spacer()
-                Text(sample ? "示例预览" : stamp).font(.system(size:12)).foregroundStyle(muted)
-            }
-            line
-            HStack {
-                Image(systemName:"star.fill")
-                watchlistTitle("MyPicks Watchlist").font(.system(size:19,weight:.bold))
-                Spacer()
-                Text(filter).font(.system(size:12)).padding(5).background(card,in:Capsule())
-            }
-            Text(rates.isEmpty ? "—" : pct(rates.reduce(0,+)/Double(rates.count)))
-                .font(.system(size:58,weight:.bold)).lineLimit(1).minimumScaleFactor(0.5)
-            Text((sinceAdded ? "加入至今表现" : "最新行情涨跌")+" · 等权统计")
-                .font(.system(size:14)).foregroundStyle(muted)
-            HStack {
-                Text("\(rates.filter {$0>0}.count) 涨").foregroundStyle(Ink.up)
-                Text("\(rates.filter {$0<0}.count) 跌").foregroundStyle(Ink.down)
-                Spacer()
-                Text("\(rows.count) 只").foregroundStyle(muted)
-            }.font(.system(size:14,weight:.bold))
-            if !ranked.isEmpty {
-                GeometryReader { geo in
-                    let top=Array(ranked.prefix(5))
-                    let points:[(CGFloat,CGFloat,CGFloat)]=[(0.5,0.43,82),(0.22,0.54,54),(0.79,0.54,54),(0.10,0.32,36),(0.9,0.32,36)]
-                    ZStack {
-                        Ellipse().stroke(muted.opacity(0.4),style:StrokeStyle(lineWidth:1.5,dash:[5,5]))
-                            .frame(width:geo.size.width*0.93,height:62).rotationEffect(.degrees(-4))
-                            .position(x:geo.size.width/2,y:100)
-                        ForEach(Array(top.enumerated()),id:\.element.symbol) { i,row in
-                            let p=points[i]
-                            VStack(spacing:4) {
-                                StockBadge(symbol:row.symbol,size:p.2)
-                                    .overlay(Circle().strokeBorder(Color(red:0.72,green:0.60,blue:0.40),lineWidth:1.5))
-                                Text(row.value).font(.system(size:11,weight:.bold))
-                                    .foregroundStyle(row.positive == false ? Ink.down : Ink.up)
-                            }.position(x:geo.size.width*p.0,y:190*p.1)
-                        }
-                    }
-                }.frame(height:190)
-            }
-            Text("标的明细").font(.system(size:15,weight:.bold)).foregroundStyle(muted)
-            if rows.count<=6 {
-                ForEach(rows,id:\.symbol) { row in
-                    HStack(spacing:10) {
-                        StockBadge(symbol:row.symbol,size:35)
-                        VStack(alignment:.leading,spacing:3) {
-                            Text(row.name).font(.system(size:16,weight:.bold))
-                            Text(row.symbol).font(.system(size:12)).foregroundStyle(muted)
-                        }
-                        Spacer()
-                        VStack(alignment:.trailing,spacing:3) {
-                            Text(row.value).font(.system(size:18,weight:.bold)).foregroundStyle(row.positive == false ? Ink.down : Ink.up)
-                            if let price=row.price { Text(price).font(.system(size:12)).foregroundStyle(muted) }
-                        }
-                    }.padding(.vertical,8)
-                    line
-                }
-            } else {
-                Grid(horizontalSpacing:8,verticalSpacing:8) {
-                    ForEach(Array(stride(from:0,to:rows.count,by:2)),id:\.self) { start in
-                        GridRow {
-                            ForEach(0..<2) { offset in
-                                if start+offset < rows.count {
-                                    let row=rows[start+offset]
-                        HStack(spacing:6) {
-                            StockBadge(symbol:row.symbol,size:27)
-                            Text(row.symbol).font(.system(size:13,weight:.bold))
-                            Spacer(minLength:0)
-                            Text(row.value).font(.system(size:13,weight:.semibold)).foregroundStyle(row.positive == false ? Ink.down : Ink.up)
-                        }.padding(9).frame(maxWidth:.infinity).background(card,in:RoundedRectangle(cornerRadius:10))
-                                } else {
-                                    Color.clear.frame(maxWidth:.infinity)
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-            line
-            HStack {
-                Text("浪理财 · MyPicks Watchlist")
-                Spacer()
-                Text("行情数据仅供参考")
-            }.font(.system(size:11)).foregroundStyle(muted)
-        }.padding(36).frame(width:540,alignment:.leading).foregroundStyle(fg)
-            .background(LinearGradient(colors:dark ? [Color(white:0.07),Color(white:0.04)] :
-                [Color(red:0.98,green:0.97,blue:0.95),Color(red:0.94,green:0.91,blue:0.88)],startPoint:.top,endPoint:.bottom))
+    private func tint(_ row:WatchArtworkRow) -> UInt32 { (row.rate ?? 0)<0 ? down : (row.rate ?? 0)>0 ? up : muted }
+    private var stageTop:CGFloat { 420 }
+    private var ribbonTop:CGFloat { stageTop+(ranked.isEmpty ? 16 : 420) }
+    private var ledgerTop:CGFloat { ribbonTop+74 }
+    private var ledgerHeight:CGFloat {
+        rows.count<=6 ? CGFloat(rows.count)*116+24 : 48+CGFloat((rows.count+1)/2)*96+CGFloat(max(0,(rows.count+1)/2-1))*16
     }
-    private var stamp:String {
-        let f=DateFormatter(); f.timeZone=TimeZone(identifier:"Asia/Shanghai"); f.dateFormat="yyyy/MM/dd HH:mm"
-        return f.string(from:Date())
+    private var footer:CGFloat { ledgerTop+ledgerHeight+40 }
+    private var height:CGFloat { footer+110 }
+    var estimatedHeight:CGFloat { height/2 }
+    private struct Place {
+        let x:CGFloat, y:CGFloat, d:CGFloat
+    }
+    private var places:([Place],Place?) {
+        let n=min(5,ranked.count)
+        guard n>0 else { return ([],nil) }
+        let ds=Array([CGFloat(244),194,186,148,142].prefix(n)), rs=ds.map {$0/2}
+        var xs=Array(repeating:CGFloat(540),count:n)
+        if n>1 { xs[1]=540-(rs[0]+rs[1])*0.88 }
+        if n>2 { xs[2]=540+(rs[0]+rs[2])*0.88 }
+        if n>3 { xs[3]=xs[1]-(rs[1]+rs[3])*0.88 }
+        if n>4 { xs[4]=xs[2]+(rs[2]+rs[4])*0.88 }
+        let od=min(ds.last ?? 134,134)
+        let ox=(xs.max() ?? 540)+(rs.last ?? 67)*0.88+od/2*0.88
+        let overflow=ranked.count>5
+        var l=zip(xs,rs).map {$0-$1}.min() ?? 0, r=zip(xs,rs).map {$0+$1}.max() ?? 1080
+        if overflow { l=min(l,ox-od/2); r=max(r,ox+od/2) }
+        let scale=min(1,968/max(1,r-l)), shift=540-(l+r)/2
+        func x(_ v:CGFloat) -> CGFloat { 540+(v+shift-540)*scale }
+        let ys:[CGFloat]=[196,184,182,164,162]
+        return (xs.indices.map {Place(x:x(xs[$0]),y:stageTop+ys[$0],d:ds[$0]*scale)},
+                overflow ? Place(x:x(ox),y:stageTop+162,d:od*scale) : nil)
+    }
+    var body:some View {
+        let (spots,overflow)=places
+        let avg=rates.isEmpty ? nil : rates.reduce(0,+)/Double(rates.count)
+        let wins=rates.filter {$0>0}.count, losses=rates.filter {$0<0}.count
+        let missing=rows.count-rates.count
+        ZStack(alignment:.topLeading) {
+            ShareCanvas.canvas { c in
+                ShareCanvas.background(c,height:height,dark:dark)
+                func t(_ s:String,_ x:CGFloat,_ y:CGFloat,_ size:CGFloat,_ col:UInt32,_ bold:Bool=false,_ align:CGFloat=0,_ max:CGFloat=936) {
+                    ShareCanvas.text(c,s,x,y,size,col,bold:bold,align:align,maxWidth:max)
+                }
+                t("浪理财",140,113,34,white,true); t("Langlicai",260,112,25,muted,true)
+                t(sample ? "示例预览" : ShareCanvas.stamp(),1008,113,26,muted,false,1,420)
+                ShareCanvas.rule(c,72,178,1008,dark)
+                if let avg { ShareCanvas.percentage(c,pct(avg),66,360,128,white,maxWidth:620) }
+                else { ShareCanvas.number(c,"—",66,360,128,white,maxWidth:620) }
+                let pill=CGPath(roundedRect:CGRect(x:720,y:292,width:288,height:58),cornerWidth:29,cornerHeight:29,transform:nil)
+                c.addPath(pill); c.setFillColor(ShareCanvas.color(white,0.08)); c.fillPath()
+                for (x,col) in [(CGFloat(750),up),(848,down)] {
+                    c.setFillColor(ShareCanvas.color(col)); c.fillEllipse(in:CGRect(x:x-7,y:314,width:14,height:14))
+                }
+                t("\(wins) 涨",766,330,24,white,true,0,90); t("\(losses) 跌",864,330,24,white,true,0,90)
+                t("\(rows.count) 只",986,330,24,muted,false,1,80)
+                t("等权统计 · 实时同步自选",74,404,23,muted)
+                if !ranked.isEmpty {
+                    c.saveGState()
+                    c.translateBy(x:540,y:stageTop+206); c.rotate(by:-4 * .pi/180)
+                    c.setStrokeColor(ShareCanvas.color(0xb99b6b,0.5)); c.setLineWidth(3); c.setLineDash(phase:0,lengths:[10,8])
+                    c.strokeEllipse(in:CGRect(x:-420,y:-96,width:840,height:192)); c.restoreGState()
+                    if let overflow {
+                        let rect=CGRect(x:overflow.x-overflow.d/2,y:overflow.y-overflow.d/2,width:overflow.d,height:overflow.d)
+                        c.setFillColor(ShareCanvas.color(dark ? 0x2c2f37 : 0xf3ede3)); c.fillEllipse(in:rect)
+                        t("+\(ranked.count-5)",overflow.x,overflow.y+10,30,white,true,0.5,overflow.d*0.75)
+                    }
+                    for i in spots.indices {
+                        let p=spots[i], row=ranked[i], label=row.value
+                        let y=p.y+p.d/2+p.d*(18/532)+20
+                        let w:CGFloat=i==0 ? max(132,36+CGFloat(label.count)*16) : max(112,28+CGFloat(label.count)*14)
+                        let rect=CGRect(x:p.x-w/2,y:y,width:w,height:i==0 ? 44 : 40)
+                        c.addPath(CGPath(roundedRect:rect,cornerWidth:22,cornerHeight:22,transform:nil))
+                        c.setFillColor(ShareCanvas.color(tint(row),i==0 ? 1 : 0.18)); c.fillPath()
+                        t(label,p.x,y+(i==0 ? 31 : 28),i==0 ? 26 : 23,i==0 ? (dark ? 0x15171b : 0xffffff) : tint(row),false,0.5,w-16)
+                    }
+                }
+                t("表现分布",74,ribbonTop+24,24,muted,true)
+                t(missing>0 ? "\(missing) 只等待行情" : "上涨 \(wins) · 下跌 \(losses)",1006,ribbonTop+24,22,muted,false,1)
+                let flat=rates.count-wins-losses
+                let segments=[(wins,up),(flat,muted),(losses,down)].filter {$0.0>0}
+                var bx:CGFloat=72
+                let span:CGFloat=936-(missing>0 ? 56 : 0)-CGFloat(max(0,segments.count-1))*6
+                for (count,col) in segments {
+                    let w=span*CGFloat(count)/CGFloat(max(1,rates.count))
+                    c.setFillColor(ShareCanvas.color(col)); c.addPath(CGPath(roundedRect:CGRect(x:bx,y:ribbonTop+44,width:w,height:14),cornerWidth:7,cornerHeight:7,transform:nil)); c.fillPath()
+                    bx+=w+6
+                }
+                if missing>0 {
+                    c.setStrokeColor(ShareCanvas.color(muted,0.6)); c.setLineWidth(4); c.setLineDash(phase:0,lengths:[8,6])
+                    c.move(to:CGPoint(x:bx,y:ribbonTop+51)); c.addLine(to:CGPoint(x:1008,y:ribbonTop+51)); c.strokePath(); c.setLineDash(phase:0,lengths:[])
+                }
+                ShareCanvas.card(c,CGRect(x:56,y:ledgerTop,width:968,height:ledgerHeight),32,dark)
+                for (i,row) in rows.enumerated() {
+                    let single=rows.count<=6
+                    let col=i%2, r=i/2
+                    let x:CGFloat=single ? 176 : 160+CGFloat(col)*468
+                    let cy:CGFloat=single ? ledgerTop+70+CGFloat(i)*116 : ledgerTop+72+CGFloat(r)*112
+                    let label=row.name == row.symbol || row.name.isEmpty ? row.symbol : row.name+" ("+row.symbol+")"
+                    if !single {
+                        let left=80+CGFloat(col)*468, top=ledgerTop+24+CGFloat(r)*112
+                        c.addPath(CGPath(roundedRect:CGRect(x:left,y:top,width:452,height:96),cornerWidth:20,cornerHeight:20,transform:nil))
+                        c.setFillColor(ShareCanvas.color(white,0.06)); c.fillPath()
+                    }
+                    t(label,x,cy-(single ? 8 : 6),single ? 29 : 25,white,true,0,single ? 470 : 218)
+                    let sub=row.price.map {"现价 "+$0} ?? row.symbol
+                    t(sub,x,cy+(single ? 32 : 25),single ? 21 : 19,muted,false,0,single ? 470 : 218)
+                    let pw:CGFloat=single ? 176 : 136
+                    let right:CGFloat=single ? 988 : 80+CGFloat(col)*468+452-14
+                    let rect=CGRect(x:right-pw,y:cy-(single ? 26 : 22),width:pw,height:single ? 52 : 44)
+                    c.addPath(CGPath(roundedRect:rect,cornerWidth:22,cornerHeight:22,transform:nil))
+                    c.setFillColor(ShareCanvas.color(tint(row),0.15)); c.fillPath()
+                    t(row.rate == nil ? (single ? "等待行情" : "等待") : row.value,rect.midX,cy+9,single ? 27 : 22,tint(row),false,0.5,pw-16)
+                    if single && i<rows.count-1 { ShareCanvas.rule(c,176,ledgerTop+128+CGFloat(i)*116,988,dark) }
+                }
+                ShareCanvas.rule(c,72,footer,1008,dark)
+                t("MyPicks Watchlist",112,footer+56,23,muted,true)
+                t("行情数据仅供参考",1008,footer+56,23,muted,false,1)
+            }.frame(width:540,height:height/2)
+            ArtworkBrandMark(size:30).position(x:51,y:51)
+            HStack(spacing:5) {
+                Image(systemName:"sparkle").font(.system(size:12,weight:.bold))
+                    .frame(width:18,height:18).foregroundStyle(dark ? Color(white:0.12) : .white)
+                    .background(dark ? Color(white:0.95) : Color(white:0.12),in:RoundedRectangle(cornerRadius:4))
+                watchlistTitle("MyPicks Watchlist").font(.system(size:13.5,weight:.bold))
+                Rectangle().fill(Color.gray.opacity(0.4)).frame(width:1,height:13)
+                Text(sinceAdded ? "自选清单 · 加入至今平均涨跌" : "自选清单 · 最新行情平均涨跌")
+                    .font(.system(size:12.7,weight:.bold)).lineLimit(1).minimumScaleFactor(0.65)
+                if filter != "全部" {
+                    Text(filter).font(.system(size:10,weight:.bold)).padding(.horizontal,7).padding(.vertical,3)
+                        .background(Ink.pill,in:RoundedRectangle(cornerRadius:5))
+                }
+            }.foregroundStyle(dark ? Color(white:0.95) : Color(white:0.12))
+                .frame(width:468,height:20,alignment:.leading).position(x:270,y:111)
+            ForEach([3,4,1,2,0].filter {$0<spots.count},id:\.self) { i in
+                ShareCoin(symbol:ranked[i].symbol,diameter:spots[i].d/2,tilt:[-4,-9,8,-14,13][i])
+                    .position(x:spots[i].x/2,y:spots[i].y/2)
+            }
+            ForEach(Array(rows.enumerated()),id:\.offset) { i,row in
+                let single=rows.count<=6
+                let x:CGFloat=single ? 122 : 122+CGFloat(i%2)*468
+                let cy:CGFloat=single ? ledgerTop+70+CGFloat(i)*116 : ledgerTop+72+CGFloat(i/2)*112
+                ShareCoin(symbol:row.symbol,diameter:single ? 33 : 24,tilt:0).position(x:x/2,y:cy/2)
+            }
+        }.frame(width:540,height:height/2)
     }
 }
