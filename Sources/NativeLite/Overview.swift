@@ -1,6 +1,36 @@
 import SwiftUI
 import Charts
 
+/// Keeps the account summary readable while giving the time series the rest
+/// of the available width on desktop windows.
+struct OverviewColumns: Layout {
+    static func widths(_ width: CGFloat) -> (summary: CGFloat, trend: CGFloat) {
+        let available=max(0,width-14)
+        let summary=min(420,max(300,available*0.36))
+        let left=min(available,summary)
+        return (left,available-left)
+    }
+    static func rowHeight(summary: CGFloat, trend: CGFloat, available: CGFloat?=nil) -> CGFloat {
+        let height=available.flatMap { $0.isFinite ? max(0,$0) : nil } ?? 0
+        return max(max(summary,trend),height)
+    }
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let width=proposal.width ?? 960
+        let columns=Self.widths(width)
+        let left=subviews[0].sizeThatFits(ProposedViewSize(width:columns.summary,height:nil))
+        let right=subviews[1].sizeThatFits(ProposedViewSize(width:columns.trend,height:nil))
+        return CGSize(width:width,height:Self.rowHeight(summary:left.height,trend:right.height,available:proposal.height))
+    }
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        let columns=Self.widths(bounds.width)
+        // Use the resolved bounds after the unconstrained measurement.
+        subviews[0].place(at:CGPoint(x:bounds.minX,y:bounds.minY),anchor:.topLeading,
+                          proposal:ProposedViewSize(width:columns.summary,height:nil))
+        subviews[1].place(at:CGPoint(x:bounds.minX+columns.summary+14,y:bounds.minY),anchor:.topLeading,
+                          proposal:ProposedViewSize(width:columns.trend,height:bounds.height))
+    }
+}
+
 struct OverviewCurrencyPicker: View {
     @Binding var selection:Currency
     var body:some View {
@@ -60,10 +90,10 @@ struct OverviewPage: View {
                 ForEach(["美股","港股","沪深"],id:\.self) { m in Button(m) { store.poolMarket = m } }
             }
         if split {
-            HStack(alignment:.top,spacing:14) {
+            OverviewColumns {
                 assetCard
                     .frame(maxWidth:.infinity,alignment:.topLeading)
-                PortfolioTrend(wide:true)
+                PortfolioTrend(wide:true,fillHeight:true)
                     .frame(maxWidth:.infinity,alignment:.topLeading)
             }
         } else {
@@ -107,7 +137,8 @@ struct OverviewPage: View {
                 }.fixedSize(horizontal:false,vertical:true).padding(.top,6)
             }
         }
-        .padding(.horizontal,18.5).padding(.vertical,19).surface(hero:true,radius:22)
+        .padding(.horizontal,18.5).padding(.vertical,19)
+        .frame(maxWidth:.infinity,alignment:.leading).surface(hero:true,radius:22)
         .windowSheet(isPresented:Binding(get:{notice != nil},set:{if !$0 { notice=nil; noticeTitle="收益" }}),width:400,height:240) {
             WindowNoticeContent(title:noticeTitle,message:notice ?? "",actions:[("好",{ notice=nil })])
         }
@@ -264,14 +295,22 @@ struct HoldingsPage: View {
                 LazyVGrid(columns:[GridItem(.flexible(),spacing:10),GridItem(.flexible(),spacing:10)],spacing:10) {
                     ForEach(ranked) { p in
                         HoldingRow(metrics:p,compact:false,open:{ open(p.position.symbol) })
-                            .padding(12).surface(radius:14).contextMenu { holdingActions(p.position) }
+                            .padding(13)
+                            .frame(maxHeight:.infinity,alignment:.topLeading)
+                            .background(Ink.cardLow,in:RoundedRectangle(cornerRadius:16))
+                            .overlay(RoundedRectangle(cornerRadius:16).strokeBorder(Ink.stroke,lineWidth:1))
+                            .contextMenu { holdingActions(p.position) }
                     }
                 }
             } else if !compact {
-                ForEach(ranked) { p in
-                    HoldingRow(metrics:p,compact:false,open:{ open(p.position.symbol) })
-                        .contextMenu { holdingActions(p.position) }
-                    Divider()
+                LazyVStack(spacing:10) {
+                    ForEach(ranked) { p in
+                        HoldingRow(metrics:p,compact:false,open:{ open(p.position.symbol) })
+                            .padding(.horizontal,15).padding(.vertical,14)
+                            .background(Ink.cardLow,in:RoundedRectangle(cornerRadius:16))
+                            .overlay(RoundedRectangle(cornerRadius:16).strokeBorder(Ink.stroke,lineWidth:1))
+                            .contextMenu { holdingActions(p.position) }
+                    }
                 }
             }
         }.padding(16).frame(maxWidth:.infinity,alignment:.leading).surface()

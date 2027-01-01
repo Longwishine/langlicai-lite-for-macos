@@ -1,0 +1,51 @@
+import XCTest
+import AppKit
+@testable import NativeLite
+
+final class BadgeCatalogTests:XCTestCase {
+    func testBundledSecurityAndCybersecurityArtwork() throws {
+        let catalog=BadgeCatalog.bundled
+        for symbol in ["NET","CRWD","PANW","CHKP","S","TENB","CFLT","DDOG","300188"] {
+            let url=try XCTUnwrap(catalog.url(for:symbol),symbol)
+            XCTAssertNotNil(NSImage(contentsOf:url),symbol)
+        }
+        XCTAssertEqual(catalog.url(for:" nio ")?.lastPathComponent,"stock_hk09866.png")
+        XCTAssertEqual(catalog.url(for:"BRK-A")?.lastPathComponent,"tv_brk_b.png")
+        XCTAssertNil(catalog.url(for:"UNKNOWN-NONEXISTENT"))
+    }
+
+    func testEveryIssuerHasBundledArtwork() throws {
+        let catalog=BadgeCatalog.bundled
+        for (ticker,issuer) in BadgeCatalog.issuers {
+            let url=try XCTUnwrap(catalog.url(for:ticker),ticker)
+            XCTAssertEqual(url.lastPathComponent,"tv_issuer_\(issuer).png",ticker)
+            XCTAssertNotNil(NSImage(contentsOf:url),ticker)
+        }
+    }
+
+    func testDirectArtworkPrecedesIssuerAndAlias() throws {
+        let dir=FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at:dir,withIntermediateDirectories:true)
+        defer { try? FileManager.default.removeItem(at:dir) }
+        for name in ["tv_qqq.png","tv_issuer_invesco.png","stock_qqq.png",
+                     "tv_brk_b.png","stock_hk09866.png"] {
+            try Data().write(to:dir.appendingPathComponent(name))
+        }
+        let catalog=BadgeCatalog(directory:dir)
+        XCTAssertEqual(catalog.url(for:"QQQ")?.lastPathComponent,"tv_qqq.png")
+        XCTAssertEqual(catalog.url(for:"QQQM")?.lastPathComponent,"tv_issuer_invesco.png")
+        XCTAssertEqual(catalog.url(for:"BRK-A")?.lastPathComponent,"tv_brk_b.png")
+        XCTAssertEqual(catalog.url(for:"NIO")?.lastPathComponent,"stock_hk09866.png")
+    }
+
+    @MainActor func testHeatmapPreparesAliasesAndIssuerImages() async {
+        let images=HeatmapBadgeImages.shared
+        XCTAssertTrue(images.hasImage("BRK-A"))
+        XCTAssertTrue(images.hasImage("CIBR"))
+        await images.prepare(["BRK-A","CIBR","NET"])
+        XCTAssertNotNil(images.image("BRK-A"))
+        XCTAssertNotNil(images.image("CIBR"))
+        XCTAssertNotNil(images.image("NET"))
+        XCTAssertFalse(images.hasImage("UNKNOWN-NONEXISTENT"))
+    }
+}

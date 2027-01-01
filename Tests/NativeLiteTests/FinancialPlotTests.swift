@@ -323,6 +323,20 @@ extension FinancialPlotTests {
         XCTAssertEqual(portfolio.fraction(1),5.0/6,accuracy:0.00001)
     }
 
+    func testStockKeepsProviderPeriodBarsWithoutCalendarRereduction() {
+        let monday=day(2026,6,1), friday=day(2026,6,5)
+        let rows=[bar(monday,100,101),bar(friday,110,112)]
+        let stock=FinancialPlot(bars:rows,range:.weekly,markets:[.usd],stock:true)
+        XCTAssertEqual(stock.bars.map(\.date),[monday,friday])
+        XCTAssertEqual(stock.bars.map(\.open),[100,110])
+        XCTAssertEqual(stock.fraction(0),0.25,accuracy:0.000001)
+        XCTAssertEqual(stock.fraction(1),0.75,accuracy:0.000001)
+        let portfolio=FinancialPlot(bars:rows,range:.weekly,markets:[.usd])
+        XCTAssertEqual(portfolio.bars.count,1)
+        XCTAssertEqual(portfolio.bars.first?.open,100)
+        XCTAssertEqual(portfolio.bars.first?.close,112)
+    }
+
     func testPriceBoundsAndInvalidData() {
         let t=day(2026,6,1,10)
         let flat=TrendBar(date:t,open:100,high:100,low:100,close:100)

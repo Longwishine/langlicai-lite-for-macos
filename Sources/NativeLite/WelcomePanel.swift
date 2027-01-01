@@ -21,6 +21,10 @@ struct WelcomePanel:View {
         let chart:Bool
     }
     private let releases:[(String,[Highlight])]=[
+        ("0.10.84",[
+            .init(title:"宽屏布局",detail:"调整总览图表、行情时段切换和宽屏页面的卡片排列。",chart:true),
+            .init(title:"热力图标志与分享",detail:"补充 ETF 和网络安全标的标志，校准分享图排版。",chart:false),
+            .init(title:"导航与流水",detail:"减少窗口缩放时导航高光的重绘，校准流水筛选。",chart:false)]),
         ("0.10.83",[
             .init(title:"热力图排版",detail:"按安卓图块尺寸计算名称、涨跌幅与标志的取舍和基线位置。",chart:false),
             .init(title:"折叠全屏工具",detail:"悬停展开缩放和退出工具，移开后收起。",chart:false)]),

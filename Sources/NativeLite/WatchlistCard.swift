@@ -118,7 +118,9 @@ struct WatchlistCard: View {
                     ForEach(visible,id:\.self) { item($0) }
                 }
             } else {
-                ForEach(visible,id:\.self) { item($0) }
+                LazyVStack(spacing:10) {
+                    ForEach(visible,id:\.self) { item($0) }
+                }
             }
         }.foregroundStyle(Ink.text).padding(16).frame(maxWidth:.infinity,alignment:.leading).surface()
             .windowSheet(isPresented:$searching,width:500,height:600) { WatchSearchPage().environmentObject(store) }
@@ -230,13 +232,7 @@ struct WatchlistCard: View {
                 VStack(alignment:.leading,spacing:10) {
                     HStack {
                         identity
-                        if store.advanced && currencyForSymbol(s) == .usd {
-                            Button { store.setWatchRegular(s) } label: {
-                                Image(systemName:store.isRowRegular(s) ? "sun.max" : "clock.arrow.circlepath")
-                                    .font(.system(size:13)).frame(width:30,height:26)
-                                    .background(Ink.pill,in:Capsule())
-                            }.buttonStyle(.plain).help("切换盘中价和智能时段")
-                        }
+                        QuoteSessionControl(symbol:s,regular:store.isRowRegular(s)) { store.setWatchRegular(s) }
                     }
                     HStack(alignment:.bottom) {
                         VStack(alignment:.leading,spacing:4) {
@@ -254,18 +250,8 @@ struct WatchlistCard: View {
                                 .background((d.map(Ink.movement) ?? Ink.muted).opacity(0.12),in:RoundedRectangle(cornerRadius:8))
                         }
                     }
-                    VStack(spacing:4) {
-                        HStack {
-                            Text("盘中分时")
-                            Spacer()
-                            if let q {
-                                Text(store.preview ? "示例" : marketTime(q.sourceTime,symbol:s))
-                            }
-                        }.font(.system(size:11)).foregroundStyle(Ink.muted)
-                        MiniTrend(symbol:s,preview:store.preview,sampleChange:sample,
-                            reference:(held.contains(s) ? store.watchReference(s) : q?.previousClose).map { NSDecimalNumber(decimal:$0).doubleValue },
-                            filled:true,movement:d,revision:q?.sourceTime).frame(height:52)
-                    }
+                    HoldingChart(symbol:s,currency:currencyForSymbol(s),
+                                 average:held.contains(s) ? store.watchReference(s) : nil)
                     HStack {
                         Text((held.contains(s) ? "开仓价 " : "加入时价 ") + (store.watchReference(s).map { money($0,currencyForSymbol(s)) } ?? "—"))
                         Spacer(minLength:4)

@@ -187,7 +187,15 @@ struct FinancialPlot {
         let scaled=valid.map { TrendBar(date:$0.date,open:$0.open*rate,high:$0.high*rate,low:$0.low*rate,close:$0.close*rate,source:$0.source,valuationInputs:$0.valuationInputs) }
             .filter { $0.open.isFinite && $0.high.isFinite && $0.low.isFinite && $0.close.isFinite && $0.low>0 }
         var values:[TrendBar]=[], keys:[Date]=[]
-        if range.candle {
+        if range.candle && stock {
+            // Stock history already contains bars for the requested period.
+            // Keep each provider bar intact, as the Android stock plot does.
+            // The last valid row at an identical timestamp wins.
+            var byTime:[Date:TrendBar]=[:]
+            for bar in scaled { byTime[bar.date]=bar }
+            values=Array(byTime.values.sorted {$0.date<$1.date}.suffix(Self.stockCandleLimit))
+            keys=values.map(\.date)
+        } else if range.candle {
             var grouped:[Date:TrendBar]=[:]
             for bar in scaled {
                 let k=Self.key(bar.date,range:range,markets:markets)
@@ -264,7 +272,7 @@ struct FinancialPlot {
         if range.candle {
             let indices=Dictionary(uniqueKeysWithValues:keys.enumerated().map {($0.element,$0.offset)})
             self.fractions=values.map {
-                let k=Self.key($0.date,range:range,markets:markets)
+                let k=stock ? $0.date : Self.key($0.date,range:range,markets:markets)
                 return (Double(indices[k] ?? 0)+0.5)/Double(max(1,keys.count))
             }
         } else {

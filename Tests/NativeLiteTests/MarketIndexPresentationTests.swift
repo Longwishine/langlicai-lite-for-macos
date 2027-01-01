@@ -17,4 +17,15 @@ final class MarketIndexPresentationTests:XCTestCase {
         XCTAssertEqual(IndexPresentation.status("open",fetched:now.addingTimeInterval(-121),now:now),"缓存行情")
         XCTAssertEqual(IndexPresentation.status("open",fetched:nil,now:now),"缓存行情")
     }
+    func testLiveMarkerRequiresFreshOpenStatus() {
+        let now=Date()
+        XCTAssertTrue(IndexPresentation.live(" OPEN ",fetched:now,now:now))
+        XCTAssertTrue(IndexPresentation.live("open",fetched:now.addingTimeInterval(-120),now:now))
+        XCTAssertFalse(IndexPresentation.live("open",fetched:now.addingTimeInterval(-121),now:now))
+        XCTAssertFalse(IndexPresentation.live("open",fetched:now.addingTimeInterval(1),now:now))
+        XCTAssertFalse(IndexPresentation.live("open-delayed",fetched:now,now:now))
+        XCTAssertFalse(IndexPresentation.live("break",fetched:now,now:now))
+        XCTAssertFalse(IndexPresentation.live("open",fetched:nil,now:now))
+        XCTAssertEqual(IndexPresentation.status(" OPEN ",fetched:now,now:now),"交易中")
+    }
 }

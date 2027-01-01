@@ -31,14 +31,16 @@ struct SessionBadge:View {
     var showText=false
     var large=false
     var bare=false
+    var tinted=false
+    var iconSize:CGFloat?=nil
     @Environment(\.colorScheme) private var scheme
     private var blue:Bool { kind != .regular }
     private func color(_ hex:UInt32) -> Color {
         Color(red:Double((hex>>16)&255)/255,green:Double((hex>>8)&255)/255,blue:Double(hex&255)/255)
     }
     private var bg:Color { color(blue ? (scheme == .dark ? 0x232b3d : 0xe9effd) : (scheme == .dark ? 0x2c2f36 : 0xeef0f4)) }
-    var primary:Color { bare ? Ink.muted : color(blue ? (scheme == .dark ? 0x8bb4ff : 0x315ec7) : (scheme == .dark ? 0xf5f5f7 : 0x16181c)) }
-    private var secondary:Color { bare ? Ink.muted : color(blue ? (scheme == .dark ? 0xd2e2ff : 0x5d84e0) : (scheme == .dark ? 0xf5f5f7 : 0x16181c)) }
+    var primary:Color { bare && !tinted ? Ink.muted : color(blue ? (scheme == .dark ? 0x8bb4ff : 0x315ec7) : (scheme == .dark ? 0xf5f5f7 : 0x16181c)) }
+    private var secondary:Color { bare && !tinted ? Ink.muted : color(blue ? (scheme == .dark ? 0xd2e2ff : 0x5d84e0) : (scheme == .dark ? 0xf5f5f7 : 0x16181c)) }
     var body:some View {
         HStack(spacing:3.5) {
             Canvas { context,size in
@@ -79,7 +81,8 @@ struct SessionBadge:View {
                     line(pts([(3.5,17.5),(20.5,17.5)]),color:primary,width:1.8)
                     line(pts([(2.5,20.5),(21.5,20.5)]),color:primary,width:1.8)
                 }
-            }.frame(width:bare ? 10.7 : large ? 19 : 14.5,height:bare ? 9.8 : large ? 19 : 14.5)
+            }.frame(width:iconSize ?? (bare ? 10.7 : large ? 19 : 14.5),
+                    height:iconSize ?? (bare ? 9.8 : large ? 19 : 14.5))
             if showText { Text(kind.rawValue).font(.system(size:10.5,weight:.bold)).foregroundStyle(primary) }
         }.padding(.horizontal,showText ? 5.5 : 0)
             .frame(minWidth:bare ? 0 : large ? 32 : 29,minHeight:bare ? 0 : large ? 32 : 21)

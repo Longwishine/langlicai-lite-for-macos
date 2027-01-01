@@ -107,7 +107,7 @@ struct LiteRoot: View {
             ZStack(alignment:.bottom) {
                 LinearGradient(colors:[Ink.background,Ink.canvasMid,Ink.background],startPoint:.topLeading,endPoint:.bottomTrailing).ignoresSafeArea()
                 if page == .news {
-                    NewsPage(availableHeight:geo.size.height,availableWidth:geo.size.width,resetToken:newsReset)
+                    NewsPage(availableHeight:geo.size.height,wide:geo.size.width>=580,resetToken:newsReset).equatable()
                         .frame(maxWidth:720).padding(.horizontal,11).padding(.top,21)
                         .frame(maxWidth:.infinity)
                 } else if page == .data && dataSection == "理财师" {

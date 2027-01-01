@@ -354,6 +354,7 @@ struct PortfolioTrend: View {
     var fullscreen=false
     var availableChartHeight:CGFloat?=nil
     var compactHeader:Bool?=nil
+    var fillHeight=false
     private var compactTitle:Bool { compactHeader ?? !wide }
     @EnvironmentObject private var presentation:PortfolioTrendPresentation
     private var chartHeight:CGFloat {
@@ -555,7 +556,7 @@ struct PortfolioTrend: View {
                     markets:Set(store.state.holdings.map(\.currency)),rate:rate,
                     cost:partial == nil ? chartCost : nil,baseline:partial == nil ? previousClose : nil)
                     .id(range)
-                    .frame(height:chartHeight).padding(.top,6.6)
+                    .frame(minHeight:chartHeight,maxHeight:fillHeight ? .infinity : chartHeight).padding(.top,6.6)
             } else {
                 ZStack {
                     RoundedRectangle(cornerRadius:12).fill(Ink.pill.opacity(0.4))
@@ -569,7 +570,7 @@ struct PortfolioTrend: View {
                                 .buttonStyle(.plain).font(.system(size:13)).foregroundStyle(Ink.muted)
                         }
                     }
-                }.frame(height:chartHeight).padding(.top,6.6)
+                }.frame(minHeight:chartHeight,maxHeight:fillHeight ? .infinity : chartHeight).padding(.top,6.6)
             }
             TrendRangePicker(ranges:ranges,selection:$presentation.range).padding(.top,8.4)
             if refreshFailed && !visible.isEmpty, let lastRefresh {
@@ -580,7 +581,8 @@ struct PortfolioTrend: View {
                 Text((partial.map {"部分持仓估值 · 至少 \($0)/\(expected) · "} ?? "")+chartStamp(visible)).font(.system(size:10.3)).foregroundStyle(Ink.muted).lineLimit(1)
                     .frame(height:23.4,alignment:.leading).padding(.top,3.75)
             }
-        }.foregroundStyle(Ink.text).padding(.horizontal,14.1).padding(.top,8.5).padding(.bottom,11.25).surface()
+        }.foregroundStyle(Ink.text).padding(.horizontal,14.1).padding(.top,8.5).padding(.bottom,11.25)
+            .frame(maxWidth:.infinity,maxHeight:fillHeight ? .infinity : nil,alignment:.leading).surface()
         .windowSheet(isPresented:$showingCoverage,width:480,height:520) {
             PortfolioCoveragePanel(bars:visible,positions:orderedPositions,quotes:store.data.quotes,
                                    close:{ showingCoverage=false })

@@ -120,37 +120,21 @@ struct HeatmapRenderValues:Equatable {
 /// Decode each badge into a small image once. Rendering only reads the cache.
 @MainActor final class HeatmapBadgeImages:ObservableObject {
     static let shared=HeatmapBadgeImages()
-    private let paths:[String:URL]
+    private let catalog=BadgeCatalog.bundled
     private let cache=NSCache<NSString,CGImage>()
     private var pending=Set<String>()
     @Published private(set) var revision=0
-    private init() {
-        let dir=NativeResources.bundle.resourceURL!.appendingPathComponent("Badges")
-        let names=Set((try? FileManager.default.contentsOfDirectory(atPath:dir.path)) ?? [])
-        var paths:[String:URL]=[:]
-        for name in names where name.hasSuffix(".png") {
-            for prefix in ["badge_","stock_","share_","tv_"] where name.hasPrefix(prefix) {
-                let key=String(name.dropFirst(prefix.count).dropLast(4))
-                let candidate=dir.appendingPathComponent(name)
-                if let old=paths[key] {
-                    func rank(_ url:URL) -> Int {
-                        ["badge_","stock_","share_","tv_"].firstIndex {url.lastPathComponent.hasPrefix($0)} ?? 4
-                    }
-                    if rank(candidate)<rank(old) { paths[key]=candidate }
-                } else { paths[key]=candidate }
-            }
-        }
-        self.paths=paths
-        cache.countLimit=2048
-    }
+    private init() { cache.countLimit=2048 }
     private func key(_ symbol:String) -> String {
-        symbol.lowercased().replacingOccurrences(of:".",with:"_").replacingOccurrences(of:"-",with:"_")
+        symbol.trimmingCharacters(in:.whitespacesAndNewlines).lowercased()
+            .replacingOccurrences(of:".",with:"_").replacingOccurrences(of:"-",with:"_")
     }
-    func hasImage(_ symbol:String) -> Bool { paths[key(symbol)] != nil }
+    func hasImage(_ symbol:String) -> Bool { catalog.url(for:symbol) != nil }
     func image(_ symbol:String) -> CGImage? { cache.object(forKey:key(symbol) as NSString) }
     func prepare(_ symbols:[String]) async {
-        let jobs=Set(symbols.map(key)).compactMap { k -> (String,URL)? in
-            guard let path=paths[k], cache.object(forKey:k as NSString)==nil, !pending.contains(k) else { return nil }
+        let jobs=Set(symbols.map(BadgeCatalog.normalized)).compactMap { symbol -> (String,URL)? in
+            let k=key(symbol)
+            guard let path=catalog.url(for:symbol), cache.object(forKey:k as NSString)==nil, !pending.contains(k) else { return nil }
             return (k,path)
         }
         guard !jobs.isEmpty else { return }

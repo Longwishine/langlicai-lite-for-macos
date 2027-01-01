@@ -1,6 +1,52 @@
 import SwiftUI
 import AppKit
 
+/// The render inputs are independent of the viewport size. Keep them across
+/// SwiftUI body evaluations while AppKit is resizing the window.
+final class HeatmapSnapshotCache<Key:Equatable,Value> {
+    private var entry:(key:Key,value:Value)?
+
+    func value(for key:Key,build:()->Value) -> Value {
+        if let entry, entry.key==key { return entry.value }
+        let value=build()
+        entry=(key,value)
+        return value
+    }
+
+    func invalidate() { entry=nil }
+}
+
+struct HeatmapCatalogIdentity:Equatable {
+    let id:String
+    let name:String
+    let group:String
+    let parent:String
+    let leaf:String
+    let groupCode:String
+    let leafCode:String
+
+    init(_ stock:CatalogStock) {
+        id=stock.id; name=stock.name; group=stock.group; parent=stock.parent
+        leaf=stock.leaf; groupCode=stock.groupCode; leafCode=stock.leafCode
+    }
+}
+
+struct HeatmapRenderSnapshotKey:Equatable {
+    let scope:String
+    let period:String
+    let grouping:String
+    let area:String
+    let precise:Bool
+    let route:[String]
+    let favorites:[String]
+    let holdings:[HeatmapCatalogIdentity]
+}
+
+private struct HeatmapPageRenderSnapshot {
+    let layoutRows:[HeatmapLayoutRow]
+    let values:HeatmapRenderValues
+}
+
 enum HeatmapHistoryPlan {
     static func selected(_ quotes:[String:Quote],symbols:Set<String>) -> [String:Quote] {
         quotes.filter { symbols.contains($0.key) }
@@ -227,6 +273,7 @@ struct HeatmapPage: View {
     @State private var magnifying=false
     @State private var fullscreenToolsExpanded=false
     @State private var renderLayout:HeatmapRenderLayout?
+    @State private var renderCache=HeatmapSnapshotCache<HeatmapRenderSnapshotKey,HeatmapPageRenderSnapshot>()
     @State private var liveResizing=false
     @State private var holdingsEntries:[Entry]?
     @State private var holdingsIndex:[String:Position]=[:]
@@ -254,8 +301,14 @@ struct HeatmapPage: View {
         if holdingsEntries != store.data.entries {
             let holdings=store.state.holdings
             holdingsIndex=Dictionary(holdings.map {($0.symbol,$0)},uniquingKeysWith:{first,_ in first})
-            holdingsCatalog=holdings.sorted {$0.symbol<$1.symbol}.map {CatalogStock(id:$0.symbol,name:$0.name,group:"持仓")}
+            holdingsCatalog=HeatmapHoldingCatalog.make(positions:holdings,regular:book.regularQuotes,
+                                                       portfolio:store.data.quotes)
             holdingsEntries=store.data.entries
+        }
+        if scope=="持仓" {
+            let updated=HeatmapHoldingCatalog.make(positions:Array(holdingsIndex.values),regular:book.regularQuotes,
+                                                     portfolio:store.data.quotes)
+            if updated.map(\.name) != holdingsCatalog.map(\.name) { holdingsCatalog=updated }
         }
         let positions=scope=="持仓" ? holdingsIndex : [:]
         let fx=store.data.fx, enabled=supportsSmart && smart
@@ -387,6 +440,30 @@ struct HeatmapPage: View {
     private var displayModeKey:String {
         [scope,period,supportsSmart && smart ? "smart" : "regular",store.preview ? "preview" : "live"].joined(separator:"|")
     }
+    private var shareScopeTitle:String {
+        switch scope {
+        case "持仓": return "我的持仓"
+        case "沪深": return "沪深A股"
+        default: return "全部美股"
+        }
+    }
+    private func shareSessionLabel(now:Date) -> String {
+        guard supportsSmart && smart else { return "盘中" }
+        let session:String
+        if ExchangeCalendar.weekendWindow(now) != nil {
+            let day=ExchangeCalendar.calendar(.usd).component(.weekday,from:now)
+            session=(day==1 || day==7) ? "周末" : "休市"
+        } else {
+            switch ExchangeCalendar.phase(now) {
+            case .pre: session="盘前"
+            case .post: session="盘后"
+            case .night: session="夜盘"
+            case .regular: session="盘中"
+            case .closed: session="休市"
+            }
+        }
+        return "智能时段 · 当前生效："+session
+    }
     private func prepareDisplayMode() {
         guard book.beginDisplayMode(displayModeKey,smart:supportsSmart && smart,preview:store.preview) else { return }
         // In-flight work belongs to the old mode, even if the user switches
@@ -419,6 +496,9 @@ struct HeatmapPage: View {
     }
     var body:some View {
         mapContent
+            // The book publishes before mutation. Invalidate synchronously,
+            // so the next body evaluation reads the new quote snapshot.
+            .onReceive(book.objectWillChange) { _ in renderCache.invalidate() }
             .task(id:requestKey+"|"+String(store.autoRefresh)) {
                 await reload()
                 while store.autoRefresh && !store.preview && !Task.isCancelled {
@@ -558,10 +638,13 @@ struct HeatmapPage: View {
                 Button {
                     if quotes.isEmpty { shareNotice="暂无可分享的热力图数据" }
                     else {
-                        let artwork=HeatmapArtwork(rows:weighted.map {
-                        HeatmapShareItem(stock:$0.0,change:change($0.0.id),weight:$0.1,group:section($0.0))
-                        },title:scope+" · "+period,groupTitles:Dictionary(uniqueKeysWithValues:Set(weighted.compactMap {section($0.0)}).map {($0,title($0))}),
-                           precise:precise,dark:scheme == .dark,sample:store.preview)
+                        let artwork=HeatmapShareCanvasArtwork(rows:weighted.map {
+                            HeatmapShareItem(stock:$0.0,change:change($0.0.id),weight:$0.1,
+                                             group:section($0.0),valueWeight:book.area(for:$0.0.id))
+                        },title:shareScopeTitle+"  ·  "+period,
+                          groupTitles:Dictionary(uniqueKeysWithValues:Set(weighted.compactMap {section($0.0)}).map {($0,title($0))}),
+                          precise:precise,dark:scheme == .dark,sample:store.preview,
+                          sessionLabel:shareSessionLabel(now:Date()),routeLabel:route.last.map {title($0)})
                         shareNotice=copyArtwork(artwork) ? "已复制 · ⌘V" : "复制失败"
                     }
                     shareReset?.cancel()
@@ -656,9 +739,15 @@ struct HeatmapPage: View {
         return menu
     }
     var mapStage:some View {
-        let rows=renderRows
-        let layoutRows=rows.map(\.layout)
-        let values=HeatmapRenderValues(rows)
+        let snapshotKey=HeatmapRenderSnapshotKey(scope:scope,period:period,grouping:grouping,
+            area:area,precise:precise,route:route,favorites:store.data.watchlist,
+            holdings:scope=="持仓" ? holdingsCatalog.map(HeatmapCatalogIdentity.init) : [])
+        let snapshot=renderCache.value(for:snapshotKey) {
+            let rows=renderRows
+            return HeatmapPageRenderSnapshot(layoutRows:rows.map(\.layout),values:HeatmapRenderValues(rows))
+        }
+        let layoutRows=snapshot.layoutRows
+        let values=snapshot.values
         return GeometryReader { geo in
             // Keep the last layout while the window is dragged. Scale its
             // projection until AppKit reports the final size, then reflow once.
@@ -751,8 +840,11 @@ struct HeatmapPage: View {
                     })
                 }
                 .onChange(of:geo.size) { old,size in
-                    pan=HeatmapPageViewport.resized(pan,from:old,to:size,scale:zoom)
-                    panStart=pan; zoomPanStart=pan; zoomStart=zoom
+                    let resized=HeatmapPageViewport.resized(pan,from:old,to:size,scale:zoom)
+                    if pan != resized { pan=resized }
+                    if panStart != resized { panStart=resized }
+                    if zoomPanStart != resized { zoomPanStart=resized }
+                    if zoomStart != zoom { zoomStart=zoom }
                 }
                 .overlay(alignment:.topTrailing) {
                     if full {
@@ -1227,106 +1319,6 @@ struct HeatmapShareItem:Identifiable {
     let change:Double?
     let weight:Double
     let group:String?
+    var valueWeight:Double?=nil
     var id:String { stock.id }
-}
-struct HeatmapArtwork:View {
-    let rows:[HeatmapShareItem]
-    let title:String
-    let groupTitles:[String:String]
-    let precise:Bool
-    let dark:Bool
-    var sample=false
-    private var fg:Color { dark ? Color(white:0.96) : Color(white:0.12) }
-    private var muted:Color { fg.opacity(0.57) }
-    private var paper:Color { dark ? Color(white:0.055) : Color(red:0.96,green:0.97,blue:0.99) }
-    private var up:Int { rows.filter {($0.change ?? 0)>0}.count }
-    private var flat:Int { rows.filter {$0.change == 0}.count }
-    private var down:Int { rows.filter {($0.change ?? 0)<0}.count }
-    private var total:Int { max(1,up+flat+down) }
-    private func average(_ group:[HeatmapShareItem]) -> Double? {
-        let valid=group.filter {$0.change?.isFinite == true && $0.weight>0}
-        let weight=valid.reduce(0.0) {$0+$1.weight}
-        return weight>0 ? valid.reduce(0.0) {$0+($1.change ?? 0)*$1.weight}/weight : nil
-    }
-    var body:some View {
-        VStack(alignment:.leading,spacing:0) {
-            HStack {
-                Image(systemName:"square.grid.2x2").font(.system(size:22,weight:.bold))
-                Text("市场热力图").font(.system(size:19,weight:.bold))
-                Spacer()
-                Text(sample ? "示例预览" : stamp).font(.system(size:12)).foregroundStyle(muted)
-            }
-            Text(title+" · 共 \(rows.count) 只").font(.system(size:13)).foregroundStyle(muted).padding(.top,9)
-            GeometryReader { geo in
-                HStack(spacing:2) {
-                    if up>0 { Ink.up.frame(width:max(0,(geo.size.width-4)*CGFloat(up)/CGFloat(total))) }
-                    if flat>0 { Color.gray.frame(width:max(0,(geo.size.width-4)*CGFloat(flat)/CGFloat(total))) }
-                    if down>0 { Ink.down }
-                }.clipShape(Capsule())
-            }.frame(height:5).padding(.top,13)
-            Text("上涨 \(up)   ·   持平 \(flat)   ·   下跌 \(down)")
-                .font(.system(size:11)).foregroundStyle(muted).padding(.top,6)
-            map.padding(.top,14)
-            HStack {
-                Text("−3%").foregroundStyle(muted)
-                ForEach(-4...4,id:\.self) { band in
-                    HeatmapPalette.color(Double(band)*0.75,dark:dark).frame(width:13,height:8)
-                        .clipShape(RoundedRectangle(cornerRadius:2))
-                }
-                Text("+3%").foregroundStyle(muted)
-                Spacer()
-                Text("浪理财Lite").foregroundStyle(muted)
-            }.font(.system(size:11)).padding(.top,12)
-        }.padding(20).frame(width:540,height:960,alignment:.topLeading)
-            .foregroundStyle(fg).background(paper)
-    }
-    private var map:some View {
-        GeometryReader { geo in
-            let bounds=CGRect(origin:.zero,size:geo.size)
-            let groups=Dictionary(grouping:rows,by:{$0.group ?? ""})
-            ZStack(alignment:.topLeading) {
-                if groups.count==1, groups[""] != nil {
-                    stockTiles(rows,in:bounds)
-                } else {
-                    let sections=groups.map { code,values in
-                        (CatalogStock(id:code,name:groupTitles[code] ?? code,group:code),values.reduce(0.0) {$0+$1.weight})
-                    }
-                    ForEach(tileLayout(sections,in:bounds),id:\.stock.id) { box in
-                        let members=groups[box.stock.id] ?? []
-                        if precise {
-                            let h=min(29,box.rect.height*0.27)
-                            Text(box.stock.name).font(.system(size:11,weight:.bold)).lineLimit(1)
-                                .frame(width:max(0,box.rect.width-1),height:max(0,h-1),alignment:.leading)
-                                .padding(.leading,3)
-                                .background(HeatmapPalette.color(average(members),dark:dark))
-                                .position(x:box.rect.midX,y:box.rect.minY+h/2)
-                            stockTiles(members,in:CGRect(x:box.rect.minX,y:box.rect.minY+h,width:box.rect.width,height:max(0,box.rect.height-h)))
-                        } else {
-                            Text(box.stock.name).font(.system(size:13,weight:.bold)).lineLimit(2)
-                                .frame(width:max(0,box.rect.width-1),height:max(0,box.rect.height-1))
-                                .background(HeatmapPalette.color(average(members),dark:dark))
-                                .position(x:box.rect.midX,y:box.rect.midY)
-                        }
-                    }
-                }
-            }.foregroundStyle(.white).clipped()
-        }.frame(height:770)
-    }
-    private func stockTiles(_ items:[HeatmapShareItem],in bounds:CGRect) -> some View {
-        let lookup=Dictionary(uniqueKeysWithValues:items.map {($0.id,$0)})
-        return ZStack(alignment:.topLeading) {
-            ForEach(tileLayout(items.map {($0.stock,$0.weight)},in:bounds),id:\.stock.id) { tile in
-                if let item=lookup[tile.stock.id] {
-                    HeatmapTileLabel(stock:item.stock,value:item.change,width:tile.rect.width,height:tile.rect.height,group:false)
-                        .frame(width:max(0,tile.rect.width-1),height:max(0,tile.rect.height-1))
-                        .background(HeatmapPalette.color(item.change,dark:dark))
-                        .position(x:tile.rect.midX,y:tile.rect.midY)
-                }
-            }
-        }
-    }
-    private var stamp:String {
-        let f=DateFormatter(); f.dateFormat="yyyy/MM/dd HH:mm"
-        return f.string(from:Date())
-    }
 }

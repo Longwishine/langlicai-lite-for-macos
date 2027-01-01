@@ -387,7 +387,7 @@ struct HoldingRow: View {
                     }
                 }
             }
-        }.frame(maxWidth:.infinity,alignment:.leading).contentShape(Rectangle()).onTapGesture { open?() }
+        }.frame(maxWidth:.infinity,alignment:.leading).contentShape(Rectangle())
     }
     private var priceChange:some View {
         VStack(alignment:.trailing,spacing:compact ? 10 : 5) {
@@ -410,22 +410,9 @@ struct HoldingRow: View {
             }
         }.frame(minWidth:60,alignment:.trailing)
     }
-    @ViewBuilder private var sessionControl:some View {
-        if position.currency == .usd {
-            if let kind=store.compactSession(position.symbol,regularOnly:false), store.advanced {
-                let regular=store.isRowRegular(position.symbol)
-                Button { store.toggleRowRegular(position.symbol) } label: {
-                    HStack(spacing:2) {
-                        SessionBadge(kind:kind,bare:true).frame(width:29,height:24)
-                            .background(!regular ? Ink.pill : .clear,in:RoundedRectangle(cornerRadius:7))
-                        SessionBadge(kind:.regular,bare:true).frame(width:29,height:24)
-                            .background(regular ? Ink.pill : .clear,in:RoundedRectangle(cornerRadius:7))
-                    }.padding(2).controlSurface(radius:9,pill:true)
-                }.buttonStyle(.plain).help(regular ? "使用智能时段" : "只看盘中")
-                    .accessibilityLabel("切换报价时段")
-            } else {
-                SessionBadge(kind:.regular)
-            }
+    private var sessionControl:some View {
+        QuoteSessionControl(symbol:position.symbol,regular:store.isRowRegular(position.symbol)) {
+            store.toggleRowRegular(position.symbol)
         }
     }
     @ViewBuilder private var shareControl:some View {
@@ -442,7 +429,7 @@ struct HoldingRow: View {
             }
         }
     }
-    var body: some View {
+    private var rowContent: some View {
         Group {
             if compact {
                 HStack(spacing:8) {
@@ -484,7 +471,11 @@ struct HoldingRow: View {
                         "持股",decimalText(position.shares)+" 股")
                 }
             }
-        }.padding(.vertical,8).frame(minHeight:compact ? 64 : nil).contentShape(Rectangle())
+        }.padding(.vertical,compact ? 8 : 0).frame(minHeight:compact ? 64 : nil).contentShape(Rectangle())
+    }
+    var body:some View {
+        if compact { rowContent }
+        else { rowContent.onTapGesture { open?() } }
     }
 }
 
@@ -512,36 +503,80 @@ private struct HoldingMetricPair: View {
     }
 }
 
-private struct HoldingChart: View {
+/// The two quote choices used in expanded watchlist and holding cards.
+struct QuoteSessionControl:View {
+    @EnvironmentObject var store:PortfolioStore
+    let symbol:String
+    let regular:Bool
+    var toggle:()->Void
+    var body:some View {
+        if currencyForSymbol(symbol) == .usd {
+            if let kind=store.compactSession(symbol,regularOnly:false) {
+                Button(action:toggle) {
+                    HStack(spacing:0) {
+                        SessionBadge(kind:kind,bare:true,tinted:!regular,iconSize:15).frame(width:31,height:24)
+                            .background(!regular ? Ink.card : .clear,in:Capsule())
+                            .overlay(Capsule().strokeBorder(!regular ? Ink.stroke : .clear,lineWidth:0.8))
+                        SessionBadge(kind:.regular,bare:true,tinted:regular,iconSize:15).frame(width:31,height:24)
+                            .background(regular ? Ink.card : .clear,in:Capsule())
+                            .overlay(Capsule().strokeBorder(regular ? Ink.stroke : .clear,lineWidth:0.8))
+                    }.padding(3).background(Ink.pill,in:Capsule())
+                }.buttonStyle(.plain).help(regular ? "使用智能时段" : "只看盘中")
+                    .accessibilityLabel("切换报价时段")
+            } else {
+                SessionBadge(kind:.regular,bare:true).frame(width:34,height:30)
+                    .background(Ink.pill,in:Capsule()).help("盘中价")
+            }
+        }
+    }
+}
+
+struct HoldingChart: View {
     @EnvironmentObject var store: PortfolioStore
     let symbol:String
     let currency:Currency
     let average:Decimal?
-    @State private var interval = "分时"
     @State private var bars:[TrendBar] = []
     @State private var loading = true
+    @State private var selected:TrendBar?
+    private static let dateFormats:[Currency:DateFormatter] = {
+        var formats:[Currency:DateFormatter]=[:]
+        for currency in [Currency.usd,.hkd,.cny] {
+            let f=DateFormatter()
+            f.locale=Locale(identifier:"en_US_POSIX")
+            f.timeZone=ExchangeCalendar.calendar(currency).timeZone
+            f.dateFormat="MM-dd HH:mm"
+            formats[currency]=f
+        }
+        return formats
+    }()
+    private var caption:String {
+        guard let bar=selected ?? bars.last else { return "" }
+        return (currency == .usd ? "美东 " : currency == .hkd ? "香港 " : "上海 ") +
+            (Self.dateFormats[currency]?.string(from:bar.date) ?? "")
+    }
     var body: some View {
         VStack(alignment:.leading,spacing:5) {
-            StockRangePicker(selection:$interval,currency:currency)
+            HStack {
+                Text("盘中分时")
+                Spacer(minLength:0)
+                Text(caption).lineLimit(1)
+            }.font(.system(size:11)).foregroundStyle(Ink.muted)
             if !bars.isEmpty {
-                StockPriceChart(bars:bars,interval:interval,cost:average.map { NSDecimalNumber(decimal:$0).doubleValue },
-                                baseline:baseline,currency:currency).id(interval)
+                FinancialChart(bars:bars,range:FinancialRange("分时"),markets:[currency],
+                    cost:average.map { NSDecimalNumber(decimal:$0).doubleValue },baseline:baseline,
+                    stock:true,selected:$selected).frame(height:56)
             } else {
                 Text(loading ? "加载走势…" : "暂无走势")
                     .font(.caption).foregroundStyle(Ink.muted)
-                    .frame(maxWidth:.infinity,minHeight:160)
+                    .frame(maxWidth:.infinity,minHeight:56)
             }
         }
-        .task(id:interval+"|"+String(store.autoRefresh)+"|"+String(store.preview)) {
+        .task(id:symbol+"|"+String(store.autoRefresh)+"|"+String(store.preview)) {
             bars=[]; loading=true
             guard !store.preview else { loading=false; return }
             while !Task.isCancelled {
-                let result:[TrendBar]
-                if let key=FinancialRange(interval).historyKey {
-                    result=await PortfolioHistory.candles(symbol,period:key,quoteHint:store.data.quotes[symbol])
-                } else {
-                    result=await PortfolioHistory.minutes(symbol,five:interval=="五日")
-                }
+                let result=await PortfolioHistory.minutes(symbol,five:false)
                 guard !Task.isCancelled else { return }
                 if !result.isEmpty { bars=result }
                 loading=false
@@ -551,7 +586,7 @@ private struct HoldingChart: View {
         }
     }
     private var baseline:Double? {
-        guard interval == "分时", let quote=store.data.quotes[symbol], let last=bars.last,
+        guard let quote=store.data.quotes[symbol], let last=bars.last,
               ExchangeCalendar.calendar(currency).isDate(quote.sourceTime,inSameDayAs:last.date),
               let previous=quote.previousClose, previous > 0 else { return nil }
         return NSDecimalNumber(decimal:previous).doubleValue

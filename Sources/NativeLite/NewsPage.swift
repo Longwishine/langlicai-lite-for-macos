@@ -53,12 +53,15 @@ enum NewsEditionClock {
     }
 }
 
-struct NewsPage: View {
+struct NewsPage: View, Equatable {
     @EnvironmentObject var store: PortfolioStore
     @Environment(\.colorScheme) private var scheme
     let availableHeight: CGFloat
-    let availableWidth: CGFloat
+    let wide: Bool
     var resetToken:Int=0
+    static func == (lhs:Self,rhs:Self) -> Bool {
+        lhs.availableHeight == rhs.availableHeight && lhs.wide == rhs.wide && lhs.resetToken == rhs.resetToken
+    }
     @AppStorage("readNewsIDs") private var readIDs=""
     @AppStorage("newsPreferences") private var preferences=""
     @State private var settings=false
@@ -85,7 +88,7 @@ struct NewsPage: View {
     private let channels=["关注","快讯","外媒","论坛","收藏"]
     private var rules:NewsPreferences { .decode(preferences) }
     private func isForum(_ item:NewsItem) -> Bool { item.id.hasPrefix("guba:") || item.id.hasPrefix("em:") }
-    private var items:[NewsItem] {
+    private func items(rules:NewsPreferences) -> [NewsItem] {
         let list:[NewsItem]
         switch channel {
         case "关注":
@@ -104,7 +107,7 @@ struct NewsPage: View {
         return Binding(get:{positions[selected]},set:{positions[selected]=$0})
     }
     var body:some View {
-        let visible=items
+        let visible=items(rules:rules)
         let tickerMatcher=NewsTickerDirectory.Matcher(positions:store.state.holdings)
         VStack(alignment:.leading,spacing:12) {
             HStack(spacing:2) {
@@ -140,7 +143,7 @@ struct NewsPage: View {
                 }
             if searching { TextField("搜索标题、代码或来源",text:$query).textFieldStyle(.roundedBorder) }
             ScrollView {
-                if channel=="论坛" && availableWidth>=580 {
+                if channel=="论坛" && wide {
                     LazyVGrid(columns:[GridItem(.flexible(),alignment:.top),GridItem(.flexible(),alignment:.top)],alignment:.leading,spacing:8) {
                         ForEach(Array(visible.prefix(limit))) { item in
                             story(item,lead:false,tickerMatcher:tickerMatcher).id(item.id)
@@ -201,7 +204,7 @@ struct NewsPage: View {
         }
         .onChange(of:resetToken) { _,_ in
             pending[channel]=nil
-            if let first=items.first { withAnimation(.easeOut(duration:0.2)) { positions[channel]=first.id } }
+            if let first=items(rules:rules).first { withAnimation(.easeOut(duration:0.2)) { positions[channel]=first.id } }
             Task { await reload(channel) }
         }
         .onChange(of:query) { _,_ in limit=100; positions[channel]=nil; pending[channel]=nil }
@@ -378,7 +381,7 @@ struct NewsPage: View {
         catch { if !Task.isCancelled { translationError="翻译服务暂不可用，请稍后重试。" } }
     }
     private func pretranslate() async {
-        let work=Array(items.filter { FinanceTranslation.isEnglish($0.title) && translations[$0.id] == nil }.prefix(30))
+        let work=Array(items(rules:rules).filter { FinanceTranslation.isEnglish($0.title) && translations[$0.id] == nil }.prefix(30))
         await withTaskGroup(of:(String,String?).self) { group in
             var next=0
             func start(_ i:Int) {

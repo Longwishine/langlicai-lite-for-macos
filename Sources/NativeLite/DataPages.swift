@@ -4,8 +4,6 @@ import UniformTypeIdentifiers
 
 enum DataHomeGroup:CaseIterable {
     case shortcuts, realized, quotes, stockPool, appearance, management
-    static let primary:[Self]=[.shortcuts,.realized,.management]
-    static let secondary:[Self]=[.quotes,.stockPool,.appearance]
 }
 
 struct DataPage: View {
@@ -26,18 +24,7 @@ struct DataPage: View {
         } else {
             Text("数据").font(NativeTypography.heading(24)).offset(y:-0.5)
                 .frame(maxWidth:.infinity,minHeight:45,alignment:.leading).padding(.leading,4).padding(.bottom,-4)
-            if wide {
-                HStack(alignment:.top,spacing:14) {
-                    VStack(alignment:.leading,spacing:14) {
-                        ForEach(DataHomeGroup.primary,id:\.self) { group in homeGroup(group) }
-                    }.frame(maxWidth:.infinity,alignment:.topLeading)
-                    VStack(alignment:.leading,spacing:14) {
-                        ForEach(DataHomeGroup.secondary,id:\.self) { group in homeGroup(group) }
-                    }.frame(maxWidth:.infinity,alignment:.topLeading)
-                }
-            } else {
-                ForEach(DataHomeGroup.allCases,id:\.self) { group in homeGroup(group) }
-            }
+            ForEach(DataHomeGroup.allCases,id:\.self) { group in homeGroup(group) }
             VStack(spacing:3) {
                 HStack(spacing:4) {
                     Text("Co-Engineered with OpenAI")
@@ -838,16 +825,9 @@ struct LedgerPage: View {
     @State private var creating=false
     @State private var operation:Entry?
     @State private var operationError:String?
-    @State private var filter="全部"
+    @State private var filter:LedgerFilter = .all
     private var entries:[Entry] {
-        store.data.entries.reversed().filter { e in
-            switch filter {
-            case "买入": return e.kind == .buy
-            case "卖出": return e.kind == .sell
-            case "出入金": return !e.kind.isTrade
-            default: return true
-            }
-        }
+        store.data.entries.reversed().filter { filter.includes($0.kind) }
     }
     var body:some View {
         if back == nil { ScrollView { pageContent } } else { pageContent }
@@ -863,25 +843,19 @@ struct LedgerPage: View {
                     }.buttonStyle(.plain).accessibilityLabel("返回数据")
                 }
                 Text("交易流水 · \(store.data.entries.count) 条").font(.system(size:19.7,weight:.bold))
-                if wide {
-                    Spacer()
-                    Button { if let presentEntry { presentEntry(nil) } else { creating=true } } label: {
-                        Text("新增流水").font(.system(size:13,weight:.semibold))
-                            .padding(.horizontal,14).frame(height:36).dataSurface(radius:12,pill:true)
-                    }.buttonStyle(.plain)
-                }
+                Spacer(minLength:0)
             }.frame(minHeight:45).padding(.bottom,-4)
             HStack(spacing:0) {
-                ForEach(["全部","买入","卖出","出入金"],id:\.self) { item in
+                ForEach(LedgerFilter.allCases,id:\.self) { item in
                     Button { withAnimation(.easeInOut(duration:0.16)) { filter=item } } label: {
-                        Text(item).font(.system(size:12.2,weight:filter==item ? .bold : .regular))
+                        Text(item.rawValue).font(.system(size:12.2,weight:filter==item ? .bold : .regular))
                             .foregroundStyle(filter==item ? Ink.text : Ink.muted)
                             .frame(maxWidth:.infinity,minHeight:35.625)
                             .background(filter==item ? Ink.adaptive(0x42444a,0xffffff) : .clear,in:RoundedRectangle(cornerRadius:10))
                             .overlay {
                                 if filter==item { RoundedRectangle(cornerRadius:10).strokeBorder(Ink.stroke,lineWidth:0.8) }
                             }
-                    }.buttonStyle(.plain)
+                    }.buttonStyle(.plain).accessibilityAddTraits(filter==item ? [.isSelected] : [])
                 }
             }.padding(4).background(Ink.pill,in:RoundedRectangle(cornerRadius:14))
                 .overlay(RoundedRectangle(cornerRadius:14).strokeBorder(Ink.stroke,lineWidth:1))
@@ -972,6 +946,18 @@ struct LedgerPage: View {
         if e.voided { return Ink.pill }
         return e.kind == .buy || e.kind == .deposit
             ? Ink.adaptive(0x1f3a2e,0xe6f4ec) : Ink.adaptive(0x45282a,0xfbe9e8)
+    }
+}
+
+enum LedgerFilter:String,CaseIterable {
+    case all="全部", buy="买入", sell="卖出", cash="出入金"
+    func includes(_ kind:EntryKind) -> Bool {
+        switch self {
+        case .all: return true
+        case .buy: return kind == .buy
+        case .sell: return kind == .sell
+        case .cash: return kind == .deposit || kind == .withdrawal
+        }
     }
 }
 

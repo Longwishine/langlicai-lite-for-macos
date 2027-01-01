@@ -3,10 +3,8 @@ import XCTest
 
 final class MarketLayoutTests:XCTestCase {
     func testWorldMapUsesAvailableDesktopWidth() {
-        XCTAssertEqual(MarketMapLayout.height(width:341,wide:false,split:false),140.625)
-        XCTAssertEqual(MarketMapLayout.height(width:720,wide:true,split:false),196.875)
-        XCTAssertEqual(MarketMapLayout.height(width:1080,wide:true,split:true),360)
-        XCTAssertEqual(MarketMapLayout.height(width:960,wide:true,split:true),360)
+        XCTAssertEqual(MarketMapLayout.height(wide:false),150*0.9375)
+        XCTAssertEqual(MarketMapLayout.height(wide:true),210*0.9375)
     }
     func testMapBreadthOmitsMissingAndNonFiniteChanges() {
         let breadth=MarketMapBreadth(changes:["1.2","-0.3","0","—","nan","inf",""])

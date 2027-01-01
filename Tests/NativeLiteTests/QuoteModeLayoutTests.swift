@@ -16,9 +16,15 @@ final class QuoteModeLayoutTests:XCTestCase {
             ("2026-12-30T15:00:00Z","盘中"),
             ("2026-12-30T22:00:00Z","盘后"),
             ("2026-12-31T07:00:00Z","夜盘"),
+            ("2026-12-30T13:00:00Z","盘前"),
+            ("2027-01-01T17:00:00Z","周末"),
             ("2027-01-02T17:00:00Z","周末")
         ] {
             XCTAssertEqual(QuoteModeLayout.session(try XCTUnwrap(formatter.date(from:date))),label)
         }
+    }
+    func testCompactLayoutUsesPickerWidth() {
+        XCTAssertTrue(QuoteModeLayout.compact(320))
+        XCTAssertFalse(QuoteModeLayout.compact(400))
     }
 }

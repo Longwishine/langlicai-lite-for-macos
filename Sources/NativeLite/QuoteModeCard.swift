@@ -11,9 +11,12 @@ enum QuoteModeLayout {
         return (advanced,available-advanced)
     }
     static func session(_ date:Date) -> String {
+        // Match the Android picker: a multi-day market closure uses the weekend pill.
+        if ExchangeCalendar.weekendWindow(date) != nil { return "周末" }
         let title=TradingSession.resolve(date).title
         return ["盘前","盘中","盘后","夜盘","周末"].contains(title) ? title : "盘中"
     }
+    static func compact(_ width:CGFloat) -> Bool { width < 365*quoteScale }
 }
 
 private enum LEDTitle {
@@ -77,14 +80,22 @@ struct QuoteModePicker:View {
         GeometryReader { geo in
             let widths=QuoteModeLayout.widths(geo.size.width)
             HStack(spacing:10*quoteScale) {
-                QuoteModeCard(pro:true,selected:advanced,reduceMotion:reduceMotion)
-                    .frame(width:widths.advanced)
-                    .onTapGesture { if !advanced { advanced=true; onChange() } }
-                QuoteModeCard(pro:false,selected:!advanced,reduceMotion:reduceMotion)
-                    .frame(width:widths.standard)
-                    .onTapGesture { if advanced { advanced=false; onChange() } }
+                modeButton(pro:true,width:widths.advanced,compact:QuoteModeLayout.compact(geo.size.width))
+                modeButton(pro:false,width:widths.standard,compact:QuoteModeLayout.compact(geo.size.width))
             }
         }.frame(height:153*quoteScale)
+    }
+    private func modeButton(pro:Bool,width:CGFloat,compact:Bool) -> some View {
+        Button {
+            if advanced != pro { advanced=pro; onChange() }
+        } label: {
+            QuoteModeCard(pro:pro,selected:advanced==pro,reduceMotion:reduceMotion,compact:compact)
+                .frame(width:width)
+        }
+        .buttonStyle(.plain)
+        .accessibilityElement(children:.ignore)
+        .accessibilityLabel(pro ? "高级行情，24/7 行情" : "只看盘中，仅常规时段")
+        .accessibilityAddTraits(advanced==pro ? .isSelected : [])
     }
 }
 
@@ -92,6 +103,7 @@ private struct QuoteModeCard:View {
     let pro:Bool
     let selected:Bool
     let reduceMotion:Bool
+    let compact:Bool
     @Environment(\.colorScheme) private var scheme
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.tokenStagePaused) private var paused
@@ -101,7 +113,15 @@ private struct QuoteModeCard:View {
         let next=frame.intersects(CGRect(origin:.zero,size:size))
         if next != visible { visible=next }
     }
-    private var foreground:Color { selected ? .white : Color(white:0.65) }
+    private var foreground:Color {
+        if pro { return selected ? .white : Color(white:0.65) }
+        if scheme == .dark { return Color(white:selected ? 0.95 : 0.68) }
+        return Color(red:selected ? 0.09 : 0.32,green:selected ? 0.10 : 0.35,blue:selected ? 0.13 : 0.40)
+    }
+    private var secondary:Color {
+        if pro || scheme == .dark { return foreground.opacity(selected ? 0.85 : 0.75) }
+        return Color(red:selected ? 0.36 : 0.47,green:selected ? 0.40 : 0.50,blue:selected ? 0.46 : 0.56)
+    }
     private func rgb(_ hex:UInt32) -> Color {
         Color(red:Double((hex>>16)&255)/255,green:Double((hex>>8)&255)/255,blue:Double(hex&255)/255)
     }
@@ -133,8 +153,15 @@ private struct QuoteModeCard:View {
                                     .background(.white.opacity(0.17),in:Capsule())
                                     .overlay(Capsule().strokeBorder(.white.opacity(0.9),lineWidth:1))
                             } else {
-                                Image(systemName:selected ? "checkmark.circle.fill" : "circle")
-                                    .font(.system(size:17*quoteScale,weight:.medium))
+                                if selected {
+                                    Image(systemName:"checkmark").font(.system(size:10*quoteScale,weight:.bold))
+                                        .foregroundStyle(scheme == .dark ? Color(white:0.12) : .white)
+                                        .frame(width:17*quoteScale,height:17*quoteScale)
+                                        .background(foreground,in:Circle())
+                                } else {
+                                    Circle().strokeBorder(pro ? Color.white.opacity(0.32) : secondary.opacity(0.55),lineWidth:1)
+                                        .frame(width:16*quoteScale,height:16*quoteScale)
+                                }
                             }
                         }.frame(height:23*quoteScale)
                         if pro {
@@ -145,11 +172,18 @@ private struct QuoteModeCard:View {
                                 .lineLimit(1).minimumScaleFactor(0.7)
                                 .frame(height:34*quoteScale).padding(.top,11*quoteScale)
                         }
-                        Label(pro ? "24·7 行情" : "仅常规时段",systemImage:pro ? "arrow.triangle.2.circlepath" : "clock")
-                            .font(.system(size:11.5*quoteScale)).lineLimit(1).minimumScaleFactor(0.7)
-                            .foregroundStyle(foreground.opacity(0.85))
+                        HStack(spacing:5*quoteScale) {
+                            if pro {
+                                Image(systemName:"arrow.triangle.2.circlepath")
+                                    .font(.system(size:13*quoteScale))
+                            }
+                            Text(pro ? "24·7 行情" : "仅常规时段")
+                                .lineLimit(1).minimumScaleFactor(0.7)
+                        }
+                            .font(.system(size:11.5*quoteScale))
+                            .foregroundStyle(secondary)
                             .frame(height:19*quoteScale).padding(.top,3*quoteScale)
-                        HStack(spacing:4*quoteScale) {
+                        HStack(spacing:(compact ? 3 : 4)*quoteScale) {
                             if pro {
                                 ForEach(["盘前","盘中","盘后","夜盘","周末"],id:\.self) { name in
                                     pill(name,live:name==activeSession,dot:true)
@@ -157,23 +191,53 @@ private struct QuoteModeCard:View {
                             } else {
                                 pill("常规盘中",live:false,dot:true)
                             }
-                        }.frame(maxWidth:240*quoteScale,alignment:.leading).padding(.top,12*quoteScale)
+                        }.frame(maxWidth:.infinity,alignment:.leading).padding(.top,12*quoteScale)
                     }
                     .foregroundStyle(foreground)
-                    .padding(.horizontal,15*quoteScale).padding(.vertical,14*quoteScale)
+                    .padding(.horizontal,(compact ? 11 : 15)*quoteScale).padding(.vertical,14*quoteScale)
                 }
             }
                 .clipShape(RoundedRectangle(cornerRadius:20*quoteScale))
-                .overlay(RoundedRectangle(cornerRadius:20*quoteScale)
-                    .strokeBorder(pro ? Color.white.opacity(selected ? 0.52 : 0.19) : Color.gray.opacity(selected ? 0.6 : 0.22),
-                                  lineWidth:pro && selected ? 1.25 : 1))
+                .overlay {
+                    let shape=RoundedRectangle(cornerRadius:20*quoteScale)
+                    if pro {
+                        shape.strokeBorder(
+                            LinearGradient(stops: selected ? [
+                                .init(color:.white.opacity(0.35),location:0),
+                                .init(color:.white.opacity(0.72),location:0.45),
+                                .init(color:.white.opacity(0.21),location:0.72),
+                                .init(color:.white.opacity(0.53),location:1)
+                            ] : [
+                                .init(color:.white.opacity(0.19),location:0),
+                                .init(color:.white.opacity(0.32),location:0.5),
+                                .init(color:.white.opacity(0.14),location:1)
+                            ],startPoint:.topLeading,endPoint:.bottomTrailing),
+                            lineWidth:(selected ? 1.25 : 1)*quoteScale)
+                        if selected { bezelFlares }
+                    } else {
+                        shape.strokeBorder(Color.gray.opacity(selected ? 0.6 : 0.22),lineWidth:1)
+                    }
+                }
             .onAppear { updateVisibility(geo.frame(in:.global)) }
             .onChange(of:geo.frame(in:.global)) { _,frame in updateVisibility(frame) }
         }
         .contentShape(RoundedRectangle(cornerRadius:20*quoteScale))
-        .accessibilityElement(children:.ignore)
-        .accessibilityLabel(pro ? "高级行情，24/7 行情" : "只看盘中，仅常规时段")
-        .accessibilityAddTraits(selected ? [.isButton,.isSelected] : .isButton)
+    }
+    private var bezelFlares:some View {
+        Canvas { ctx,size in
+            let w=size.width,h=size.height
+            for (start,end,alpha) in [
+                (CGPoint(x:w*0.24,y:0.8),CGPoint(x:w*0.76,y:0.8),0.85),
+                (CGPoint(x:w*0.28,y:h-0.8),CGPoint(x:w*0.72,y:h-0.8),0.66),
+                (CGPoint(x:w-0.8,y:h*0.18),CGPoint(x:w-0.8,y:h*0.82),0.72)
+            ] {
+                var path=Path()
+                path.move(to:start); path.addLine(to:end)
+                ctx.stroke(path,with:.linearGradient(Gradient(colors:[.clear,.white.opacity(alpha),.clear]),
+                                                     startPoint:start,endPoint:end),
+                           style:StrokeStyle(lineWidth:1.6*quoteScale,lineCap:.round))
+            }
+        }.allowsHitTesting(false)
     }
     private func pill(_ title:String,live:Bool,dot:Bool) -> some View {
         HStack(spacing:2*quoteScale) {
@@ -187,19 +251,28 @@ private struct QuoteModeCard:View {
         .padding(.horizontal,pro ? 2 : 7)
         .frame(maxWidth:pro ? .infinity : nil)
         .frame(height:23*quoteScale)
-        .foregroundStyle(live ? Color(red:0.65,green:0.95,blue:0.76) : foreground.opacity(0.85))
+        .foregroundStyle(live ? Color(red:0.65,green:0.95,blue:0.76) : secondary)
         .background(live ? Color.green.opacity(0.10) : Color.black.opacity(pro ? 0.20 : 0.05),in:Capsule())
-        .overlay(Capsule().strokeBorder(live ? Color.green.opacity(0.7) : Color.white.opacity(0.22),lineWidth:0.7))
+        .overlay(Capsule().strokeBorder(live ? Color.green.opacity(0.7) :
+            (pro || scheme == .dark ? Color.white.opacity(0.22) : Color.black.opacity(0.13)),lineWidth:0.7))
     }
     private func drawBackground(_ ctx:inout GraphicsContext,size:CGSize,phase:Double) {
         let w=size.width,h=size.height
         let rect=CGRect(origin:.zero,size:size)
         let colors:[Color]
-        if pro && selected { colors=[rgb(0x0b0c10),rgb(0x14161c),rgb(0x1a1d24),rgb(0x0c0d11)] }
-        else if pro { colors=[rgb(0x15171b),rgb(0x1c1f25),rgb(0x14161a)] }
+        if pro && selected {
+            ctx.fill(Path(rect),with:.linearGradient(Gradient(stops:[
+                .init(color:rgb(0x0b0c10),location:0), .init(color:rgb(0x14161c),location:0.38),
+                .init(color:rgb(0x1a1d24),location:0.72), .init(color:rgb(0x0c0d11),location:1)
+            ]),startPoint:.zero,endPoint:CGPoint(x:w,y:h*0.85)))
+            colors=[]
+        }
+        else if pro { colors=scheme == .dark ? [rgb(0x15171b),rgb(0x1c1f25),rgb(0x14161a)] : [rgb(0x262a32),rgb(0x323741),rgb(0x22262e)] }
         else if scheme == .dark { colors=selected ? [rgb(0x24272e),rgb(0x2e323b)] : [rgb(0x1a1c20),rgb(0x202329)] }
         else { colors=selected ? [.white,rgb(0xf5f7fb)] : [rgb(0xf4f6f9),rgb(0xeceff4)] }
-        ctx.fill(Path(rect),with:.linearGradient(Gradient(colors:colors),startPoint:.zero,endPoint:CGPoint(x:w,y:h*0.85)))
+        if !colors.isEmpty {
+            ctx.fill(Path(rect),with:.linearGradient(Gradient(colors:colors),startPoint:.zero,endPoint:CGPoint(x:w,y:h*0.85)))
+        }
         guard pro else { return }
         ctx.fill(Path(rect),with:.radialGradient(Gradient(colors:[.white.opacity(selected ? 0.22 : 0.08),.white.opacity(0.03),.clear]),
                                                center:CGPoint(x:w*0.78,y:h*0.28),startRadius:0,endRadius:max(w,h)*0.68))

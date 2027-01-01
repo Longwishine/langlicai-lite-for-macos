@@ -1,8 +1,7 @@
 import SwiftUI
 
 enum MarketMapLayout {
-    static func height(width:CGFloat,wide:Bool,split:Bool) -> CGFloat {
-        if split { return min(360,max(240,width*0.4)) }
+    static func height(wide:Bool) -> CGFloat {
         return wide ? 196.875 : 140.625
     }
 }
@@ -17,13 +16,11 @@ struct MarketPage: View {
     @State private var selectedIndex: MarketIndex?
     @State private var weatherScope: String?
     @AppStorage("marketWeatherSelection") private var marketWeatherSelection = "s_usINX|s_usIXIC|s_usDJI"
-    @State private var measuredWidth:CGFloat=0
     private let regions = ["全部","美洲","欧洲","亚洲","其他","表现"]
     private let keys = ["美洲":"america","欧洲":"europe","亚洲":"asia","其他":"other"]
     private func fresh(_ i:MarketIndex,at date:Date) -> Bool {
         (i.fetchedAt ?? store.indicesFetched).map { (0...120).contains(date.timeIntervalSince($0)) } ?? false
     }
-    private var split:Bool { LiteContentLayout.isSplit(measuredWidth) }
     private func visible(at date:Date) -> [MarketIndex] {
         store.indices.filter {
             (keys[region] == nil || keys[region] == $0.region) &&
@@ -43,17 +40,9 @@ struct MarketPage: View {
             Spacer()
             MarketModePicker(liveOnly:$liveOnly)
         }
-        if split {
-            HStack(alignment:.top,spacing:12) {
-                weatherCards(local:localWeather,global:globalWeather,selectedCount:selection.count)
-                    .frame(width:(measuredWidth-12)*0.61)
-                TradingClock().frame(maxWidth:.infinity)
-            }
-        } else {
-            weatherCards(local:localWeather,global:globalWeather,selectedCount:selection.count)
-                .padding(.top,1).padding(.bottom,-4.5)
-            TradingClock().padding(.bottom,-1)
-        }
+        weatherCards(local:localWeather,global:globalWeather,selectedCount:selection.count)
+            .padding(.top,1).padding(.bottom,-4.5)
+        TradingClock().padding(.bottom,-1)
         HStack(spacing:5.625) {
             ForEach(regions,id:\.self) { r in
                 Button { region=r } label: {
@@ -77,7 +66,7 @@ struct MarketPage: View {
         }.padding(.trailing,5.625).padding(.bottom,1)
         if !visible.isEmpty {
             VStack(spacing:0) {
-                InteractiveWorldMap(indices:visible,height:MarketMapLayout.height(width:measuredWidth,wide:wide,split:split))
+                InteractiveWorldMap(indices:visible,height:MarketMapLayout.height(wide:wide))
                 if breadth.total>0 {
                     HStack {
                         Text("上涨  \(breadth.up)").foregroundStyle(Ink.up); Spacer()
@@ -89,7 +78,7 @@ struct MarketPage: View {
                 }
             }.padding(.bottom,14).surface().clipShape(RoundedRectangle(cornerRadius:20))
         }
-        MarketIndexPanel(items:visible,grouped:region == "全部",wide:wide,split:split,fetched:store.indicesFetched,
+        MarketIndexPanel(items:visible,grouped:region == "全部",wide:wide,fetched:store.indicesFetched,
                          freshnessMinute:Int(date.timeIntervalSince1970/60),
                          byPerformance:region == "表现",scope:region,liveOnly:liveOnly,allIndices:store.indices) { selectedIndex=$0 }
             .equatable()
@@ -112,13 +101,6 @@ struct MarketPage: View {
                     samples:items.compactMap {Double($0.change).map {($0,1.0)}},holdings:false,
                     indices:local ? store.indices : [],marketSelection:local)
             }
-        }
-        .background {
-            GeometryReader { geometry in
-                Color.clear
-                    .onAppear { measuredWidth=geometry.size.width }
-                    .onChange(of:geometry.size.width) { _,width in measuredWidth=width }
-            }.allowsHitTesting(false)
         }
     }
     private func weatherCards(local:[MarketIndex],global:[MarketIndex],selectedCount:Int) -> some View {

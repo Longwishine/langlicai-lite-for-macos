@@ -88,24 +88,17 @@ struct SegmentBar<T:Hashable>: View {
 final class BadgeCache {
     static let shared = BadgeCache()
     private let cache = NSCache<NSString,NSImage>()
-    private let files: Set<String>
-    private init() {
-        let dir = NativeResources.bundle.resourceURL!.appendingPathComponent("Badges")
-        files = Set((try? FileManager.default.contentsOfDirectory(atPath:dir.path)) ?? [])
-        cache.countLimit = 350
-    }
+    private init() { cache.countLimit = 350 }
+
     func image(_ symbol: String) -> NSImage? {
-        let key = symbol.lowercased().replacingOccurrences(of:".",with:"_").replacingOccurrences(of:"-",with:"_")
-        if let cached = cache.object(forKey:key as NSString) { return cached }
-        for prefix in ["badge_","stock_","share_","tv_"] {
-            let file = prefix + key + ".png"
-            if files.contains(file), let image = NSImage(contentsOf:NativeResources.bundle.resourceURL!.appendingPathComponent("Badges").appendingPathComponent(file)) {
-                cache.setObject(image,forKey:key as NSString); return image
-            }
-        }
-        return nil
+        let key = BadgeCatalog.resourceKey(symbol) as NSString
+        if let cached = cache.object(forKey:key) { return cached }
+        guard let url=BadgeCatalog.bundled.url(for:symbol), let image=NSImage(contentsOf:url) else { return nil }
+        cache.setObject(image,forKey:key)
+        return image
     }
 }
+
 struct StockBadge: View {
     let symbol: String
     var size: CGFloat = 44
