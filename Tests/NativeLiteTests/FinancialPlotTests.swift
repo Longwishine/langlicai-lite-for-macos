@@ -18,8 +18,8 @@ final class FinancialPlotTests:XCTestCase {
         let rows=[stamp(2,9),stamp(2,10),stamp(3,9),stamp(3,10)].map {bar($0,100,101)}
         let plot=FinancialPlot(bars:rows,range:.fiveDays,markets:[.usd],stock:true,indexZone:zone)
         XCTAssertEqual(plot.fraction(0),0,accuracy:0.000001)
-        XCTAssertEqual(plot.fraction(1),60.0/612,accuracy:0.000001)
-        XCTAssertEqual(plot.fraction(2),552.0/612,accuracy:0.000001)
+        XCTAssertEqual(plot.fraction(1),60.0/132,accuracy:0.000001)
+        XCTAssertEqual(plot.fraction(2),72.0/132,accuracy:0.000001)
         XCTAssertEqual(plot.fraction(3),1,accuracy:0.000001)
         XCTAssertTrue(plot.startsSegment(2))
         XCTAssertNil(IndexSeries.displayZone("s_usINX"))

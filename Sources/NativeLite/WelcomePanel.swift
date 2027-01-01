@@ -21,6 +21,8 @@ struct WelcomePanel:View {
         let chart:Bool
     }
     private let releases:[(String,[Highlight])]=[
+        ("0.10.124",[
+            .init(title:"全球指数分时轴",detail:"按实际当地交易分钟跨度分配多日分时间距。",chart:true)]),
         ("0.10.123",[
             .init(title:"指数分时参考线",detail:"指数详情使用行情源昨收价绘制参考线，K 线标题显示来源和收盘价。",chart:true)]),
         ("0.10.122",[

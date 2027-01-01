@@ -250,7 +250,17 @@ struct FinancialPlot {
             var positions=[Double](repeating:0,count:values.count)
             if stock {
                 let market=Self.primaryMarket(markets)
-                let stride:Double=indexZone != nil ? 540 : market == .usd ? 390 : market == .hkd ? 330 : 240
+                // Global index sessions use the observed local-minute span.
+                // Exchange stocks use their regular session length.
+                let stride:Double
+                if let indexZone {
+                    if indexZone.identifier.contains("/") {
+                        let minutes=values.map {
+                            c.component(.hour,from:$0.date)*60+c.component(.minute,from:$0.date)
+                        }
+                        stride=Double((minutes.max() ?? 0)-(minutes.min() ?? 0))
+                    } else { stride=540 }
+                } else { stride=market == .usd ? 390 : market == .hkd ? 330 : 240 }
                 var offset=0.0
                 for i in values.indices {
                     if i>0 && !c.isDate(values[i-1].date,inSameDayAs:values[i].date) { offset+=stride+12 }
