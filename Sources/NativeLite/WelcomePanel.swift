@@ -21,6 +21,8 @@ struct WelcomePanel:View {
         let chart:Bool
     }
     private let releases:[(String,[Highlight])]=[
+        ("0.10.141",[
+            .init(title:"持仓热力图面积",detail:"按当前选用的现货价格分配面积，周末永续标记价仅用于涨跌着色。",chart:false)]),
         ("0.10.140",[
             .init(title:"热力图宽屏筛选",detail:"范围、周期和报价时段按比例铺满筛选栏，智能时段显示当前市场图标。",chart:false)]),
         ("0.10.139",[

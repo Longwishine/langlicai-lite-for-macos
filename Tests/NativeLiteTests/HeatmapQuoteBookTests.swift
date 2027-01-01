@@ -2,6 +2,19 @@ import XCTest
 @testable import NativeLite
 
 final class HeatmapQuoteBookTests:XCTestCase {
+    func testHoldingAreaUsesSelectedSpotAndExcludesWeekendPerpetualMark() {
+        let time=date(6,1,17,0)
+        let regular=quote(time,100), portfolio=quote(time,99)
+        var mark=quote(time,110)
+        mark.vendor="TradingView"
+        XCTAssertEqual(HeatmapHoldingWeight.unitPrice(display:mark,regular:regular,portfolio:portfolio,
+            average:80,realWeekend:false),110)
+        mark.vendor="Trade.xyz 标记价"
+        XCTAssertEqual(HeatmapHoldingWeight.unitPrice(display:mark,regular:regular,portfolio:portfolio,
+            average:80,realWeekend:true),100)
+        XCTAssertEqual(HeatmapHoldingWeight.unitPrice(display:nil,regular:nil,portfolio:portfolio,
+            average:80,realWeekend:true),99)
+    }
     @MainActor func testRegularCacheSurvivesSameScopeAndIsolatesPreview() async {
         let book=HeatmapQuoteBook()
         let now=date(6,1,16,1)

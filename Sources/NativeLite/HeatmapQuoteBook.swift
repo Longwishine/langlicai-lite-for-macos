@@ -22,6 +22,19 @@ enum HeatmapQuoteValidity {
     }
 }
 
+/// Match Android's holding-area rule. Weekend perpetual marks can color
+/// tiles, but the real-weekend area uses the last spot price.
+enum HeatmapHoldingWeight {
+    static func unitPrice(display:Quote?,regular:Quote?,portfolio:Quote?,average:Decimal,realWeekend:Bool) -> Decimal {
+        let selected=display.flatMap { quote -> Quote? in
+            if realWeekend && quote.vendor?.hasSuffix("标记价")==true { return nil }
+            return quote
+        }
+        return [selected?.price,regular?.price,portfolio?.price,average]
+            .compactMap {$0}.first { !$0.isNaN && $0>0 } ?? 0
+    }
+}
+
 /// One clock evaluation is shared across a batch. Exchange-calendar work is
 /// cached by source minute instead of repeated for every ticker.
 private final class HeatmapSelectionClock {

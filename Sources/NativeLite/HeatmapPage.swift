@@ -377,12 +377,13 @@ struct HeatmapPage: View {
         // Keep tile geometry stable while the new mode is loading.
         let regular=book.regularQuotes
         let display=book.quotes
+        let realWeekend=scope=="持仓" && WeekendMarket.isRealWeekend(Date())
         let weights=Dictionary(catalog.map { stock -> (String,Double) in
             if scope=="持仓", let position=positions[stock.id] {
                 // The layout can use the last known portfolio price while
                 // colors wait for the new mode. Cost is a layout fallback only.
-                let unit=regular[stock.id]?.price ?? store.data.quotes[stock.id]?.price ??
-                    display[stock.id]?.price ?? position.average
+                let unit=HeatmapHoldingWeight.unitPrice(display:display[stock.id],regular:regular[stock.id],
+                    portfolio:store.data.quotes[stock.id],average:position.average,realWeekend:realWeekend)
                 let amount=position.shares*unit
                 let usd:Decimal?
                 if position.currency == .usd { usd=amount }
