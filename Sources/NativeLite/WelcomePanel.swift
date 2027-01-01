@@ -21,6 +21,8 @@ struct WelcomePanel:View {
         let chart:Bool
     }
     private let releases:[(String,[Highlight])]=[
+        ("0.10.136",[
+            .init(title:"热力图返回体验",detail:"切换标签后保留已获取的行情快照，返回时校验时段并继续刷新。",chart:false)]),
         ("0.10.135",[
             .init(title:"导航重复点按",detail:"恢复市场消息标签的重复点按操作。",chart:false)]),
         ("0.10.134",[

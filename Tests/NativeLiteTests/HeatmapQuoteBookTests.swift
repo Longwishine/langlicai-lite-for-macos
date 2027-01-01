@@ -2,6 +2,26 @@ import XCTest
 @testable import NativeLite
 
 final class HeatmapQuoteBookTests:XCTestCase {
+    @MainActor func testRegularCacheSurvivesSameScopeAndIsolatesPreview() async {
+        let book=HeatmapQuoteBook()
+        let now=date(6,1,16,1)
+        book.prepareRegularCache(scope:"美股",preview:false)
+        book.beginDisplayMode("美股|1D|regular|live",smart:false)
+        book.applyRegular(["AAPL":quote(date(6,1,16,0))],now:now)
+        book.cachedRegularAt=now
+        XCTAssertFalse(book.quotes.isEmpty)
+        book.prepareRegularCache(scope:"美股",preview:false)
+        XCTAssertFalse(book.beginDisplayMode("美股|1D|regular|live",smart:false))
+        XCTAssertEqual(book.cachedRegularAt,now)
+        XCTAssertNotNil(book.quotes["AAPL"])
+        book.beginDisplayMode("美股|1D|regular|preview",smart:false,preview:true)
+        book.prepareRegularCache(scope:"美股",preview:true)
+        XCTAssertTrue(book.regularQuotes.isEmpty)
+        XCTAssertNil(book.cachedRegularAt)
+        XCTAssertTrue(book.quotes.isEmpty)
+        book.prepareRegularCache(scope:"沪深",preview:true)
+        XCTAssertEqual(book.cachedRegularScope,"沪深")
+    }
     private func date(_ month:Int,_ day:Int,_ hour:Int,_ minute:Int,_ second:Int=0) -> Date {
         ExchangeCalendar.calendar(.usd).date(from:DateComponents(year:2026,month:month,day:day,
             hour:hour,minute:minute,second:second))!

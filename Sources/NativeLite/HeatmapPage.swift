@@ -256,6 +256,7 @@ enum HeatmapHistory {
 struct HeatmapPage: View {
     @EnvironmentObject var store: PortfolioStore
     @Environment(\.colorScheme) private var scheme
+    @ObservedObject var book:HeatmapQuoteBook
     @Binding var full: Bool
     var availableHeight: CGFloat
     var availableWidth: CGFloat
@@ -271,7 +272,6 @@ struct HeatmapPage: View {
     @AppStorage("mapHighlight") private var highlight=false
     @AppStorage("mapSmart") private var smart=false
     @State private var route:[String]=[]
-    @StateObject private var book=HeatmapQuoteBook()
     private var quotes:[String:Quote] {
         get { book.quotes }
         nonmutating set { book.quotes=newValue }
@@ -292,8 +292,14 @@ struct HeatmapPage: View {
         get { book.regularQuotes }
         nonmutating set { book.regularQuotes=newValue }
     }
-    @State private var regularScope=""
-    @State private var regularAt:Date?
+    private var regularScope:String {
+        get { book.cachedRegularScope }
+        nonmutating set { book.cachedRegularScope=newValue }
+    }
+    private var regularAt:Date? {
+        get { book.cachedRegularAt }
+        nonmutating set { book.cachedRegularAt=newValue }
+    }
     @State private var smartTask:Task<Void,Never>?
     @State private var smartGeneration=UUID()
     @State private var smartKey=""
@@ -580,6 +586,8 @@ struct HeatmapPage: View {
             .onChange(of:portfolioQuoteIdentities) { _,_ in syncBook() }
             .onChange(of:displayModeKey,initial:true) { _,_ in prepareDisplayMode() }
             .onDisappear {
+                // Invalidate coalesced deliveries before another view uses the book.
+                generation=UUID()
                 smartTask?.cancel(); smartTask=nil; smartGeneration=UUID(); smartKey=""; smartAt=nil
                 smartBatchTask?.cancel(); smartBatchTask=nil; smartBatchAt=nil
                 historyTask?.cancel(); historyTask=nil; historyGeneration=UUID(); historyAt=nil
@@ -949,6 +957,9 @@ struct HeatmapPage: View {
     }
     func reload(force:Bool=false) async {
         prepareDisplayMode()
+        book.prepareRegularCache(scope:scope,preview:store.preview)
+        // Recheck session expiry immediately when returning to the tab.
+        book.refresh()
         let run=UUID(), key=requestKey
         generation=run
         if smartKey != key {
@@ -957,9 +968,12 @@ struct HeatmapPage: View {
             historyTask?.cancel(); historyTask=nil; historyGeneration=UUID(); historyAt=nil; returns=[:]
             if !(supportsSmart && smart) { book.smartQuotes=[:] }
         }
+        if lastRequest.isEmpty && regularScope == scope {
+            lastRequest=scope
+        }
         if lastRequest != scope {
-            regularQuotes=[:]; book.smartQuotes=[:]; returns=[:]
-            regularAt=nil; regularScope=""; lastRequest=scope; failedBatches=0
+            book.smartQuotes=[:]; returns=[:]
+            lastRequest=scope; failedBatches=0
         }
         syncBook()
         loading=true
@@ -997,7 +1011,7 @@ struct HeatmapPage: View {
             failedBatches=report.failedBatches
             store.report("map",count:report.received,expected:symbols.count,
                          failed:report.failedBatches>0 && report.received==0)
-            regularAt=Date()
+            regularAt=report.received>0 ? Date() : nil
             if report.failedBatches>0 || report.received==0 {
                 status=book.quotes.isEmpty ? "行情暂不可用" : "部分行情未返回 · \(coloredCount(symbols))/\(symbols.count)"
             } else if supportsSmart && smart {

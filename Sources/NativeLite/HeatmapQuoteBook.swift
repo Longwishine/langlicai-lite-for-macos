@@ -94,6 +94,18 @@ private final class HeatmapSelectionClock {
     private var displayMode:String?
     private var readySymbols:Set<String>?
     private var previewMode=false
+    // Cache metadata is not published. It survives a tab change without
+    // invalidating the rest of the application.
+    var cachedRegularScope=""
+    var cachedRegularAt:Date?
+    private var cachedRegularPreview=false
+    func prepareRegularCache(scope:String,preview:Bool) {
+        guard cachedRegularScope != scope || cachedRegularPreview != preview else { return }
+        cachedRegularScope=scope
+        cachedRegularAt=nil
+        cachedRegularPreview=preview
+        regularQuotes=[:]
+    }
     private func notify() { objectWillChange.send() }
     /// Clear colors immediately while retaining regular fundamentals for layout
     /// and as the reference for extended quotes. Only new responses can color

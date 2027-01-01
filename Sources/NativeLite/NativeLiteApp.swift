@@ -106,6 +106,9 @@ struct LiteRoot: View {
     @State private var dataSection = "数据"
     @State private var heatmapFull = false
     @StateObject private var portfolioTrendPresentation = PortfolioTrendPresentation()
+    // Retain the quote book without observing it at the root. The heatmap
+    // subscribes only while visible and cancels its work when it disappears.
+    @State private var heatmapBook=HeatmapQuoteBook()
     @State private var updateNotice:NativeVersion?
     @State private var lastNewsRetap:Date = .distantPast
     @State private var newsReset=0
@@ -125,7 +128,7 @@ struct LiteRoot: View {
                         .frame(maxWidth:720).padding(.horizontal,11).padding(.top,14)
                         .frame(maxWidth:.infinity,maxHeight:.infinity,alignment:.top)
                 } else if page == .heatmap {
-                    HeatmapPage(full:$heatmapFull,availableHeight:geo.size.height,availableWidth:geo.size.width,
+                    HeatmapPage(book:heatmapBook,full:$heatmapFull,availableHeight:geo.size.height,availableWidth:geo.size.width,
                         open:{ sheet = .symbol($0) },openStock:{ sheet = .heatmapStock($0,$1) },
                         interactionsBlocked:isPanel || sheet != nil || showWelcome || store.error != nil || updateNotice != nil)
                         .frame(maxWidth:heatmapFull ? .infinity : 1080,maxHeight:.infinity,alignment:.topLeading)
