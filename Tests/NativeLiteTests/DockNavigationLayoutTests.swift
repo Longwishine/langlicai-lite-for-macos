@@ -1,5 +1,6 @@
 import XCTest
 import AppKit
+import QuartzCore
 @testable import NativeLite
 
 final class DockNavigationLayoutTests:XCTestCase {
@@ -55,6 +56,27 @@ final class DockNavigationLayoutTests:XCTestCase {
             glass.finish(page:3)
             print("Dock retained layer tracking: 10000 updates in \(elapsed) seconds")
             XCTAssertTrue(elapsed.isFinite)
+        }
+    }
+    func testInteractionLightIsRetainedAndRespectsAccessibility() async {
+        await MainActor.run {
+            let glass=DockGlassView(frame:NSRect(x:0,y:0,width:400,height:58))
+            glass.configure(page:0,dark:true,transparent:false,reduced:false,resizing:false)
+            glass.layout()
+            let light=glass.glint
+            XCTAssertEqual(light.type,.radial)
+            glass.beginPress(at:CGPoint(x:35,y:29))
+            XCTAssertEqual(light.opacity,1)
+            glass.track(x:110,velocity:400,point:CGPoint(x:110,y:34))
+            XCTAssertTrue(light === glass.glint)
+            glass.finish(page:1)
+            XCTAssertEqual(light.opacity,0)
+            glass.configure(page:1,dark:true,transparent:false,reduced:true,resizing:false)
+            glass.beginPress(at:CGPoint(x:110,y:29))
+            XCTAssertEqual(light.opacity,0)
+            glass.configure(page:1,dark:true,transparent:true,reduced:false,resizing:false)
+            glass.beginPress(at:CGPoint(x:110,y:29))
+            XCTAssertEqual(light.opacity,0)
         }
     }
 }

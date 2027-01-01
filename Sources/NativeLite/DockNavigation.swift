@@ -30,6 +30,7 @@ final class DockGlassView:NSView {
     private let lens=CALayer()
     private let sheen=CAGradientLayer()
     private let rim=CAGradientLayer()
+    let glint=CAGradientLayer()
     private let rimMask=CAShapeLayer()
     private var selected=0
     private var count=LitePage.allCases.count
@@ -79,6 +80,17 @@ final class DockGlassView:NSView {
         rimMask.strokeColor=NSColor.white.cgColor
         rimMask.lineWidth=1
         rim.mask=rimMask
+        // The interaction highlight is a retained radial gradient. Moving its
+        // origin never creates another backdrop or requests a new blur pass.
+        glint.type = .radial
+        glint.cornerRadius=25
+        glint.masksToBounds=true
+        glint.colors=[NSColor(white:1,alpha:0.48).cgColor,
+                      NSColor(white:1,alpha:0.12).cgColor,
+                      NSColor(white:1,alpha:0).cgColor]
+        glint.locations=[0,0.42,1]
+        glint.opacity=0
+        lens.addSublayer(glint)
     }
     required init?(coder:NSCoder) { fatalError() }
     override func hitTest(_ point:NSPoint) -> NSView? { nil }
@@ -92,6 +104,13 @@ final class DockGlassView:NSView {
         self.reduced=reduced
         self.resizing=resizing
         configured=true
+        if reduced || transparent || resizing {
+            glint.removeAnimation(forKey:"interactionFade")
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            glint.opacity=0
+            CATransaction.commit()
+        }
         if paletteChanged {
             CATransaction.begin()
             CATransaction.setDisableActions(true)
@@ -156,6 +175,7 @@ final class DockGlassView:NSView {
             lens.bounds=CGRect(origin:.zero,size:size)
             sheen.frame=lens.bounds
             rim.frame=lens.bounds
+            glint.frame=lens.bounds
             rimMask.frame=lens.bounds
             rimMask.path=CGPath(roundedRect:lens.bounds.insetBy(dx:0.5,dy:0.5),cornerWidth:24.5,cornerHeight:24.5,transform:nil)
         }
@@ -180,15 +200,41 @@ final class DockGlassView:NSView {
         squash.duration=squash.settlingDuration
         lens.add(squash,forKey:"transform")
     }
-    func track(x:CGFloat,velocity:CGFloat) {
+    private func light(at point:CGPoint,visible:Bool,animated:Bool) {
+        let bounds=lens.bounds
+        guard bounds.width > 0, bounds.height > 0 else { return }
+        let x=min(1,max(0,(point.x-lens.position.x)/bounds.width+0.5))
+        let y=min(1,max(0,(point.y-lens.position.y)/bounds.height+0.5))
+        let previous=animated ? (glint.presentation()?.opacity ?? glint.opacity) : glint.opacity
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        glint.startPoint=CGPoint(x:x,y:y)
+        glint.endPoint=CGPoint(x:x+0.65,y:y+0.95)
+        glint.opacity=visible && !reduced && !transparent && !resizing ? 1 : 0
+        CATransaction.commit()
+        if animated && !reduced && !transparent {
+            let fade=CABasicAnimation(keyPath:"opacity")
+            fade.fromValue=previous
+            fade.toValue=glint.opacity
+            fade.duration=visible ? 0.12 : 0.24
+            fade.timingFunction=CAMediaTimingFunction(name:.easeOut)
+            glint.add(fade,forKey:"interactionFade")
+        } else {
+            glint.removeAnimation(forKey:"interactionFade")
+        }
+    }
+    func track(x:CGFloat,velocity:CGFloat,point:CGPoint?=nil) {
         let clamped=DockNavigationLayout.clampedX(x,width:bounds.width,count:count)
         trackingX=clamped
         place(x:clamped,pressed:true,velocity:velocity,animated:false)
+        if let point { light(at:point,visible:true,animated:false) }
     }
-    func beginPress() {
+    func beginPress(at point:CGPoint) {
         place(x:targetX,pressed:true,velocity:0,animated:!reduced)
+        light(at:point,visible:true,animated:true)
     }
     func finish(page:Int) {
+        light(at:CGPoint(x:lens.position.x,y:lens.position.y),visible:false,animated:true)
         trackingX=nil
         selected=page
         place(x:targetX,pressed:false,velocity:0,animated:!reduced)
@@ -253,7 +299,7 @@ private struct DockPointerCapture:NSViewRepresentable {
             let p=convert(event.locationInWindow,from:nil)
             down=p; last=p; lastTime=event.timestamp
             dragging=false
-            glass?.beginPress()
+            glass?.beginPress(at:p)
         }
         override func mouseDragged(with event:NSEvent) {
             guard down != nil else { return }
@@ -265,7 +311,7 @@ private struct DockPointerCapture:NSViewRepresentable {
             let dt=max(0.001,event.timestamp-lastTime)
             let velocity=(p.x-(last?.x ?? p.x))/CGFloat(dt)
             last=p; lastTime=event.timestamp
-            glass?.track(x:p.x,velocity:velocity)
+            glass?.track(x:p.x,velocity:velocity,point:p)
             let index=DockNavigationLayout.index(at:p.x,width:bounds.width,count:count)
             if hovered != index {
                 hovered=index
