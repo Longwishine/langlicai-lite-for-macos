@@ -21,6 +21,8 @@ struct WelcomePanel:View {
         let chart:Bool
     }
     private let releases:[(String,[Highlight])]=[
+        ("0.10.107",[
+            .init(title:"原生圆角应用图标",detail:"打包采用项目图标包中的 macOS 深色圆角多尺寸图标。",chart:false)]),
         ("0.10.106",[
             .init(title:"分时缩放性能",detail:"缓存紧凑图价格范围和指数归一化数据，缩放时减少重复扫描。",chart:true)]),
         ("0.10.105",[

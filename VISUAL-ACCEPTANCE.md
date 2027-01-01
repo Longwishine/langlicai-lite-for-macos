@@ -315,3 +315,7 @@ KOTLINC=/path/to/kotlinc KOTLIN_STDLIB=/path/to/kotlin-stdlib.jar \
 ## 0.10.106 分时缩放
 
 紧凑图在行情变化时计算价格范围，指数图同时缓存归一化坐标。窗口缩放时复用这些数据，避免逐帧扫描全部价格。
+
+## 0.10.107 原生圆角应用图标
+
+采用 Android 项目内 `docs/design/langlicai-icon-pack-v1.zip` 的 `macos/AppIcon-Dark.icns`，保留 Apple 824/1024 圆角留白及各尺寸图稿。打包直接复制 `.icns` 并校验字节一致。原始图标包 SHA-256 为 `43be3c17e8ca370277e17d3938c20c82e0b18a415e80af339ab259c996dc2d9c`。
