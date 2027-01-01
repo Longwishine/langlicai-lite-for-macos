@@ -2,12 +2,11 @@ import SwiftUI
 
 enum HeatmapHoldingReturnCaption {
     static func text(opened:Date?,quoted:Date,phase:String,timeZone:TimeZone = .current) -> String {
-        let formatter=DateFormatter()
-        formatter.locale=Locale(identifier:"en_US_POSIX")
-        formatter.timeZone=timeZone
-        formatter.dateFormat="MM-dd HH:mm"
-        let end=formatter.string(from:quoted)
-        let start=opened.flatMap { $0<=quoted ? formatter.string(from:$0) : nil }
+        func label(_ date:Date) -> String {
+            FinancialDateLabels.shared.string(date,zone:timeZone,pattern:"MM-dd HH:mm")
+        }
+        let end=label(quoted)
+        let start=opened.flatMap { $0<=quoted ? label($0) : nil }
         return ["开仓至今","相对持仓成本",phase,(start.map {$0+" 至 "} ?? "")+end]
             .filter {!$0.isEmpty}.joined(separator:" · ")
     }
@@ -147,36 +146,32 @@ struct HeatmapStockDetail:View {
         guard let delta=priceChange, let base=current?.previousClose, base>0 else { return nil }
         return NSDecimalNumber(decimal:delta/base*100).doubleValue
     }
-    private var stampText:String? {
+    private func stampText(now:Date) -> String? {
         guard let q=current else { return nil }
         let sources=Set(["TradingView","BOATS","百度股市通","腾讯自选股","东方财富快照","Trade.xyz 标记价","Binance TradFi 标记价","Polymarket 标记价"])
         let source=q.vendor.flatMap { sources.contains($0) ? $0 : nil } ?? "腾讯行情"
         guard q.sourceTime > .distantPast.addingTimeInterval(86400) else { return source }
-        let f=DateFormatter()
-        f.locale=Locale(identifier:"en_US_POSIX"); f.dateFormat="MM-dd HH:mm"
         let labels:[ExchangeCalendar.Phase:String]=[.regular:"盘中",.pre:"盘前",.post:"盘后",.night:"夜盘",.closed:"休市"]
         let label:String
-        switch book.smartDisposition(for:stock.id) {
+        switch book.smartDisposition(for:stock.id,now:now) {
         case .inherited(let name): label=name
-        case .live where ExchangeCalendar.weekendWindow(Date()) != nil: label="休市估值"
+        case .live where ExchangeCalendar.weekendWindow(now) != nil: label="休市估值"
         default: label=currency == .usd ? labels[ExchangeCalendar.phase(q.sourceTime)] ?? "" : ""
         }
-        return [label,source,f.string(from:q.sourceTime)].filter {!$0.isEmpty}.joined(separator:" · ")
+        let stamp=FinancialDateLabels.shared.string(q.sourceTime,zone:.current,pattern:"MM-dd HH:mm")
+        return [label,source,stamp].filter {!$0.isEmpty}.joined(separator:" · ")
     }
-    @ViewBuilder private var quoteStamp:some View {
-        if let stampText { Text(stampText).font(.system(size:11)).foregroundStyle(Ink.muted) }
-    }
-    private func holdingReturnPhase(_ quote:Quote) -> String {
-        if case .inherited(let name)=book.smartDisposition(for:stock.id) { return name }
+    private func holdingReturnPhase(_ quote:Quote,now:Date) -> String {
+        if case .inherited(let name)=book.smartDisposition(for:stock.id,now:now) { return name }
         guard currency == .usd else { return "当前报价" }
         let phases:[ExchangeCalendar.Phase:String]=[.regular:"盘中",.pre:"盘前",.post:"盘后",.night:"夜盘",.closed:"休市"]
         return phases[ExchangeCalendar.phase(quote.sourceTime)] ?? "当前报价"
     }
-    @ViewBuilder private var holdingReturnStamp:some View {
+    @ViewBuilder private func holdingReturnStamp(now:Date) -> some View {
         if period=="开仓至今" {
             if let position, let quote=current, position.cost>0 {
                 Text(HeatmapHoldingReturnCaption.text(opened:store.state.openedAt[position.id],
-                    quoted:quote.sourceTime,phase:holdingReturnPhase(quote)))
+                    quoted:quote.sourceTime,phase:holdingReturnPhase(quote,now:now)))
                     .font(.system(size:11)).foregroundStyle(Ink.muted)
             } else {
                 Text("暂无区间数据").font(.system(size:11)).foregroundStyle(Ink.muted)
@@ -184,7 +179,17 @@ struct HeatmapStockDetail:View {
         }
     }
     var body:some View {
-        TimelineView(.periodic(from:.now,by:15)) { _ in detailContent }
+        detailContent
+    }
+    private var quoteStamps:some View {
+        TimelineView(.periodic(from:.now,by:15)) { context in
+            VStack(alignment:.leading,spacing:12.2) {
+                if let stamp=stampText(now:context.date) {
+                    Text(stamp).font(.system(size:11)).foregroundStyle(Ink.muted)
+                }
+                holdingReturnStamp(now:context.date)
+            }
+        }
     }
     private var detailContent:some View {
         VStack(alignment:.leading,spacing:0) {
@@ -209,8 +214,7 @@ struct HeatmapStockDetail:View {
                                 .background(store.data.watchlist.contains(stock.id) ? Ink.adaptive(0xe8ecf2,0x1a1e24) : Ink.pill,in:RoundedRectangle(cornerRadius:13))
                         }.buttonStyle(.plain)
                     }
-                    quoteStamp
-                    holdingReturnStamp
+                    if current != nil || period=="开仓至今" { quoteStamps }
                     HStack {
                         metric(period=="1D" ? "今日涨跌" : period,shownChange.map {String(format:"%+.2f%%",$0)} ?? "—",color:shownChange.map {$0>=0 ? Ink.up : Ink.down} ?? Ink.muted)
                         metric(period=="1D" ? "涨跌额" : "今日涨跌额",priceChange.map {($0>0 ? "+" : "")+price($0)} ?? "—",color:tint)
