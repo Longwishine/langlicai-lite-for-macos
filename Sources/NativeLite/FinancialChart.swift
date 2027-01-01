@@ -18,11 +18,25 @@ private struct CachedFinancialPlot {
 }
 
 enum FinancialAxisDensity {
+    static let fontSize:CGFloat=10.5*TokenMotion.displayScale
+    private static let widths:NSCache<NSString,NSNumber>={
+        let cache=NSCache<NSString,NSNumber>()
+        cache.countLimit=512
+        return cache
+    }()
     static func middleTickFits(plotWidth:CGFloat,firstLabelWidth:CGFloat) -> Bool {
         firstLabelWidth*4+16*TokenMotion.displayScale < plotWidth
     }
     static func labelWidth(_ label:String) -> CGFloat {
-        (label as NSString).size(withAttributes:[.font:NSFont.systemFont(ofSize:10.5*TokenMotion.displayScale)]).width
+        let key=label as NSString
+        if let width=widths.object(forKey:key) { return CGFloat(width.doubleValue) }
+        let width=key.size(withAttributes:[.font:NSFont.systemFont(ofSize:fontSize)]).width
+        widths.setObject(NSNumber(value:Double(width)),forKey:key)
+        return width
+    }
+    static func axisWidth(labels:[String],availableWidth:CGFloat) -> CGFloat {
+        let measured=labels.map(labelWidth).max() ?? 0
+        return min(max(0,availableWidth)*0.38,measured+10*TokenMotion.displayScale)
     }
 }
 
@@ -58,8 +72,10 @@ private struct FinancialLayout {
                         height:max(1,size.height-(plot.range.candle ? 29 : 8)))
         } else {
             lower=plot.lower; upper=plot.upper
-            let axis=min(size.width*0.38,CGFloat(plot.axisLabelCharacterCount)*5.1+4)
-            rect=CGRect(x:4.7,y:11,width:max(1,size.width-axis-9.7),height:max(1,size.height-37))
+            let labels=(0...2).map { FinancialPlot.number(plot.upper-(plot.upper-plot.lower)*Double($0)/2) }
+            let axis=FinancialAxisDensity.axisWidth(labels:labels,availableWidth:size.width)
+            let scale=TokenMotion.displayScale
+            rect=CGRect(x:5*scale,y:12*scale,width:max(1,size.width-axis-8*scale),height:max(1,size.height-40*scale))
         }
     }
     static func number(_ n:Double) -> String {
@@ -245,7 +261,14 @@ private struct FinancialStaticLayer:View, Equatable {
                 let y=r.minY+r.height*CGFloat(i)/2
                 line(CGPoint(x:r.minX,y:y),CGPoint(x:r.maxX,y:y),Ink.stroke,width:0.5)
                 let n=layout.upper-(layout.upper-layout.lower)*Double(i)/2
-                text(FinancialLayout.number(n),at:CGPoint(x:size.width,y:y),anchor:.trailing,size:9.9)
+                let label=FinancialLayout.number(n)
+                let available=max(1,size.width-r.maxX-2*TokenMotion.displayScale)
+                let scale=min(1,available/max(1,FinancialAxisDensity.labelWidth(label)))
+                var axisContext=context
+                axisContext.translateBy(x:size.width,y:y)
+                axisContext.scaleBy(x:scale,y:1)
+                axisContext.draw(Text(label).font(.system(size:FinancialAxisDensity.fontSize))
+                    .foregroundColor(Ink.muted),at:.zero,anchor:.trailing)
             }
         }
         if stock && range.candle {

@@ -21,6 +21,8 @@ struct WelcomePanel:View {
         let chart:Bool
     }
     private let releases:[(String,[Highlight])]=[
+        ("0.10.112",[
+            .init(title:"组合图价格轴",detail:"按价格标签实际宽度分配图表空间，窄窗口自动压缩长金额。",chart:true)]),
         ("0.10.111",[
             .init(title:"组合图提示金额",detail:"组合分时和 K 线提示金额显示当前币种符号。",chart:true)]),
         ("0.10.110",[

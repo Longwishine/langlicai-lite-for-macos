@@ -20,4 +20,13 @@ final class ResizeProjectionTests:XCTestCase {
         XCTAssertGreaterThan(width,0)
         XCTAssertTrue(FinancialAxisDensity.middleTickFits(plotWidth:900,firstLabelWidth:width))
     }
+    func testPriceAxisMeasuresActualLabelsAndCapsAtNarrowWidths() {
+        let labels=["1,234,567.89","1,200,000.00","1,100,000.00"]
+        let measured=labels.map(FinancialAxisDensity.labelWidth).max()!
+        XCTAssertEqual(FinancialAxisDensity.axisWidth(labels:labels,availableWidth:800),
+                       measured+10*TokenMotion.displayScale,accuracy:0.001)
+        XCTAssertEqual(FinancialAxisDensity.axisWidth(labels:labels,availableWidth:100),38,accuracy:0.001)
+        XCTAssertGreaterThan(FinancialAxisDensity.axisWidth(labels:labels,availableWidth:800),
+                             FinancialAxisDensity.axisWidth(labels:["12.00"],availableWidth:800))
+    }
 }
