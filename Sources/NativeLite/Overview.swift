@@ -109,17 +109,15 @@ struct OverviewPage: View {
             }
     }
     var body: some View {
+        tokenStage.padding(.bottom,-6)
         if split {
             OverviewColumns {
-                VStack(alignment:.leading,spacing:8) {
-                    tokenStage
-                    assetCard()
-                }.frame(maxWidth:.infinity,maxHeight:.infinity,alignment:.topLeading)
+                assetCard(fillHeight:true)
+                    .frame(maxWidth:.infinity,alignment:.topLeading)
                 PortfolioTrend(wide:true,fillHeight:true)
                     .frame(maxWidth:.infinity,alignment:.topLeading)
             }
         } else {
-            tokenStage.padding(.bottom,-6)
             assetCard()
             PortfolioTrend(wide:wide,expanded:wide)
         }

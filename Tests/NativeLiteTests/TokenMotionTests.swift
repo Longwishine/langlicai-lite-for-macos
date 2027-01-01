@@ -4,6 +4,28 @@ import CryptoKit
 @testable import NativeLite
 
 final class TokenMotionTests:XCTestCase {
+    @MainActor func testGrowingViewportContinuesEachLaneWithoutSkippingSymbols() throws {
+        let view=TokenMarqueeView()
+        let window=NSWindow(contentRect:CGRect(x:0,y:0,width:320,height:260),styleMask:[.borderless],backing:.buffered,defer:false)
+        window.isReleasedWhenClosed=false
+        window.contentView=view
+        let symbols=(0..<40).map {"S\($0)"}
+        view.frame=CGRect(x:0,y:0,width:320,height:260)
+        view.configure(rows:Array(repeating:symbols,count:4),running:false) {_ in}
+        view.layout()
+        view.setFrameSize(CGSize(width:850,height:260)); view.layout()
+        let strips=try XCTUnwrap(view.layer?.sublayers).compactMap {$0.sublayers?.first}
+        XCTAssertEqual(strips.count,4)
+        for (row,strip) in strips.enumerated() {
+            let cells=try XCTUnwrap(strip.sublayers)
+            let names=cells.compactMap(\.name)
+            XCTAssertEqual(names.count,TokenMotion.marqueeCellCount(width:850))
+            // Layer order remains stable while the viewport grows.
+            let first=try XCTUnwrap(names.first.flatMap {Int($0.dropFirst())})
+            XCTAssertEqual(names,(0..<names.count).map {symbols[(first+$0)%symbols.count]},"row \(row)")
+        }
+        view.stop(); window.close()
+    }
     func testAndroidRenderedTokenBadgesCoverEveryPool() throws {
         for symbol in Set(TokenCatalog.us+TokenCatalog.cn+TokenCatalog.hk) {
             let url=try XCTUnwrap(TokenArtworkCatalog.url(for:symbol),symbol)
@@ -28,8 +50,9 @@ final class TokenMotionTests:XCTestCase {
         let grown=try XCTUnwrap(view.layer?.sublayers).compactMap {$0.sublayers?.first}
         XCTAssertEqual(grown.map(ObjectIdentifier.init),strips.map(ObjectIdentifier.init))
         let expanded=try XCTUnwrap(grown.first?.sublayers)
-        XCTAssertEqual(expanded.count,TokenMotion.visibleColumns+4)
-        XCTAssertEqual(expanded.map(ObjectIdentifier.init),initial.map(ObjectIdentifier.init))
+        XCTAssertEqual(expanded.count,TokenMotion.marqueeCellCount(width:1000))
+        XCTAssertGreaterThan(expanded.count,initial.count)
+        XCTAssertEqual(expanded.prefix(initial.count).map(ObjectIdentifier.init),initial.map(ObjectIdentifier.init))
         XCTAssertEqual(expanded[1].frame.minX-expanded[0].frame.minX,TokenMotion.naturalSlot,accuracy:0.001)
         view.setFrameSize(CGSize(width:350,height:260)); view.layout()
         XCTAssertEqual(strips.first?.sublayers?.count,expanded.count)
@@ -48,9 +71,13 @@ final class TokenMotionTests:XCTestCase {
     func testTokenPoolAlwaysHasFourLanes() {
         XCTAssertEqual(TokenMotion.lanes([]).count,4)
         for width:CGFloat in [320,341,720,1100,1920] {
-            let viewport=min(width,TokenMotion.marqueeWidth)
-            XCTAssertEqual((viewport-2*TokenMotion.edgeWidth)/TokenMotion.marqueeSlot(width:viewport),4,accuracy:0.001)
+            let slot=TokenMotion.marqueeSlot(width:width)
+            XCTAssertEqual(slot,TokenMotion.naturalSlot,accuracy:0.001)
+            XCTAssertGreaterThanOrEqual(CGFloat(TokenMotion.marqueeCellCount(width:width)-3)*slot,width)
         }
+        XCTAssertGreaterThan(TokenMotion.marqueeCellCount(width:720),TokenMotion.marqueeCellCount(width:320))
+        XCTAssertGreaterThan(TokenMotion.marqueeCellCount(width:1100),TokenMotion.marqueeCellCount(width:320))
+        XCTAssertEqual(TokenMotion.marqueeSlot(width:1100),TokenMotion.naturalSlot)
         XCTAssertEqual(TokenMotion.lanes(["A","B","C","D","E","F"]),
                        [["A","E"],["B","F"],["C"],["D"]])
     }

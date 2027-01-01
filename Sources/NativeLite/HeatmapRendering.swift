@@ -120,7 +120,6 @@ struct HeatmapRenderValues:Equatable {
 /// Decode each badge into a small image once. Rendering only reads the cache.
 @MainActor final class HeatmapBadgeImages:ObservableObject {
     static let shared=HeatmapBadgeImages()
-    private let catalog=BadgeCatalog.bundled
     private let cache=NSCache<NSString,CGImage>()
     private var pending=Set<String>()
     @Published private(set) var revision=0
@@ -129,12 +128,12 @@ struct HeatmapRenderValues:Equatable {
         symbol.trimmingCharacters(in:.whitespacesAndNewlines).lowercased()
             .replacingOccurrences(of:".",with:"_").replacingOccurrences(of:"-",with:"_")
     }
-    func hasImage(_ symbol:String) -> Bool { catalog.url(for:symbol) != nil }
+    func hasImage(_ symbol:String) -> Bool { HeatmapBadgeArtwork.url(for:symbol) != nil }
     func image(_ symbol:String) -> CGImage? { cache.object(forKey:key(symbol) as NSString) }
     func prepare(_ symbols:[String]) async {
         let jobs=Set(symbols.map(BadgeCatalog.normalized)).compactMap { symbol -> (String,URL)? in
             let k=key(symbol)
-            guard let path=catalog.url(for:symbol), cache.object(forKey:k as NSString)==nil, !pending.contains(k) else { return nil }
+            guard let path=HeatmapBadgeArtwork.url(for:symbol), cache.object(forKey:k as NSString)==nil, !pending.contains(k) else { return nil }
             return (k,path)
         }
         guard !jobs.isEmpty else { return }

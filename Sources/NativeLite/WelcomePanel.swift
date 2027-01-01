@@ -21,6 +21,17 @@ struct WelcomePanel:View {
         let chart:Bool
     }
     private let releases:[(String,[Highlight])]=[
+        ("0.10.96",[
+            .init(title:"代币池随窗口铺满",detail:"单列和双列均根据窗口宽度展示滚动标志，双列金额与走势卡片等高。",chart:true)]),
+        ("0.10.95",[
+            .init(title:"总览动态排版",detail:"双列时金额与组合图在代币池下方并排。",chart:true),
+            .init(title:"热力图圆形标志",detail:"热力图和分享图使用安卓渲染标志，减少宽词标裁切。",chart:false)]),
+        ("0.10.94",[
+            .init(title:"宽屏总览",detail:"代币池与资产摘要位于左侧，组合图使用右侧空间。",chart:true)]),
+        ("0.10.93",[
+            .init(title:"滚动代币池",detail:"校准四列间距、滚动速度和全部标的标志。",chart:false)]),
+        ("0.10.92",[
+            .init(title:"本地全量备份",detail:"支持自选恢复及安卓自选配置文件导入。",chart:false)]),
         ("0.10.91",[
             .init(title:"热力图数据状态",detail:"数据状态分别显示常规、延长时段与历史行情的请求结果。",chart:false)]),
         ("0.10.90",[

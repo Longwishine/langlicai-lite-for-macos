@@ -1,5 +1,16 @@
 import Foundation
 
+/// The home-pool exports use the same Android StockBadges renderer as the heatmap.
+/// At heatmap tile sizes, the 192 px exports retain the complete circular artwork.
+enum HeatmapBadgeArtwork {
+    static func url(for symbol:String) -> URL? {
+        let normalized=BadgeCatalog.normalized(symbol)
+        return TokenArtworkCatalog.url(for:normalized) ??
+            BadgeCatalog.aliases[normalized].flatMap { TokenArtworkCatalog.url(for:$0) } ??
+            BadgeCatalog.bundled.url(for:normalized)
+    }
+}
+
 /// Resolves bundled Android artwork in the same order as StockBadges and StockArtwork.
 /// The alias and issuer tables are copied from Android StockArtwork.kt.
 /// PNGs retain the original names and bytes from app/src/main/res/drawable-nodpi.

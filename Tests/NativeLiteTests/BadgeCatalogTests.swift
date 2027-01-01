@@ -4,6 +4,17 @@ import CryptoKit
 @testable import NativeLite
 
 final class BadgeCatalogTests:XCTestCase {
+    func testHeatmapUsesCompleteRenderedArtworkForCatalog() throws {
+        for stock in CatalogStock.us+CatalogStock.cn {
+            let url=try XCTUnwrap(HeatmapBadgeArtwork.url(for:stock.id),stock.id)
+            XCTAssertTrue(FileManager.default.fileExists(atPath:url.path),stock.id)
+        }
+        for symbol in ["AAPL","CIBR","HONA","VYLR","SPCX"] {
+            XCTAssertNotNil(HeatmapBadgeArtwork.url(for:symbol),symbol)
+        }
+        XCTAssertEqual(HeatmapBadgeArtwork.url(for:"AAPL"),TokenArtworkCatalog.url(for:"AAPL"))
+        XCTAssertEqual(HeatmapBadgeArtwork.url(for:"CIBR"),BadgeCatalog.bundled.url(for:"CIBR"))
+    }
     func testAndroidRenderedBadgeAssets() throws {
         struct Manifest:Decodable {
             struct Asset:Decodable { let symbol:String; let file:String; let sha256:String }

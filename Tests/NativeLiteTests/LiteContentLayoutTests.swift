@@ -11,7 +11,8 @@ final class LiteContentLayoutTests: XCTestCase {
     }
 
     func testOnlyPortfolioPagesUseExpandedWidth() {
-        XCTAssertEqual(LiteContentLayout.contentWidth(1600,page:.overview),1440)
+        XCTAssertEqual(LiteContentLayout.contentWidth(1600,page:.overview),1578)
+        XCTAssertEqual(LiteContentLayout.contentWidth(2200,page:.overview),2178)
         XCTAssertEqual(LiteContentLayout.contentWidth(1600,page:.holdings),1440)
         XCTAssertEqual(LiteContentLayout.contentWidth(1600,page:.market),1080)
         XCTAssertEqual(LiteContentLayout.contentWidth(20,page:.overview),0)

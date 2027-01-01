@@ -163,11 +163,11 @@ struct HeatmapShareCanvasArtwork:View {
                 guard r.width>0.5,r.height>0.5 else { return }
                 c.fill(Path(r),with:.color(HeatmapPalette.color(item.change,dark:dark)))
                 let pct=item.change.map {abs($0)<0.005 ? "0.00%" : String(format:"%+.2f%%",$0)} ?? "—"
-                let hasLogo=r.width>=13 && r.height>=11 && BadgeCache.shared.image(item.stock.id) != nil
+                let hasLogo=r.width>=13 && r.height>=11 && BadgeCache.shared.image(item.stock.id,heatmap:true) != nil
                 let spec=metrics.resolve(width:Float(r.width),height:Float(r.height),tileTitle:item.stock.name,
                     symbol:item.stock.id,percentText:pct,hasLogo:hasLogo)
                 var y=r.midY-CGFloat(spec.stackHeight())/2
-                if spec.showLogo,let image=BadgeCache.shared.image(item.stock.id) {
+                if spec.showLogo,let image=BadgeCache.shared.image(item.stock.id,heatmap:true) {
                     let side=CGFloat(spec.logoSide)
                     let logoRect=CGRect(x:r.midX-side/2,y:y,width:side,height:side)
                     var logoContext=c

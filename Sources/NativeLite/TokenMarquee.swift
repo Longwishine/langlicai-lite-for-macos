@@ -103,8 +103,8 @@ final class TokenMarqueeView:NSView {
     private let rowHeight:CGFloat=70*TokenMotion.displayScale
     private let coinSize:CGFloat=54*TokenMotion.displayScale
     private var resizing=false
-    private var cellCount:Int { TokenMotion.visibleColumns+4 }
-    private var lastLayoutWidth:CGFloat=0
+    private var cellCount:Int { TokenMotion.marqueeCellCount(width:bounds.width) }
+    private var lastLayoutSlot:CGFloat=0
     private func offset(_ motion:(index:Int,offset:CGFloat,duration:Double)) -> CGFloat {
         motion.offset / TokenMotion.slot * slot
     }
@@ -129,21 +129,24 @@ final class TokenMarqueeView:NSView {
         if bounds.width>0, bounds.height>0, !strips.isEmpty,
            strips.count==rows.count, let count=cells.first?.count {
             CATransaction.begin(); CATransaction.setDisableActions(true)
-            if cellCount>count { growCells(to:cellCount) }
+            let grew=cellCount>count
+            if grew { growCells(to:cellCount) }
             fade.frame=bounds
             let edge=min(0.25,TokenMotion.edgeWidth/max(1,bounds.width))
             fade.locations=[0,NSNumber(value:Double(edge)),NSNumber(value:Double(1-edge)),1]
             for (row,strip) in strips.enumerated() {
                 strip.superlayer?.frame=CGRect(x:0,y:CGFloat(row)*rowHeight,width:bounds.width,height:rowHeight)
-                if lastLayoutWidth != bounds.width {
+                if lastLayoutSlot != slot {
                     for (col,cell) in cells[row].enumerated() {
                         cell.frame.origin.x=CGFloat(col)*slot+(slot-coinSize)/2
                     }
+                }
+                if lastLayoutSlot != slot || grew {
                     let motion=TokenMotion.segment(elapsed:time,reverse:row%2==1,count:rows[row].count)
-                    animate(strip:strip,row:row,count:count,motion:motion)
+                    animate(strip:strip,row:row,count:cells[row].count,motion:motion)
                 }
             }
-            lastLayoutWidth=bounds.width
+            lastLayoutSlot=slot
             CATransaction.commit()
             if !resizing { setAccessibilityChildren(makeAccessibilityChildren()) }
             return
@@ -245,7 +248,7 @@ final class TokenMarqueeView:NSView {
             if labels.count<=row { labels.append(names) } else { labels[row]=names }
             animate(strip:strip,row:row,count:count,motion:motion)
         }
-        lastLayoutWidth=bounds.width
+        lastLayoutSlot=slot
         CATransaction.commit()
         setAccessibilityChildren(makeAccessibilityChildren())
         if isRunning {
@@ -288,7 +291,7 @@ final class TokenMarqueeView:NSView {
                 cells[row].append(cell)
                 if labels.indices.contains(row), let last=labels[row].last,
                    !rows[row].isEmpty, let index=rows[row].firstIndex(of:last) {
-                    let symbol=rows[row][(index+col-old+1)%rows[row].count]
+                    let symbol=rows[row][(index+1)%rows[row].count]
                     bind(cell,symbol:symbol)
                     labels[row].append(symbol)
                 } else if labels.indices.contains(row) {

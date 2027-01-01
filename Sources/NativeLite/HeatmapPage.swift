@@ -174,9 +174,8 @@ enum HeatmapPalette {
         let hex:UInt32 = n == nil ? (dark ? 0x33363b : 0x8f96a2) : (dark ? self.dark : light)[4+band(n)]
         return Color(red:Double((hex>>16)&255)/255,green:Double((hex>>8)&255)/255,blue:Double(hex&255)/255)
     }
-    // Screen rendering differs slightly from the Android canvas in dark mode.
-    // Keep the original palette for exported artwork.
     static func displayColor(_ n:Double?,dark:Bool) -> Color {
+        // Calibrated against device screenshots. Exported artwork uses the raw palette.
         guard dark else { return color(n,dark:false) }
         let hex:UInt32 = n == nil ? 0x33363b : self.dark[4+band(n)]
         return Color(red:Double(min(255,((hex>>16)&255)+8))/255,
@@ -1220,7 +1219,7 @@ struct HeatmapTileLabel:View {
         return HeatmapTileTextMetrics().resolve(width:Float(width/k),height:Float(height/k),
             tileTitle:stock.name,symbol:group ? nil : stock.id,percentText:percent,hasLogo:!group && hasLogo)
     }
-    private var spec:HeatmapTileLabelSpec { resolve(hasLogo:BadgeCache.shared.image(stock.id) != nil) }
+    private var spec:HeatmapTileLabelSpec { resolve(hasLogo:BadgeCache.shared.image(stock.id,heatmap:true) != nil) }
     var title:String { spec.title }
     var size:CGFloat { CGFloat(spec.titleSize)*HeatmapTileStack.pointsPerDP }
     var percentSize:CGFloat { CGFloat(spec.pctSize)*HeatmapTileStack.pointsPerDP }
@@ -1233,7 +1232,7 @@ struct HeatmapTileLabel:View {
             let stack=HeatmapTileStack(spec:s,bounds:bounds)
             var drawing=context
             drawing.clip(to:Path(bounds))
-            if let rect=stack.logoRect, let image=BadgeCache.shared.image(stock.id) {
+            if let rect=stack.logoRect, let image=BadgeCache.shared.image(stock.id,heatmap:true) {
                 var logo=drawing
                 logo.clip(to:Path(ellipseIn:rect))
                 logo.draw(Image(nsImage:image),in:rect)

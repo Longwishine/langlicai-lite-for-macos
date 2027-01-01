@@ -83,7 +83,7 @@ enum LiteContentLayout {
     static let watchlistWidth:CGFloat=androidPoints(540)
     static let expandedMaxWidth:CGFloat=1440
     static func contentWidth(_ windowWidth:CGFloat, page:LitePage) -> CGFloat {
-        let limit:CGFloat = page == .overview || page == .holdings ? expandedMaxWidth : 1080
+        let limit:CGFloat = page == .overview ? .infinity : page == .holdings ? expandedMaxWidth : 1080
         return min(limit,max(0,windowWidth-22))
     }
     static func isSplit(_ width:CGFloat) -> Bool { width >= splitWidth }
@@ -155,7 +155,7 @@ struct LiteRoot: View {
                             wide:LiteContentLayout.isSplit(contentWidth))
                         }
                     }
-                    .frame(maxWidth:heatmapFull && page == .heatmap ? .infinity : (page == .overview || page == .holdings ? LiteContentLayout.expandedMaxWidth : 1080),alignment:.leading)
+                    .frame(maxWidth:heatmapFull && page == .heatmap || page == .overview ? .infinity : (page == .holdings ? LiteContentLayout.expandedMaxWidth : 1080),alignment:.leading)
                     .padding(.horizontal,heatmapFull && page == .heatmap ? 0 : 11)
                     .padding(.top,heatmapFull && page == .heatmap ? 0 : 14)
                     .padding(.bottom,heatmapFull && page == .heatmap ? 0 : 96)

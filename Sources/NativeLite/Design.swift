@@ -90,10 +90,11 @@ final class BadgeCache {
     private let cache = NSCache<NSString,NSImage>()
     private init() { cache.countLimit = 350 }
 
-    func image(_ symbol: String) -> NSImage? {
-        let key = BadgeCatalog.resourceKey(symbol) as NSString
+    func image(_ symbol: String, heatmap:Bool=false) -> NSImage? {
+        let key = ((heatmap ? "heatmap:" : "")+BadgeCatalog.resourceKey(symbol)) as NSString
         if let cached = cache.object(forKey:key) { return cached }
-        guard let url=BadgeCatalog.bundled.url(for:symbol), let image=NSImage(contentsOf:url) else { return nil }
+        let url=heatmap ? HeatmapBadgeArtwork.url(for:symbol) : BadgeCatalog.bundled.url(for:symbol)
+        guard let url, let image=NSImage(contentsOf:url) else { return nil }
         cache.setObject(image,forKey:key)
         return image
     }
@@ -139,9 +140,12 @@ enum TokenMotion {
     static let visibleColumns=4
     static let naturalSlot=slot*displayScale
     static let edgeWidth:CGFloat=22*displayScale
-    static let marqueeWidth=naturalSlot*CGFloat(visibleColumns)+2*edgeWidth
     static func marqueeSlot(width:CGFloat) -> CGFloat {
         max(1,min(naturalSlot,(width-2*edgeWidth)/CGFloat(visibleColumns)))
+    }
+    static func marqueeCellCount(width:CGFloat) -> Int {
+        guard width.isFinite, width>0 else { return visibleColumns+4 }
+        return max(visibleColumns+4,Int(ceil(width/marqueeSlot(width:width)))+3)
     }
     // The Android comparison sandbox uses 300 ppi (1.875 px/dp), Retina uses 2 px/pt.
     static let displayScale:CGFloat=0.9375
@@ -177,7 +181,6 @@ struct TokenStage: View {
     var body: some View {
         GeometryReader { geo in
             TokenMarquee(rows:rows,running:running,select:select)
-                .frame(maxWidth:TokenMotion.marqueeWidth)
                 .frame(maxWidth:.infinity)
                 .onAppear { updateVisibility(geo.frame(in:.global)) }
                 .onChange(of:geo.frame(in:.global)) { _,frame in updateVisibility(frame) }

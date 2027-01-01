@@ -1,7 +1,23 @@
 import XCTest
+import SwiftUI
 @testable import NativeLite
 
 final class HeatmapTests:XCTestCase {
+    func testAndroidTilePaletteAndCalibratedDisplay() {
+        func color(_ hex:UInt32) -> Color {
+            Color(red:Double((hex>>16)&255)/255,green:Double((hex>>8)&255)/255,blue:Double(hex&255)/255)
+        }
+        let values:[Double?]=[-4,-3,-2,-1,0,1,2,3,4,nil]
+        let dark:[UInt32]=[0xc73d3a,0xa83e3b,0x863e3c,0x5f3b3c,0x44484e,0x2f5b47,0x257350,0x1d8a59,0x159f62,0x33363b]
+        let light:[UInt32]=[0xc93b35,0xb54742,0x9b5652,0x816260,0x7a828e,0x4d7e67,0x2e8a61,0x1e9962,0x14a867,0x8f96a2]
+        for i in values.indices {
+            XCTAssertEqual(HeatmapPalette.color(values[i],dark:true),color(dark[i]))
+            XCTAssertEqual(HeatmapPalette.color(values[i],dark:false),color(light[i]))
+            XCTAssertEqual(HeatmapPalette.displayColor(values[i],dark:false),color(light[i]))
+        }
+        XCTAssertEqual(HeatmapPalette.displayColor(1,dark:true),color(0x37634d))
+        XCTAssertEqual(HeatmapPalette.displayColor(nil,dark:true),color(0x3b3e41))
+    }
     func testFullscreenStageUsesAvailableWindowHeightEvenWhenSmall() {
         XCTAssertEqual(HeatmapPageViewport.stageHeight(available:720,full:true,hasRoute:false),720)
         XCTAssertEqual(HeatmapPageViewport.stageHeight(available:180,full:true,hasRoute:true),180)
