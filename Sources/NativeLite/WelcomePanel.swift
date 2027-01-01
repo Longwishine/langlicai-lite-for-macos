@@ -21,6 +21,8 @@ struct WelcomePanel:View {
         let chart:Bool
     }
     private let releases:[(String,[Highlight])]=[
+        ("0.10.120",[
+            .init(title:"分享徽标清晰度",detail:"大型金属徽章直接使用全幅原始标志，减少重复缩放。",chart:false)]),
         ("0.10.119",[
             .init(title:"分享图徽标",detail:"分享图的金属徽章使用安卓渲染标志，缺失标志时保留清晰的代码。",chart:false)]),
         ("0.10.118",[

@@ -1,6 +1,25 @@
 import SwiftUI
 import AppKit
 
+/// Android renders full-bleed TradingView artwork directly at the export size.
+/// Keep the original source for large medallions to avoid a second resampling
+/// of the 192 px home-pool badge.
+struct ShareSecurityBadge:View {
+    let symbol:String
+    let size:CGFloat
+    static func fullBleedSource(_ symbol:String) -> Bool {
+        BadgeCatalog.bundled.url(for:symbol)?.lastPathComponent.hasPrefix("tv_") == true
+    }
+    var body:some View {
+        if Self.fullBleedSource(symbol), let image=BadgeCache.shared.image(symbol) {
+            Image(nsImage:image).resizable().interpolation(.high).scaledToFill()
+                .scaleEffect(1.03).frame(width:size,height:size).clipShape(Circle())
+        } else {
+            StockBadge(symbol:symbol,size:size,androidArtwork:true)
+        }
+    }
+}
+
 struct ShareCoin:View {
     let symbol:String
     let diameter:CGFloat
@@ -64,7 +83,7 @@ struct ShareCoin:View {
                     c.stroke(circle(238),with:.color(rgb(0x5a4636,0.063)),lineWidth:1.2)
                 }.frame(width:diameter*568/532,height:diameter*568/532)
                 if HeatmapBadgeArtwork.url(for:symbol) != nil {
-                    StockBadge(symbol:symbol,size:diameter*432/532,androidArtwork:true)
+                    ShareSecurityBadge(symbol:symbol,size:diameter*432/532)
                 } else {
                     Text(symbol).font(.system(size:diameter*104/532,weight:.bold))
                         .foregroundStyle(rgb(0x222224)).lineLimit(1).minimumScaleFactor(0.1)
@@ -109,7 +128,7 @@ struct ShareMiniCoin:View {
                 startPoint:.topLeading,endPoint:.bottomTrailing))
                 .padding(diameter*0.045)
             if HeatmapBadgeArtwork.url(for:symbol) != nil {
-                StockBadge(symbol:symbol,size:diameter*(24.0/33.0),androidArtwork:true)
+                ShareSecurityBadge(symbol:symbol,size:diameter*(24.0/33.0))
             } else {
                 Text(String(symbol.prefix(3)))
                     .font(.system(size:diameter*(symbol.count>=3 ? 18.0/66.0 : 21.0/66.0),weight:.bold))

@@ -87,4 +87,10 @@ final class BadgeCatalogTests:XCTestCase {
             XCTAssertNotNil(BadgeCache.shared.image(symbol,heatmap:true),symbol)
         }
     }
+    func testShareMedallionsUseOriginalFullBleedSourcesWhenAvailable() {
+        XCTAssertTrue(ShareSecurityBadge.fullBleedSource("NVDA"))
+        XCTAssertTrue(ShareSecurityBadge.fullBleedSource("CIBR"))
+        XCTAssertFalse(ShareSecurityBadge.fullBleedSource("SPACEX"))
+        XCTAssertFalse(ShareSecurityBadge.fullBleedSource("UNKNOWN-NONEXISTENT"))
+    }
 }
