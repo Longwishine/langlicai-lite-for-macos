@@ -46,15 +46,24 @@ final class DockGlassView:NSView {
         super.init(frame:frame)
         wantsLayer=true
         layer?.cornerRadius=29
-        layer?.masksToBounds=true
+        // A fixed shadow path avoids deriving a shadow from the changing
+        // contents of the entire dock on every selection.
+        layer?.masksToBounds=false
+        layer?.shadowColor=NSColor.black.cgColor
+        layer?.shadowRadius=12
+        layer?.shadowOffset=CGSize(width:0,height:-5)
         material.material = .hudWindow
         material.blendingMode = .withinWindow
         material.state = .active
         material.wantsLayer=true
+        material.layer?.cornerRadius=29
+        material.layer?.masksToBounds=true
         addSubview(material)
         // AppKit owns the backing layers of subviews. A separate view keeps
         // the decoration above the visual-effect surface during layer updates.
         decoration.wantsLayer=true
+        decoration.layer?.cornerRadius=29
+        decoration.layer?.masksToBounds=true
         addSubview(decoration)
         decoration.layer?.addSublayer(lens)
         lens.cornerRadius=25
@@ -87,6 +96,7 @@ final class DockGlassView:NSView {
             CATransaction.begin()
             CATransaction.setDisableActions(true)
             material.isHidden=transparent || resizing
+            layer?.shadowOpacity=resizing ? 0 : 0.22
             decoration.layer?.backgroundColor=NSColor(white:dark ? 0.10 : 0.96,alpha:transparent || resizing ? 0.96 : 0.28).cgColor
             let top=NSColor(white:1,alpha:dark ? 0.32 : 0.92)
             let middle=NSColor(white:dark ? 0.28 : 0.88,alpha:dark ? 0.88 : 0.95)
@@ -116,6 +126,7 @@ final class DockGlassView:NSView {
         CATransaction.setDisableActions(true)
         material.frame=bounds
         decoration.frame=bounds
+        layer?.shadowPath=CGPath(roundedRect:bounds,cornerWidth:29,cornerHeight:29,transform:nil)
         CATransaction.commit()
         if let x=trackingX {
             trackingX=DockNavigationLayout.clampedX(x,width:bounds.width,count:count)
@@ -324,7 +335,6 @@ struct DockNavigation:View {
         }
         .frame(height:58)
         .background { LiveResizeObserver { liveResizing=$0 }.allowsHitTesting(false) }
-        .shadow(color:.black.opacity(liveResizing ? 0 : 0.22),radius:liveResizing ? 0 : 12,y:5)
         .onDisappear { hover=nil }
     }
 }

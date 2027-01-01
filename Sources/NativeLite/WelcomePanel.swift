@@ -21,6 +21,8 @@ struct WelcomePanel:View {
         let chart:Bool
     }
     private let releases:[(String,[Highlight])]=[
+        ("0.10.137",[
+            .init(title:"底栏阴影降载",detail:"底栏使用固定轮廓绘制阴影，缩放时暂停阴影与模糊。",chart:false)]),
         ("0.10.136",[
             .init(title:"热力图返回体验",detail:"切换标签后保留已获取的行情快照，返回时校验时段并继续刷新。",chart:false)]),
         ("0.10.135",[

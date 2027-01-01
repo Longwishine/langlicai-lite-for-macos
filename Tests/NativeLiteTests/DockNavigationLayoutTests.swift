@@ -38,9 +38,11 @@ final class DockNavigationLayoutTests:XCTestCase {
             glass.configure(page:0,dark:true,transparent:false,reduced:true,resizing:false)
             glass.layout()
             XCTAssertEqual(glass.subviews.filter { $0 is NSVisualEffectView }.count,1)
+            XCTAssertNotNil(glass.layer?.shadowPath)
             let material=glass.subviews.compactMap { $0 as? NSVisualEffectView }.first
             glass.configure(page:0,dark:true,transparent:false,reduced:true,resizing:true)
             XCTAssertEqual(material?.isHidden,true)
+            XCTAssertEqual(glass.layer?.shadowOpacity,0)
             glass.setFrameSize(NSSize(width:720,height:58))
             glass.layout()
             glass.configure(page:0,dark:false,transparent:false,reduced:true,resizing:false)
