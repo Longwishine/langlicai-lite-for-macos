@@ -2,6 +2,32 @@ import XCTest
 @testable import NativeLite
 
 final class FinancialPlotTests:XCTestCase {
+    func testYahooIndexBarsDecodeFieldsOnceAndPreserveFallbacks() throws {
+        let json=Data("""
+        {"open":[10,null,30,40],"high":[12,22,null,42],"low":[9,0,28,39],"close":[11,21,31,41]}
+        """.utf8)
+        let quote=try XCTUnwrap(JSONSerialization.jsonObject(with:json) as? [String:Any])
+        let closes=try XCTUnwrap(quote["close"] as? [Any])
+        let bars=IndexSeries.yahooBars(times:[1,2,3,5],quote:quote,closes:closes,now:Date(timeIntervalSince1970:4))
+        XCTAssertEqual(bars.count,3)
+        XCTAssertEqual(bars[0].open,10)
+        XCTAssertEqual(bars[1].open,21)
+        XCTAssertEqual(bars[1].low,21)
+        XCTAssertEqual(bars[2].high,31)
+        XCTAssertEqual(bars[2].low,28)
+        XCTAssertEqual(bars[2].date,Date(timeIntervalSince1970:3))
+    }
+    func testYahooIndexLongSeries() throws {
+        let count=30_000
+        let values=Array(repeating:100.0,count:count)
+        let data=try JSONSerialization.data(withJSONObject:["open":values,"high":values,"low":values,"close":values])
+        let quote=try XCTUnwrap(JSONSerialization.jsonObject(with:data) as? [String:Any])
+        let closes=try XCTUnwrap(quote["close"] as? [Any])
+        let start=ProcessInfo.processInfo.systemUptime
+        let bars=IndexSeries.yahooBars(times:(0..<count).map(Double.init),quote:quote,closes:closes,now:Date(timeIntervalSince1970:Double(count)))
+        print("YAHOO index \(count) bars: \((ProcessInfo.processInfo.systemUptime-start)*1000) ms")
+        XCTAssertEqual(bars.count,count)
+    }
     func testIndexPreviousCloseRequiresPositiveFiniteSourceValue() {
         XCTAssertEqual(IndexSeries.previousClose("123.45"),123.45)
         XCTAssertEqual(IndexSeries.previousClose(NSNumber(value:100)),100)

@@ -40,6 +40,22 @@ enum IndexSeries {
     static func fetch(_ id: String, period: String) async -> [TrendBar] {
         await fetchResult(id,period:period).bars
     }
+    static func yahooBars(times:[Double],quote:[String:Any],closes:[Any],now:Date) -> [TrendBar] {
+        // JSON arrays may bridge through NSArray. Decode each field once so
+        // processing a long series does not repeatedly bridge whole arrays.
+        let opens=quote["open"] as? [Any]
+        let highs=quote["high"] as? [Any]
+        let lows=quote["low"] as? [Any]
+        let cutoff=now.timeIntervalSince1970
+        func value(_ values:[Any]?,_ i:Int,_ fallback:Double) -> Double {
+            guard let values, i<values.count, let v=values[i] as? Double, v.isFinite, v>0 else { return fallback }
+            return v
+        }
+        return times.enumerated().compactMap { i,t in
+            guard i<closes.count, let c=closes[i] as? Double, c.isFinite, c>0, t.isFinite, t<=cutoff else { return nil }
+            return TrendBar(date:Date(timeIntervalSince1970:t),open:value(opens,i,c),high:value(highs,i,c),low:value(lows,i,c),close:c)
+        }
+    }
     static func fetchResult(_ id:String,period:String) async -> IndexSeriesResult {
         let minute=["today","five"].contains(period)
         if let code=tencent(id) {
@@ -85,13 +101,7 @@ enum IndexSeries {
               meta["symbol"] as? String == key, meta["instrumentType"] as? String == "INDEX",
               let times=result["timestamp"] as? [Double], let ind=result["indicators"] as? [String:Any],
               let quote=(ind["quote"] as? [[String:Any]])?.first, let closes=quote["close"] as? [Any] else { return IndexSeriesResult() }
-        let bars: [TrendBar]=times.enumerated().compactMap { i,t in
-            guard i<closes.count, let c=closes[i] as? Double, c>0, t<=Date().timeIntervalSince1970 else { return nil }
-            func value(_ field:String) -> Double {
-                guard let a=quote[field] as? [Any], i<a.count, let v=a[i] as? Double, v>0 else { return c }; return v
-            }
-            return TrendBar(date:Date(timeIntervalSince1970:t),open:value("open"),high:value("high"),low:value("low"),close:c)
-        }
+        let bars=yahooBars(times:times,quote:quote,closes:closes,now:Date())
         if period == "today", let last=bars.last {
             var cal=Calendar(identifier:.gregorian)
             cal.timeZone=TimeZone(identifier:meta["exchangeTimezoneName"] as? String ?? "UTC") ?? .gmt

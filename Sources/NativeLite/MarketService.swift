@@ -45,6 +45,17 @@ enum MarketService {
     }
     static func parseQuotes(_ text: String, requested: [String:String], now: Date = Date()) -> [String:Quote] {
         var result: [String:Quote] = [:]
+        // Formatters stay local to this batch and are never shared by quote tasks.
+        var formatters:[Currency:DateFormatter]=[:]
+        func formatter(_ currency:Currency) -> DateFormatter {
+            if let existing=formatters[currency] { return existing }
+            let f=DateFormatter()
+            f.locale=Locale(identifier:"en_US_POSIX")
+            f.timeZone=TimeZone(identifier:currency == .usd ? "America/New_York" : currency == .hkd ? "Asia/Hong_Kong" : "Asia/Shanghai")
+            f.dateFormat=currency == .usd ? "yyyy-MM-dd HH:mm:ss" : currency == .hkd ? "yyyy/MM/dd HH:mm:ss" : "yyyyMMddHHmmss"
+            formatters[currency]=f
+            return f
+        }
         for line in text.split(separator: ";") {
             let parts = line.split(separator: "\"", omittingEmptySubsequences: false)
             guard parts.count >= 2 else { continue }
@@ -58,11 +69,7 @@ enum MarketService {
             guard actual == symbol, let price = Decimal(string: f[3]), price > 0 else { continue }
             if symbol == "ANT", (Decimal(string: f[6]) ?? 0) <= 0 { continue }
             let c = currencyForSymbol(symbol)
-            let fmt = DateFormatter()
-            fmt.locale = Locale(identifier: "en_US_POSIX")
-            fmt.timeZone = TimeZone(identifier: c == .usd ? "America/New_York" : c == .hkd ? "Asia/Hong_Kong" : "Asia/Shanghai")
-            fmt.dateFormat = c == .usd ? "yyyy-MM-dd HH:mm:ss" : c == .hkd ? "yyyy/MM/dd HH:mm:ss" : "yyyyMMddHHmmss"
-            guard let stamp = fmt.date(from: f[30]), stamp <= now.addingTimeInterval(120) else { continue }
+            guard let stamp = formatter(c).date(from:f[30]), stamp <= now.addingTimeInterval(120) else { continue }
             let prev = Decimal(string: f[4]).flatMap { $0 > 0 ? $0 : nil }
             result[symbol] = Quote(symbol: symbol, name: f[1], price: price, previousClose: prev, sourceTime: stamp, fetchedAt: now, capitalization: f.count > 45 ? Double(f[45]).map { $0 * 1e8 } : nil,
                 fiveDay: (c == .usd ? 55 : c == .cny ? 63 : -1).flatMapIndex(f),
