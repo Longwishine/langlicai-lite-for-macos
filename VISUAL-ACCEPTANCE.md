@@ -188,3 +188,10 @@ K 线可见上限按个股 120 根、组合 60 根处理，缺失周期不会凭
 按 Android HeatmapTileLayout 的宽高阈值、名称回退、百分比缩放、标志优先级和基线计算绘制。交互画布与分享图共用图块规则。使用 AOSP Roboto 700 和项目已有的 Noto Sans CJK SC Bold，字体来源及 Apache 许可随包保留。图块边距与行业标题箭头按安卓画布的 dp 规则投影。
 
 全屏工具默认显示黑色折叠按钮。鼠标进入展开缩放与退出，移开或点击地图收起。放大后提供复位，Esc 和快捷键继续退出。隔离应用验证了悬停展开、移开折叠、外部点击和 Esc。真实设备的多指手势以及不同屏幕密度下的逐像素对照仍需验收。
+
+从 Android 源码提取图块布局对象，使用同一确定性文字测量函数比较 2160 组宽高、名称、标志及涨跌幅组合。此测试验证规则与阈值，字体栅格仍需屏幕对照。
+
+```bash
+KOTLINC=/path/to/kotlinc KOTLIN_STDLIB=/path/to/kotlin-stdlib.jar \
+  bash scripts/test-heatmap-label-parity.sh /path/to/android
+```
