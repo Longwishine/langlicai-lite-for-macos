@@ -366,11 +366,13 @@ struct MarketIndexPanel:View, Equatable {
     }
     private var header:some View {
         HStack(spacing:4) {
-            Text("指数名称").frame(maxWidth:.infinity,alignment:.leading)
-            Text("分时走势").frame(width:paired ? 48 : 56)
-            Text("点位 / 涨跌").frame(width:57,alignment:.trailing)
+            CompactTrendColumns(trailing:64) {
+                Text("指数名称").frame(maxWidth:.infinity,alignment:.leading)
+                Text("分时走势").frame(maxWidth:.infinity)
+                Text("点位 / 涨跌").frame(maxWidth:.infinity,alignment:.trailing)
+            }
             Color.clear.frame(width:24,height:1)
-        }.font(.system(size:10)).foregroundStyle(Ink.muted).padding(.horizontal,12).padding(.vertical,8)
+        }.font(.system(size:10)).foregroundStyle(Ink.muted).padding(.leading,12).padding(.trailing,3).padding(.vertical,8)
             .frame(maxWidth:.infinity)
     }
     private func tint(_ i:MarketIndex) -> Color {
@@ -392,7 +394,7 @@ struct MarketIndexPanel:View, Equatable {
         return HStack(spacing:10) {
             IndexFlag(code:IndexPresentation.flag(i.id),width:expanded ? 28 : 24)
             VStack(alignment:.leading,spacing:expanded ? 2 : 3) {
-                Text(i.name).font(.system(size:expanded ? 15 : 14.5,weight:.semibold)).lineLimit(1)
+                Text(i.name).font(.system(size:expanded ? 15 : 14.5,weight:.semibold)).lineLimit(1).truncationMode(.tail)
                 HStack(spacing:5) {
                     if let stamp, IndexPresentation.live(i.status,fetched:stamp,now:now) {
                         IndexTradingPulse(expires:stamp.addingTimeInterval(120))
@@ -405,15 +407,15 @@ struct MarketIndexPanel:View, Equatable {
     }
     private func row(_ i:MarketIndex,saved:Set<String>) -> some View {
         HStack(spacing:4) {
-            HStack(spacing:4) {
+            CompactTrendColumns(trailing:64) {
                 identity(i)
-                IndexSparkline(index:i,revision:fetched).equatable().frame(width:paired ? 48 : 56,height:36)
+                IndexSparkline(index:i,revision:fetched).equatable().frame(height:36)
                 VStack(alignment:.trailing,spacing:3) {
                     Text(IndexPresentation.value(i.value)).font(.system(size:14,weight:.bold)).lineLimit(1).minimumScaleFactor(0.65)
                     Text(IndexPresentation.change(i.change)).font(.system(size:10,weight:.semibold))
                         .foregroundStyle(tint(i)).padding(.horizontal,5).padding(.vertical,2)
                         .background(tint(i).opacity(0.12),in:RoundedRectangle(cornerRadius:6))
-                }.frame(width:57,alignment:.trailing)
+                }.frame(maxWidth:.infinity,alignment:.trailing)
             }.contentShape(Rectangle()).onTapGesture { open(i) }
             star(i,saved:saved)
         }.padding(.leading,12).padding(.trailing,3).padding(.vertical,8).frame(maxWidth:.infinity,minHeight:62)

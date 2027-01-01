@@ -4,6 +4,32 @@ import CryptoKit
 @testable import NativeLite
 
 final class TokenMotionTests:XCTestCase {
+    @MainActor func testWideLiveResizeReusesTokenLayers() throws {
+        let window=NSWindow(contentRect:CGRect(x:0,y:0,width:320,height:260),styleMask:[.borderless],backing:.buffered,defer:false)
+        window.isReleasedWhenClosed=false
+        let view=TokenMarqueeView()
+        window.contentView=view
+        view.frame=CGRect(x:0,y:0,width:320,height:260)
+        view.configure(rows:TokenMotion.lanes(TokenCatalog.us),running:true) {_ in}
+        view.layout()
+        let clips=try XCTUnwrap(view.layer?.sublayers)
+        let strips=clips.compactMap {$0.sublayers?.first}
+        let initial=try XCTUnwrap(strips.first?.sublayers).map(ObjectIdentifier.init)
+        view.viewWillStartLiveResize()
+        let start=ProcessInfo.processInfo.systemUptime
+        for step in 0..<360 {
+            let phase=step<180 ? step : 359-step
+            view.setFrameSize(CGSize(width:320+CGFloat(phase)*11,height:260))
+            view.layout()
+        }
+        let elapsed=ProcessInfo.processInfo.systemUptime-start
+        view.viewDidEndLiveResize()
+        let final=try XCTUnwrap(strips.first?.sublayers)
+        XCTAssertEqual(final.prefix(initial.count).map(ObjectIdentifier.init),initial)
+        XCTAssertGreaterThanOrEqual(final.count,TokenMotion.marqueeCellCount(width:2289))
+        print(String(format:"TOKEN wide live resize 360 layouts: %.2f ms, %d layers per lane",elapsed*1000,final.count))
+        view.stop(); window.close()
+    }
     @MainActor func testGrowingViewportContinuesEachLaneWithoutSkippingSymbols() throws {
         let view=TokenMarqueeView()
         let window=NSWindow(contentRect:CGRect(x:0,y:0,width:320,height:260),styleMask:[.borderless],backing:.buffered,defer:false)

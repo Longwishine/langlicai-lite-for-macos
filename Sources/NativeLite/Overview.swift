@@ -341,11 +341,11 @@ struct HoldingsPage: View {
             .contextMenu { holdingActions(row.position) }
     }
     var tableHeader:some View {
-        HStack(spacing:4) {
+        CompactTrendColumns {
             Text("持仓名称").frame(maxWidth:.infinity,alignment:.leading)
-            Text("分时走势").frame(width:wide ? 48 : 60)
+            Text("分时走势").frame(maxWidth:.infinity)
             Button { showChange.toggle() } label: {
-                Text(showChange ? "现价/涨跌" : "现价/盈亏").frame(width:60,alignment:.trailing)
+                Text(showChange ? "现价/涨跌" : "现价/盈亏").frame(maxWidth:.infinity,alignment:.trailing)
             }.buttonStyle(.plain).help("切换涨跌或持仓盈亏")
         }.font(.system(size:10)).foregroundStyle(Ink.muted).padding(.horizontal,12).padding(.vertical,9)
             .frame(maxWidth:.infinity)

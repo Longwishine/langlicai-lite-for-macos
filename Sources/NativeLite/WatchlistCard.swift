@@ -148,10 +148,10 @@ struct WatchlistCard: View {
         }.buttonStyle(.plain)
     }
     private var tableHeader:some View {
-        HStack(spacing:4) {
+        CompactTrendColumns {
             Text("标的名称").frame(maxWidth:.infinity,alignment:.leading)
-            Text("分时走势").frame(width:wide ? 48 : 60)
-            Text("最新 / 涨跌").frame(width:60,alignment:.trailing)
+            Text("分时走势").frame(maxWidth:.infinity)
+            Text("最新 / 涨跌").frame(maxWidth:.infinity,alignment:.trailing)
         }.font(.system(size:10)).foregroundStyle(Ink.muted).padding(.horizontal,12).padding(.vertical,9)
             .frame(maxWidth:.infinity)
     }
@@ -207,9 +207,9 @@ struct WatchlistCard: View {
         let identity=HStack(spacing:8) {
             StockBadge(symbol:s,size:30)
             VStack(alignment:.leading,spacing:2) {
-                Text(name(s)).font(.system(size:14,weight:.semibold)).lineLimit(1)
+                Text(name(s)).font(.system(size:14,weight:.semibold)).lineLimit(1).truncationMode(.tail)
                 HStack(spacing:4) {
-                    Text(s).font(.system(size:10)).foregroundStyle(Ink.muted)
+                    Text(s).font(.system(size:10)).foregroundStyle(Ink.muted).lineLimit(1).truncationMode(.tail)
                     if held.contains(s) { Image(systemName:"briefcase.fill").font(.system(size:9)).foregroundStyle(Ink.muted).help("已持仓") }
                     if let kind=store.compactSession(s,regularOnly:store.isRowRegular(s)) {
                         SessionBadge(kind:kind,bare:true)
@@ -228,10 +228,10 @@ struct WatchlistCard: View {
         }
         return Group {
             if compact {
-                HStack(spacing:6) {
+                CompactTrendColumns {
                     identity
-                    MiniTrend(symbol:s,preview:store.preview,sampleChange:sample,movement:d,revision:q?.sourceTime).frame(width:wide ? 48 : 60)
-                    latest.frame(width:60,alignment:.trailing)
+                    MiniTrend(symbol:s,preview:store.preview,sampleChange:sample,movement:d,revision:q?.sourceTime)
+                    latest.frame(maxWidth:.infinity,alignment:.trailing)
                 }.padding(.horizontal,12).padding(.vertical,8).frame(maxWidth:.infinity,minHeight:66)
             } else {
                 VStack(alignment:.leading,spacing:10) {

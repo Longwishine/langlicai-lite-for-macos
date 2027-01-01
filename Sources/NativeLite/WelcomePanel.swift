@@ -21,6 +21,8 @@ struct WelcomePanel:View {
         let chart:Bool
     }
     private let releases:[(String,[Highlight])]=[
+        ("0.10.97",[
+            .init(title:"紧凑列表分时宽度",detail:"持仓、自选和指数列表随窗口扩展分时，长名称超过上限时显示省略号。",chart:true)]),
         ("0.10.96",[
             .init(title:"代币池随窗口铺满",detail:"单列和双列均根据窗口宽度展示滚动标志，双列金额与走势卡片等高。",chart:true)]),
         ("0.10.95",[

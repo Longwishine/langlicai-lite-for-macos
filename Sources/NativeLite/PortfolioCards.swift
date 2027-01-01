@@ -281,6 +281,41 @@ actor MinuteCache {
         await PortfolioHistory.minutes(symbol,five:false).map(\.close)
     }
 }
+
+/// Shared column allocation for compact quote lists and their headers.
+struct CompactTrendColumns: Layout {
+    var trailing:CGFloat=76
+    static let nameLimit:CGFloat=200
+    static let minimumTrend:CGFloat=52
+    static func widths(_ width:CGFloat,trailing:CGFloat=76) -> (name:CGFloat,trend:CGFloat,quote:CGFloat) {
+        let width=max(0,width), gap=min(8,width/4)
+        let quote=min(trailing,max(0,width*0.32))
+        let available=max(0,width-2*gap-quote)
+        let minimum=min(minimumTrend,available*0.45)
+        let name=min(nameLimit,max(0,available-minimum))
+        return (name,max(0,available-name),quote)
+    }
+    private func gap(_ width:CGFloat) -> CGFloat { min(8,max(0,width)/4) }
+    func sizeThatFits(proposal:ProposedViewSize,subviews:Subviews,cache:inout ()) -> CGSize {
+        let width=proposal.width.flatMap {$0.isFinite ? max(0,$0) : nil} ?? 320
+        let w=Self.widths(width,trailing:trailing)
+        let widths=[w.name,w.trend,w.quote]
+        let height=subviews.enumerated().map { index,view in
+            view.sizeThatFits(ProposedViewSize(width:widths[min(index,2)],height:nil)).height
+        }.max() ?? 0
+        return CGSize(width:width,height:height)
+    }
+    func placeSubviews(in bounds:CGRect,proposal:ProposedViewSize,subviews:Subviews,cache:inout ()) {
+        let w=Self.widths(bounds.width,trailing:trailing), widths=[w.name,w.trend,w.quote]
+        var x=bounds.minX
+        for (index,view) in subviews.enumerated() where index<3 {
+            view.place(at:CGPoint(x:x,y:bounds.midY),anchor:.leading,
+                       proposal:ProposedViewSize(width:widths[index],height:bounds.height))
+            x+=widths[index]+gap(bounds.width)
+        }
+    }
+}
+
 struct MiniTrend: View {
     let symbol: String
     let preview: Bool
@@ -383,9 +418,9 @@ struct HoldingRow: View {
         HStack(spacing:10) {
             StockBadge(symbol:position.symbol,size:size)
             VStack(alignment:.leading,spacing:2) {
-                Text(metrics.name).font(.system(size:compact ? 14 : 15,weight:.bold)).lineLimit(1)
+                Text(metrics.name).font(.system(size:compact ? 14 : 15,weight:.bold)).lineLimit(1).truncationMode(.tail)
                 HStack(spacing:3.5) {
-                    Text(position.symbol).font(.system(size:11)).foregroundStyle(Ink.muted)
+                    Text(position.symbol).font(.system(size:11)).foregroundStyle(Ink.muted).lineLimit(1).truncationMode(.tail)
                     if compact, let kind=store.compactSession(position.symbol,regularOnly:store.isRowRegular(position.symbol)) {
                         SessionBadge(kind:kind,bare:true)
                     }
@@ -436,12 +471,11 @@ struct HoldingRow: View {
     private var rowContent: some View {
         Group {
             if compact {
-                HStack(spacing:8) {
+                CompactTrendColumns {
                     identity(30)
                     MiniTrend(symbol:position.symbol,preview:store.preview,
                         reference:previous.map { NSDecimalNumber(decimal:$0).doubleValue },movement:delta)
-                        .frame(width:narrow ? 48 : 60)
-                    priceChange
+                    priceChange.frame(maxWidth:.infinity,alignment:.trailing)
                 }
             } else {
                 VStack(alignment:.leading,spacing:9) {
