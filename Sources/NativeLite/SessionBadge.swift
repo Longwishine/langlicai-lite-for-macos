@@ -100,10 +100,7 @@ struct SessionBadge:View {
 extension PortfolioStore {
     func compactSession(_ symbol:String,regularOnly:Bool=false,now:Date=Date()) -> SessionBadgeKind? {
         guard advanced && !regularOnly && currencyForSymbol(symbol) == .usd else { return nil }
-        let weekendMark:Quote? = data.quotes[symbol].flatMap {
-            WeekendMarket.valuationQuote(regular:$0,live:weekendQuotes[symbol],
-                                         archive:data.extendedArchive?[symbol] ?? [:],now:now)
-        }
+        let weekendMark=weekendValuationQuote(symbol,now:now)
         let live=weekendMark != nil && weekendQuotes[symbol]?.time == weekendMark?.sourceTime
         return SessionBadgeKind.compact(advanced:advanced,regularOnly:regularOnly,currency:currencyForSymbol(symbol),
             phase:weekendMark != nil && !live ? .post : valuationMark(symbol,now:now)?.phase,

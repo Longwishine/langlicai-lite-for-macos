@@ -202,6 +202,7 @@ enum HoldingsWeatherSamples {
                           weekend:[String:WeekendQuote],archive:[String:[String:ExtendedMark]],
                           fx:FX?,advanced:Bool,now:Date) -> [(Double,Double)] {
         let phase=ExchangeCalendar.phase(now)
+        let weekendContext=advanced ? WeekendMarket.context(now:now) : nil
         return positions.compactMap { p in
             let cal=ExchangeCalendar.calendar(p.currency)
             let today=cal.startOfDay(for:now)
@@ -223,8 +224,9 @@ enum HoldingsWeatherSamples {
                 } else { expected=ExchangeCalendar.latestClosed(now,p.currency) }
                 guard let expected, cal.isDate(q.sourceTime,inSameDayAs:expected) else { return nil }
             }
-            let weekendQuote:Quote? = advanced && p.currency == .usd ? regular[p.symbol].flatMap {
-                WeekendMarket.valuationQuote(regular:$0,live:weekend[p.symbol],archive:archive[p.symbol] ?? [:],now:now)
+            let weekendQuote:Quote? = p.currency == .usd ? weekendContext.flatMap { context in regular[p.symbol].flatMap {
+                WeekendMarket.valuationQuote(regular:$0,live:weekend[p.symbol],archive:archive[p.symbol] ?? [:],now:now,context:context)
+            }
             } : nil
             let price=weekendQuote?.price ?? q.price
             let base=weekendQuote?.previousClose ?? q.previousClose

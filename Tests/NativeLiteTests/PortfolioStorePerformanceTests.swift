@@ -3,6 +3,27 @@ import Combine
 @testable import NativeLite
 
 final class PortfolioStorePerformanceTests:XCTestCase {
+    @MainActor func testRowsAndSnapshotShareWeekendSelectionAndExpiry() throws {
+        let folder=FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let store=PortfolioStore(directory:folder)
+        let original=store.advanced
+        defer { store.advanced=original; try? FileManager.default.removeItem(at:folder) }
+        store.advanced=true
+        let formatter=ISO8601DateFormatter()
+        let close=try XCTUnwrap(formatter.date(from:"2026-12-04T21:00:00Z"))
+        let now=try XCTUnwrap(formatter.date(from:"2026-12-05T12:00:00Z"))
+        let regular=quote(100,close)
+        let live=WeekendQuote(price:115,time:now.addingTimeInterval(-10),source:"test")
+        store.acceptRegularQuotes(["AAPL":regular])
+        store.weekendQuotes=["AAPL":live]
+        let direct=WeekendMarket.valuationQuote(regular:regular,live:live,archive:[:],now:now)
+        XCTAssertEqual(store.displayQuote("AAPL",now:now)?.price,direct?.price)
+        XCTAssertEqual(store.weekendValuationQuote("AAPL",now:now)?.sourceTime,live.time)
+        XCTAssertEqual(store.displayQuote("AAPL",regularOnly:true,now:now)?.price,100)
+        XCTAssertEqual(store.displayQuote("AAPL",now:now.addingTimeInterval(51))?.price,100)
+        XCTAssertNil(store.weekendValuationQuote("AAPL",now:now.addingTimeInterval(51)))
+        XCTAssertEqual(store.displayQuote("AAPL",now:now)?.price,115)
+    }
     private func time(_ hour:Int,_ minute:Int,_ second:Int=0) -> Date {
         ExchangeCalendar.calendar(.usd).date(from:DateComponents(
             year:2026,month:6,day:1,hour:hour,minute:minute,second:second))!

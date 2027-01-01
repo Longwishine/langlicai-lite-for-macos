@@ -21,6 +21,8 @@ struct WelcomePanel:View {
         let chart:Bool
     }
     private let releases:[(String,[Highlight])]=[
+        ("0.10.110",[
+            .init(title:"报价状态复用",detail:"列表与组合复用同一报价快照，减少逐行交易时段计算。",chart:true)]),
         ("0.10.109",[
             .init(title:"分钟行情解析",detail:"按交易所日期批量解析分钟时间，减少日期格式器开销。",chart:true)]),
         ("0.10.108",[

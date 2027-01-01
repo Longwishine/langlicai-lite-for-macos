@@ -84,6 +84,7 @@ struct FeedReport {
         var advanced:Bool
         var preview:Bool
         var marks:[String:ExtendedMark]
+        var weekendMarks:[String:Quote]
         var quotes:[String:Quote]
     }
     private var cachedSnapshot:ValuationSnapshot?
@@ -102,12 +103,7 @@ struct FeedReport {
     }
     func valuationMark(_ symbol:String,now:Date) -> ExtendedMark? {
         guard advanced && !preview else { return nil }
-        let phase=ExchangeCalendar.phase(now)
-        if let mark=extendedQuotes[symbol], mark.phase==phase, mark.quote.sourceTime<=now { return mark }
-        if phase == .pre, let archive=data.extendedArchive?[symbol] {
-            return ExtendedArchive.inherited(archive,now:now)
-        }
-        return nil
+        return valuationSnapshot(now:now).marks[symbol]
     }
     /// Share the same price selection across rows and aggregate calculations.
     /// Session transitions are minute-aligned, while quotes and entries can
@@ -130,11 +126,14 @@ struct FeedReport {
             }
         }
         var quotes=data.quotes
+        var weekendMarks:[String:Quote]=[:]
         for (symbol,mark) in marks { quotes[symbol]=mark.quote }
-        if advanced && !preview && ExchangeCalendar.weekendWindow(now) != nil {
+        if advanced && !preview, let context=WeekendMarket.context(now:now) {
             for (symbol,regular) in data.quotes where currencyForSymbol(symbol) == .usd {
                 if let mark=WeekendMarket.valuationQuote(regular:regular,live:weekendQuotes[symbol],
-                    archive:data.extendedArchive?[symbol] ?? [:],now:now) { quotes[symbol]=mark }
+                    archive:data.extendedArchive?[symbol] ?? [:],now:now,context:context) {
+                    quotes[symbol]=mark; weekendMarks[symbol]=mark
+                }
             }
         }
         var expires=Date(timeIntervalSince1970:(floor(now.timeIntervalSince1970/60)+1)*60)
@@ -152,18 +151,20 @@ struct FeedReport {
                 boundary(quote.time.addingTimeInterval(60))
             }
         }
-        let snapshot=ValuationSnapshot(created:now,expires:expires,advanced:advanced,preview:preview,marks:marks,quotes:quotes)
+        let snapshot=ValuationSnapshot(created:now,expires:expires,advanced:advanced,preview:preview,
+                                       marks:marks,weekendMarks:weekendMarks,quotes:quotes)
         cachedSnapshot=snapshot
         return snapshot
     }
     var valuationMarks: [String:ExtendedMark] { valuationSnapshot(now:Date()).marks }
+    func weekendValuationQuote(_ symbol:String,now:Date) -> Quote? {
+        guard advanced && !preview else { return nil }
+        return valuationSnapshot(now:now).weekendMarks[symbol]
+    }
     func displayQuote(_ symbol:String,regularOnly:Bool=false,now:Date=Date()) -> Quote? {
         guard let regular=data.quotes[symbol] else { return nil }
         guard advanced && !preview && !regularOnly else { return regular }
-        if currencyForSymbol(symbol) == .usd,
-           let weekend=WeekendMarket.valuationQuote(regular:regular,live:weekendQuotes[symbol],
-                archive:data.extendedArchive?[symbol] ?? [:],now:now) { return weekend }
-        return valuationMark(symbol,now:now)?.quote ?? regular
+        return valuationSnapshot(now:now).quotes[symbol] ?? regular
     }
     func valuationQuotes(at now:Date) -> [String:Quote] { valuationSnapshot(now:now).quotes }
     var valuationQuotes: [String:Quote] { valuationQuotes(at:Date()) }

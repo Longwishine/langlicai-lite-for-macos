@@ -20,11 +20,26 @@ extension ExchangeCalendar {
     }
 }
 enum WeekendMarket {
+    struct ValuationContext {
+        let start:Date
+        let end:Date
+        let last:Date
+    }
+    static func context(now:Date) -> ValuationContext? {
+        guard let (start,end)=ExchangeCalendar.weekendWindow(now),
+              let last=ExchangeCalendar.latestClosed(now,.usd) else { return nil }
+        return ValuationContext(start:start,end:end,last:last)
+    }
     /// Preserve the actual source time when using a live weekend mark or a
     /// previously recorded post-market close. A carried mark is never retimed.
     static func valuationQuote(regular:Quote,live:WeekendQuote?,archive:[String:ExtendedMark],now:Date) -> Quote? {
-        guard let (start,end)=ExchangeCalendar.weekendWindow(now),
-              let last=ExchangeCalendar.latestClosed(now,.usd), regular.price>0, regular.sourceTime<=now,
+        guard let context=context(now:now) else { return nil }
+        return valuationQuote(regular:regular,live:live,archive:archive,now:now,context:context)
+    }
+    static func valuationQuote(regular:Quote,live:WeekendQuote?,archive:[String:ExtendedMark],now:Date,
+                               context:ValuationContext) -> Quote? {
+        let start=context.start, end=context.end, last=context.last
+        guard regular.price>0, regular.sourceTime<=now,
               ExchangeCalendar.calendar(.usd).isDate(regular.sourceTime,inSameDayAs:last) else { return nil }
         if let live, live.price>0, live.time>=start, live.time<end,
            (-5...60).contains(now.timeIntervalSince(live.time)) {
