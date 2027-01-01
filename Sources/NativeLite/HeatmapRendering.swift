@@ -17,6 +17,11 @@ struct HeatmapRenderRow:Equatable {
     let value:Double?
     let capitalization:Double?
     let favorite:Bool
+    let percent:String
+    init(layout:HeatmapLayoutRow,value:Double?,capitalization:Double?,favorite:Bool) {
+        self.layout=layout; self.value=value; self.capitalization=capitalization; self.favorite=favorite
+        percent=HeatmapTileLabel.formatPercent(value)
+    }
 }
 struct HeatmapLayoutKey:Equatable {
     let rows:[HeatmapLayoutRow]
@@ -104,6 +109,7 @@ struct HeatmapRenderLayout {
 struct HeatmapRenderValues:Equatable {
     let rows:[String:HeatmapRenderRow]
     let groups:[String:Double]
+    let groupPercents:[String:String]
     init(_ input:[HeatmapRenderRow]) {
         rows=Dictionary(input.map {($0.layout.stock.id,$0)},uniquingKeysWith:{first,_ in first})
         var sums:[String:(Double,Double)]=[:]
@@ -114,6 +120,7 @@ struct HeatmapRenderValues:Equatable {
             sums[group]=(old.0+v*cap,old.1+cap)
         }
         groups=sums.compactMapValues {$0.1>0 ? $0.0/$0.1 : nil}
+        groupPercents=groups.mapValues {HeatmapTileLabel.formatPercent($0)}
     }
 }
 
@@ -222,7 +229,9 @@ struct HeatmapCanvasView:View,Equatable {
                     context.fill(Path(r),with:.color(.black.opacity(0.48)))
                 }
                 let stock=tile.kind == .stock ? tile.stock : CatalogStock(id:tile.id,name:tile.title,group:tile.id)
-                let label=HeatmapTileLabel(stock:stock,value:value,width:r.width,height:r.height,group:tile.kind != .stock)
+                let percent=tile.kind == .stock ? row?.percent ?? "—" : values.groupPercents[tile.id] ?? "—"
+                let label=HeatmapTileLabel(stock:stock,value:value,width:r.width,height:r.height,
+                                           group:tile.kind != .stock,cachedPercent:percent)
                 let spec=label.resolve(hasLogo:tile.kind == .stock && images.hasImage(stock.id))
                 let stack=HeatmapTileStack(spec:spec,bounds:r)
                 if let rect=stack.logoRect, let image=images.image(stock.id) {

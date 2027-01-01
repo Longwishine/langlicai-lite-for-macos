@@ -1211,9 +1211,11 @@ struct HeatmapTileLabel:View {
     let width:CGFloat
     let height:CGFloat
     let group:Bool
-    var percent:String {
+    var cachedPercent:String?=nil
+    static func formatPercent(_ value:Double?) -> String {
         value.flatMap { $0.isFinite ? (abs($0)<0.005 ? "0.00%" : String(format:"%+.2f%%",$0)) : nil } ?? "—"
     }
+    var percent:String { cachedPercent ?? Self.formatPercent(value) }
     func resolve(hasLogo:Bool) -> HeatmapTileLabelSpec {
         let k=HeatmapTileStack.pointsPerDP
         return HeatmapTileTextMetrics().resolve(width:Float(width/k),height:Float(height/k),

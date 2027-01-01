@@ -87,6 +87,27 @@ final class HeatmapRenderBenchmarkTests:XCTestCase {
             print("HEATMAP_CANVAS count=\(count) layout_ms=\(layoutMs) first_ms=\(drawMs) background_decode_ms=\(decodeMs) warm_ms=\(warmMs)")
         }
     }
+    @MainActor func testZoomFrameRenderBenchmark() async throws {
+        guard ProcessInfo.processInfo.environment["HEATMAP_PERF"]=="1" else { throw XCTSkip("Opt-in benchmark") }
+        let rows=renderRows(CatalogStock.us), size=CGSize(width:1100,height:660)
+        let layout=HeatmapRenderLayout(key:HeatmapLayoutKey(rows:rows.map(\.layout),size:size,precise:true))
+        let values=HeatmapRenderValues(rows)
+        await HeatmapBadgeImages.shared.prepare(rows.map {$0.layout.stock.id})
+        let center=CGPoint(x:size.width/2,y:size.height/2)
+        let scales=(0...12).map {1+CGFloat($0)*0.125}
+        var timings:[Double]=[], zoom:CGFloat=1, pan=CGSize.zero
+        for next in scales+scales.reversed() {
+            pan=HeatmapPageViewport.zoomPan(pan,from:zoom,to:next,at:center,size:size)
+            zoom=next
+            let start=CFAbsoluteTimeGetCurrent()
+            let image=ImageRenderer(content:HeatmapCanvasView(layout:layout,values:values,zoom:zoom,pan:pan,
+                dark:true,highlight:false).frame(width:size.width,height:size.height)).cgImage
+            timings.append((CFAbsoluteTimeGetCurrent()-start)*1000)
+            XCTAssertNotNil(image)
+        }
+        let sorted=timings.sorted()
+        print("HEATMAP_ZOOM_FRAMES count=\(rows.count) frames=\(timings.count) median_ms=\(sorted[sorted.count/2]) p95_ms=\(sorted[Int(Double(sorted.count-1)*0.95)]) max_ms=\(sorted.last ?? 0)")
+    }
     @MainActor func testLegacyLayoutAndRenderBenchmark() async throws {
         guard ProcessInfo.processInfo.environment["HEATMAP_PERF"]=="1" else { throw XCTSkip("Opt-in benchmark") }
         let stocks=CatalogStock.us

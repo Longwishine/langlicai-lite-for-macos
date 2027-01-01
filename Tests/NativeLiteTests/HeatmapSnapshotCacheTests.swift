@@ -2,6 +2,20 @@ import XCTest
 @testable import NativeLite
 
 final class HeatmapSnapshotCacheTests:XCTestCase {
+    func testRenderSnapshotFormatsStockAndGroupChangesOnce() {
+        let stocks=[CatalogStock(id:"AAPL",name:"苹果",group:"科技"),CatalogStock(id:"MSFT",name:"微软",group:"科技")]
+        let rows=stocks.enumerated().map { i,stock in
+            HeatmapRenderRow(layout:HeatmapLayoutRow(stock:stock,weight:1,section:"45",sectionTitle:"科技"),
+                value:i==0 ? 1 : 3,capitalization:i==0 ? 100 : 300,favorite:false)
+        }
+        let snapshot=HeatmapRenderValues(rows)
+        XCTAssertEqual(snapshot.rows["AAPL"]?.percent,"+1.00%")
+        XCTAssertEqual(snapshot.groupPercents["45"],"+2.50%")
+        XCTAssertEqual(HeatmapTileLabel.formatPercent(nil),"—")
+        XCTAssertEqual(HeatmapTileLabel.formatPercent(.nan),"—")
+        XCTAssertEqual(HeatmapTileLabel.formatPercent(-0.001),"0.00%")
+        XCTAssertEqual(HeatmapTileLabel.formatPercent(-1.25),"-1.25%")
+    }
     private func key(scope:String="美股",period:String="1D",grouping:String="二级行业",
                      area:String="总市值",precise:Bool=true,route:[String]=[],
                      favorites:[String]=[],holdings:[HeatmapCatalogIdentity]=[]) -> HeatmapRenderSnapshotKey {
