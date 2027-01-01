@@ -11,12 +11,9 @@ struct WeatherDetail: View {
     @State private var choosing = false
     var score: WeatherScore? { WeatherScore.calculate(samples,holdings:holdings) }
     var valid: [(Double,Double)] { samples.filter {$0.0.isFinite && $0.1.isFinite && $0.1>0} }
-    var positive: Int { valid.filter {$0.0>=0}.count }
-    var dispersion: Double {
-        guard let score, let maxWeight=valid.map(\.1).max() else { return 0 }
-        let total=valid.reduce(0.0) {$0+$1.1/maxWeight}
-        return sqrt(valid.reduce(0.0) {$0+pow($1.0-score.average,2)*$1.1/maxWeight}/total)
-    }
+    var distribution: WeatherDistribution? { WeatherDistribution(samples) }
+    var positive: Int { distribution?.positive ?? 0 }
+    var dispersion: Double { distribution?.dispersion ?? 0 }
     var body: some View {
         ScrollView {
         VStack(alignment:.leading,spacing:14) {
@@ -61,9 +58,7 @@ struct WeatherDetail: View {
                     tile("走势分化",String(format:"%.2f",dispersion),Ink.text)
                 }
                 if holdings {
-                    let maxWeight=valid.map(\.1).max() ?? 0
-                    let total=valid.reduce(0.0) {$0+$1.1/max(1,maxWeight)}
-                    let largest=total>0 ? (maxWeight/max(1,maxWeight))/total*100 : 0
+                    let largest=(distribution?.largestWeight ?? 0)*100
                     tile("最大单一仓位",String(format:"%.1f%%",largest),Ink.text)
                 }
             } else {

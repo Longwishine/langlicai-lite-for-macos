@@ -238,6 +238,27 @@ enum HoldingsWeatherSamples {
         }
     }
 }
+/// The same valid samples used to score the weather, summarized for its presentation.
+struct WeatherDistribution {
+    let count:Int
+    let positive:Int
+    let worst:Double
+    let dispersion:Double
+    let largestWeight:Double
+    var negative:Int { count-positive }
+
+    init?(_ samples:[(Double,Double)]) {
+        let valid=samples.filter {$0.0.isFinite && $0.1.isFinite && $0.1>0}
+        guard let maxWeight=valid.map(\.1).max() else { return nil }
+        let total=valid.reduce(0.0) {$0+$1.1/maxWeight}
+        let average=valid.reduce(0.0) {$0+$1.0*($1.1/maxWeight)}/total
+        count=valid.count
+        positive=valid.filter {$0.0>=0}.count
+        worst=valid.map(\.0).min() ?? 0
+        dispersion=sqrt(valid.reduce(0.0) {$0+pow($1.0-average,2)*($1.1/maxWeight)}/total)
+        largestWeight=1/total
+    }
+}
 struct HoldingsWeather: View {
     @EnvironmentObject var store: PortfolioStore
     var wide=false
@@ -249,6 +270,7 @@ struct HoldingsWeather: View {
             extended:store.preview ? [:] : store.extendedQuotes,weekend:store.weekendQuotes,
             archive:store.data.extendedArchive ?? [:],fx:store.data.fx,advanced:store.advanced,now:Date())
         let score = WeatherScore.calculate(samples,holdings:true)
+        let distribution = WeatherDistribution(samples)
         VStack(alignment:.leading,spacing:8.5) {
             HStack {
                 Text("持仓天气").font(.system(size:13.5,weight:.bold)).foregroundStyle(Ink.muted); Spacer()
@@ -268,11 +290,53 @@ struct HoldingsWeather: View {
                         .foregroundStyle(score.average >= 0 ? Ink.up : Ink.down)
                 }
             }
+            if wide, let distribution {
+                Spacer(minLength:0)
+                WeatherBreadthBar(distribution:distribution)
+                HStack(alignment:.top,spacing:8) {
+                    weatherMetric("最弱样本",String(format:"%+.2f%%",distribution.worst),
+                                  color:distribution.worst == 0 ? Ink.muted : (distribution.worst > 0 ? Ink.up : Ink.down))
+                    weatherMetric("走势分化",String(format:"%.2f",distribution.dispersion),color:Ink.text)
+                    weatherMetric("最大单一仓位",String(format:"%.1f%%",distribution.largestWeight*100),color:Ink.text)
+                }
+            }
         }.padding(.horizontal,15).padding(.top,14.125).padding(.bottom,19.125)
             .frame(maxWidth:.infinity,minHeight:wide ? 150 : nil,maxHeight:fillHeight ? .infinity : nil,
                    alignment:.topLeading).surface()
             .windowSheet(isPresented:$detail,width:460,height:580) { WeatherDetail(title:"持仓天气",samples:samples,holdings:true) }
             .contentShape(Rectangle()).onTapGesture { detail=true }
+    }
+    private func weatherMetric(_ title:String,_ value:String,color:Color) -> some View {
+        VStack(alignment:.leading,spacing:3) {
+            Text(title).font(.system(size:10.5)).foregroundStyle(Ink.muted).lineLimit(1)
+            Text(value).font(.system(size:14,weight:.bold)).foregroundStyle(color).lineLimit(1)
+        }.frame(maxWidth:.infinity,alignment:.leading)
+    }
+}
+
+struct WeatherBreadthBar:View {
+    let distribution:WeatherDistribution
+    var body:some View {
+        VStack(spacing:5) {
+            HStack {
+                Text("上涨或持平  \(distribution.positive)").foregroundStyle(Ink.up)
+                Spacer()
+                Text("下跌  \(distribution.negative)")
+                    .foregroundStyle(distribution.negative > 0 ? Ink.down : Ink.muted)
+            }.font(.system(size:10.5,weight:.semibold))
+            GeometryReader { geometry in
+                let gap:CGFloat = distribution.positive > 0 && distribution.negative > 0 ? 3 : 0
+                let available=max(0,geometry.size.width-gap)
+                HStack(spacing:gap) {
+                    if distribution.positive > 0 {
+                        Capsule().fill(Ink.up).frame(width:available*CGFloat(distribution.positive)/CGFloat(distribution.count))
+                    }
+                    if distribution.negative > 0 {
+                        Capsule().fill(Ink.down).frame(width:available*CGFloat(distribution.negative)/CGFloat(distribution.count))
+                    }
+                }
+            }.frame(height:5)
+        }
     }
 }
 

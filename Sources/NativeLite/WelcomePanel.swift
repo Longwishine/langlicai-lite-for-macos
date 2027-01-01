@@ -21,6 +21,8 @@ struct WelcomePanel:View {
         let chart:Bool
     }
     private let releases:[(String,[Highlight])]=[
+        ("0.10.121",[
+            .init(title:"持仓天气宽屏布局",detail:"宽屏展示涨跌分布、最弱样本、走势分化和最大单一仓位。",chart:false)]),
         ("0.10.120",[
             .init(title:"分享徽标清晰度",detail:"大型金属徽章直接使用全幅原始标志，减少重复缩放。",chart:false)]),
         ("0.10.119",[

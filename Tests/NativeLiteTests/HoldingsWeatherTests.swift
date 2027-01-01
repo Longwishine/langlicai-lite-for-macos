@@ -2,6 +2,16 @@ import XCTest
 @testable import NativeLite
 
 final class HoldingsWeatherTests:XCTestCase {
+    func testDistributionUsesValidSamplesAndNormalizedWeights() throws {
+        let d=try XCTUnwrap(WeatherDistribution([(4,0.2),(-2,0.1),(0,0.1),(.nan,1),(1,0),(1,.infinity)]))
+        XCTAssertEqual(d.count,3)
+        XCTAssertEqual(d.positive,2)
+        XCTAssertEqual(d.negative,1)
+        XCTAssertEqual(d.worst,-2)
+        XCTAssertEqual(d.largestWeight,0.5,accuracy:1e-12)
+        XCTAssertEqual(d.dispersion,sqrt(6.75),accuracy:1e-12)
+        XCTAssertNil(WeatherDistribution([(1,0),(.nan,1)]))
+    }
     private func ny(_ text:String) -> Date {
         let f=DateFormatter()
         f.locale=Locale(identifier:"en_US_POSIX")
