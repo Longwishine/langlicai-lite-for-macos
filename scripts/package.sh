@@ -15,6 +15,7 @@ mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources" "$app/Contents/Helpers"
 lipo -create "$arm_bin/NativeLite" "$intel_bin/NativeLite" -output "$app/Contents/MacOS/NativeLite"
 lipo -create "$arm_bin/NativeLiteUpdater" "$intel_bin/NativeLiteUpdater" -output "$app/Contents/Helpers/NativeLiteUpdater"
 ditto "$arm_bin/NativeLite_NativeLite.bundle" "$app/Contents/Resources/NativeLite_NativeLite.bundle"
+python3 scripts/verify-badge-assets.py --bundle "$app/Contents/Resources/NativeLite_NativeLite.bundle"
 # Preserve the supplied macOS icon's size-specific artwork and transparent margins.
 bash scripts/verify-app-icon.sh
 ditto Assets/AppIcon.icns "$app/Contents/Resources/AppIcon.icns"

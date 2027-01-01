@@ -37,6 +37,8 @@ open "dist/浪理财Lite 原生.app"
 
 打包默认生成 arm64 和 x86_64 通用应用。修改 `VERSION` 和 `BUILD_NUMBER` 可设置版本。仓库的 `.github/workflows/native-macos.yml` 在推送到 `mac-native` 时自动构建。手动发布选项默认关闭，GitHub 需要在默认分支注册该工作流后才可从网页手动触发。源码压缩包内的 `ci/native-macos.yml` 是同一工作流的副本。
 
+打包会校验圆角应用图标，以及资源包内代币、ETF 和证券徽标的清单与文件校验值。也可用 `python3 scripts/verify-badge-assets.py --bundle /path/to/NativeLite_NativeLite.bundle` 单独检查资源包。
+
 ## 实现范围
 
 - 总览、明细、市场、热力图、市场消息、数据六个页面，支持窗口动态调整、深浅色与独立示例预览。
