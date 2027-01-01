@@ -109,6 +109,7 @@ struct IndexDetail: View {
     @State private var bars: [TrendBar]=[]
     @State private var selected:TrendBar?
     @State private var sourceZone:TimeZone?
+    @State private var previousClose:Double?
     @State private var loading=false
     private let periods=["today","five","day","week","month"]
     private var range:FinancialRange {
@@ -126,7 +127,12 @@ struct IndexDetail: View {
         if selected != nil && range.candle {
             return "\(stamp)  开\(StockPriceFormat.number(bar.open))  高\(StockPriceFormat.number(bar.high))  低\(StockPriceFormat.number(bar.low))  收\(StockPriceFormat.number(bar.close))"
         }
-        return stamp+"    "+StockPriceFormat.number(bar.close)
+        let price=StockPriceFormat.number(bar.close)
+        if range.candle {
+            let source=IndexSeries.tencent(index.id) != nil ? "腾讯行情" : "Yahoo Finance"
+            return source+"    "+stamp+"    收 "+price
+        }
+        return stamp+"    "+price
     }
     var body: some View {
         ScrollView {
@@ -154,7 +160,8 @@ struct IndexDetail: View {
                         .lineLimit(1).minimumScaleFactor(0.75)
                 }
                 FinancialChart(bars:bars,range:range,markets:[IndexSeries.chartMarket(index.id)],
-                    stock:true,indexZone:sourceZone ?? IndexSeries.displayZone(index.id),selected:$selected)
+                    baseline:period == "today" ? previousClose : nil,stock:true,
+                    indexZone:sourceZone ?? IndexSeries.displayZone(index.id),selected:$selected)
                     .frame(height:135)
             }
             Text(IndexSeries.tencent(index.id) != nil ? "腾讯行情 · 可能延迟" : "Yahoo Finance · 可能延迟")
@@ -162,9 +169,11 @@ struct IndexDetail: View {
         }.padding(22).frame(maxWidth:.infinity,alignment:.leading)
         }.frame(maxWidth:.infinity,maxHeight:.infinity)
         .task(id:period) {
-            loading=true; bars=[]; selected=nil; sourceZone=nil
+            loading=true; bars=[]; selected=nil; sourceZone=nil; previousClose=nil
             let result=await IndexSeries.fetchResult(index.id,period:period)
-            if !Task.isCancelled { bars=result.bars; sourceZone=result.zone; loading=false }
+            if !Task.isCancelled {
+                bars=result.bars; sourceZone=result.zone; previousClose=result.previous; loading=false
+            }
         }
     }
 }

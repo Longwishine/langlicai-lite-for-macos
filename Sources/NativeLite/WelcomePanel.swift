@@ -21,6 +21,8 @@ struct WelcomePanel:View {
         let chart:Bool
     }
     private let releases:[(String,[Highlight])]=[
+        ("0.10.123",[
+            .init(title:"指数分时参考线",detail:"指数详情使用行情源昨收价绘制参考线，K 线标题显示来源和收盘价。",chart:true)]),
         ("0.10.122",[
             .init(title:"持仓分享时段",detail:"持仓分享图显示对应交易时段，单一持仓组合分享保留持仓天数。",chart:false)]),
         ("0.10.121",[
