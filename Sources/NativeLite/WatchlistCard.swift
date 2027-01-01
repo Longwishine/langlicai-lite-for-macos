@@ -203,7 +203,6 @@ struct WatchlistCard: View {
     private func item(_ s:String) -> some View {
         let q=store.watchQuote(s)
         let d=change(s)
-        let sample=d.flatMap { diff in q?.previousClose.flatMap { $0>0 ? NSDecimalNumber(decimal:diff/$0*100).doubleValue : nil } }
         let identity=HStack(spacing:8) {
             StockBadge(symbol:s,size:30)
             VStack(alignment:.leading,spacing:2) {
@@ -230,7 +229,8 @@ struct WatchlistCard: View {
             if compact {
                 CompactTrendColumns {
                     identity
-                    MiniTrend(symbol:s,preview:store.preview,sampleChange:sample,movement:d,revision:q?.sourceTime)
+                    MiniTrend(symbol:s,preview:store.preview,
+                        reference:q?.previousClose.map { NSDecimalNumber(decimal:$0).doubleValue },revision:q?.sourceTime)
                     latest.frame(maxWidth:.infinity,alignment:.trailing)
                 }.padding(.horizontal,12).padding(.vertical,8).frame(maxWidth:.infinity,minHeight:66)
             } else {

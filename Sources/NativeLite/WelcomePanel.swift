@@ -21,6 +21,8 @@ struct WelcomePanel:View {
         let chart:Bool
     }
     private let releases:[(String,[Highlight])]=[
+        ("0.10.102",[
+            .init(title:"紧凑分时交易时间轴",detail:"分时按交易分钟排布，缺失区间断线，昨收参考线校验交易日。",chart:true)]),
         ("0.10.101",[
             .init(title:"紧凑分时加载",detail:"列表按需创建，限制分时请求并发并合并重复标的请求。",chart:true)]),
         ("0.10.100",[

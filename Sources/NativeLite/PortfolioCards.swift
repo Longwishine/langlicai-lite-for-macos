@@ -299,12 +299,12 @@ actor MinuteRequestLimiter {
 actor MinuteCache {
     static let shared=MinuteCache()
     private let limiter=MinuteRequestLimiter(limit:6)
-    private var running:[String:Task<[Double],Never>]=[:]
-    func prices(_ symbol:String) async -> [Double] {
+    private var running:[String:Task<[TrendBar],Never>]=[:]
+    func bars(_ symbol:String) async -> [TrendBar] {
         if let task=running[symbol] { return await task.value }
         let limiter=self.limiter
         let task=Task {
-            await limiter.run { await PortfolioHistory.minutes(symbol,five:false).map(\.close) }
+            await limiter.run { await PortfolioHistory.minutes(symbol,five:false) }
         }
         running[symbol]=task
         let result=await task.value
@@ -350,58 +350,54 @@ struct CompactTrendColumns: Layout {
 struct MiniTrend: View {
     let symbol: String
     let preview: Bool
-    var sampleChange:Double? = nil
     var reference:Double? = nil
-    var filled=false
-    var movement:Decimal? = nil
     var revision:Date? = nil
-    @State private var prices: [Double] = []
+    @State private var projection=CompactIntradayProjection(bars:[],currency:.usd)
+    private var baseline:Double? {
+        projection.previousClose(reference,quoteDate:revision,currency:currencyForSymbol(symbol))
+    }
     private var color:Color {
-        if let movement { return Ink.movement(movement) }
-        return (prices.last ?? 0) >= (prices.first ?? 0) ? Ink.up : Ink.down
+        let first=baseline ?? projection.points.first?.price ?? 0
+        let last=projection.points.last?.price ?? first
+        return Ink.movement(Decimal(last-first))
     }
     private func draw(in context:inout GraphicsContext, size:CGSize) {
-        let lo=prices.min() ?? 0
-        let hi=prices.max() ?? 0
-        let span=hi-lo
-        var ref=reference
-        if preview, let r=ref, let change=sampleChange {
-            ref=100*r/max(0.0001,100+change)
-        }
-        let baseline=ref.flatMap { value -> Double? in
-            span>0 && value >= lo-span*0.3 && value <= hi+span*0.3 ? value : nil
-        }
+        let points=projection.points
+        guard points.count>1 else { return }
+        let lo=points.map(\.price).min() ?? 0, hi=points.map(\.price).max() ?? 0
+        let baseline=self.baseline
         let lower=min(lo,baseline ?? lo)
         let upper=max(hi,baseline ?? hi)
         func y(_ value:Double) -> CGFloat {
             guard upper>lower else { return size.height/2 }
-            return (1-CGFloat((value-lower)/(upper-lower)))*max(0,size.height-4)+2
+            return (1-CGFloat((value-lower)/(upper-lower)))*max(0,size.height-8)+4
         }
-        var guide=Path()
-        let level=baseline.map(y) ?? size.height/2
-        guide.move(to:CGPoint(x:0,y:level))
-        guide.addLine(to:CGPoint(x:size.width,y:level))
-        context.stroke(guide,with:.color(Ink.muted.opacity(0.4)),style:StrokeStyle(lineWidth:0.7,dash:[3,3]))
-        guard prices.count>1 else { return }
-        var line=Path()
-        var last=CGPoint.zero
-        for (i,v) in prices.enumerated() {
-            last=CGPoint(x:CGFloat(i)/CGFloat(prices.count-1)*size.width,y:y(v))
-            if i == 0 { line.move(to:last) } else { line.addLine(to:last) }
+        if let baseline {
+            var guide=Path()
+            guide.move(to:CGPoint(x:0,y:y(baseline)))
+            guide.addLine(to:CGPoint(x:size.width,y:y(baseline)))
+            context.stroke(guide,with:.color(Ink.muted.opacity(0.6)),style:StrokeStyle(lineWidth:1,dash:[3,3]))
         }
         let tint=color
-        if filled {
+        let gradient=Gradient(colors:[tint.opacity(0.23),tint.opacity(0)])
+        var line=Path(), first=CGPoint.zero, last=CGPoint.zero
+        func finish() {
             var area=line
-            area.addLine(to:CGPoint(x:size.width,y:size.height))
-            area.addLine(to:CGPoint(x:0,y:size.height)); area.closeSubpath()
-            let gradient=Gradient(colors:[tint.opacity(0.23),tint.opacity(0.01)])
+            area.addLine(to:CGPoint(x:last.x,y:size.height))
+            area.addLine(to:CGPoint(x:first.x,y:size.height)); area.closeSubpath()
             context.fill(area,with:.linearGradient(gradient,startPoint:.zero,endPoint:CGPoint(x:0,y:size.height)))
+            context.stroke(line,with:.color(tint),style:StrokeStyle(lineWidth:1.25,lineCap:.round,lineJoin:.round))
         }
-        context.stroke(line,with:.color(tint),lineWidth:1.5)
-        if filled {
-            let dot=Path(ellipseIn:CGRect(x:last.x-2,y:last.y-2,width:4,height:4))
-            context.fill(dot,with:.color(tint))
+        for (i,p) in points.enumerated() {
+            let point=CGPoint(x:4+CGFloat(p.fraction)*max(0,size.width-8),y:y(p.price))
+            if p.startsSegment {
+                if i>0 { finish() }
+                line=Path(); line.move(to:point); first=point
+            } else { line.addLine(to:point) }
+            last=point
         }
+        finish()
+        context.fill(Path(ellipseIn:CGRect(x:last.x-2.1,y:last.y-2.1,width:4.2,height:4.2)),with:.color(tint))
     }
     var body: some View {
         Canvas { context,size in
@@ -411,11 +407,11 @@ struct MiniTrend: View {
             .task(id:symbol+"|"+String(preview)+"|"+String(revision?.timeIntervalSince1970 ?? 0)) {
                 if preview {
                     // A quote alone cannot supply an intraday series.
-                    prices=[]
+                    projection=CompactIntradayProjection(bars:[],currency:currencyForSymbol(symbol))
                     return
                 }
-                let result=await MinuteCache.shared.prices(symbol)
-                if !Task.isCancelled { prices=result }
+                let result=await MinuteCache.shared.bars(symbol)
+                if !Task.isCancelled { projection=CompactIntradayProjection(bars:result,currency:currencyForSymbol(symbol)) }
             }
     }
 }
@@ -505,7 +501,7 @@ struct HoldingRow: View {
                 CompactTrendColumns {
                     identity(30)
                     MiniTrend(symbol:position.symbol,preview:store.preview,
-                        reference:previous.map { NSDecimalNumber(decimal:$0).doubleValue },movement:delta)
+                        reference:previous.map { NSDecimalNumber(decimal:$0).doubleValue },revision:quote?.sourceTime)
                     priceChange.frame(maxWidth:.infinity,alignment:.trailing)
                 }
             } else {
