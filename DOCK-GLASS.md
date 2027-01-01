@@ -39,5 +39,7 @@ Apple 在 macOS 26 提供 `GlassEffectContainer` 和
 各转换一次。可用 `swiftc -O scripts/benchmark-index-bridge.swift` 复现
 数组转换的合成基准。一次本机测试中，3000 点的旧转换约 596 ms，
 复用数组约 1.5 ms。该数字仅覆盖转换循环。
+组合分钟曲线还将每个交易日的时段转换为日期区间，逐点判断直接比较时间。
+测试逐分钟对照原有规则，覆盖美股提前收市和港股半日市。
 
 Instruments 的原始记录和导出目录可能包含进程环境变量及凭据，不应提交或分享。

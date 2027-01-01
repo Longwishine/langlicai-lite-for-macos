@@ -6,18 +6,32 @@ enum LiveTrendSampling {
         let calendar:Calendar
         let day:Date
         let close:Date
-        func contains(_ now:Date) -> Bool {
-            guard calendar.isDate(now,inSameDayAs:day) else { return false }
-            let minute=calendar.component(.hour,from:now)*60+calendar.component(.minute,from:now)
-            switch currency {
-            case .usd: return minute>=570 && now<close
-            case .cny: return (555..<565).contains(minute) || (570..<690).contains(minute) || (780..<900).contains(minute)
-            case .hkd:
-                if calendar.component(.hour,from:close)*60+calendar.component(.minute,from:close)<780 {
-                    return minute>=540 && now<close
-                }
-                return minute>=540 && now<close && (minute<720 || minute>=780)
+        private let intervals:[Range<Date>]
+        init(currency:Currency,calendar:Calendar,day:Date,close:Date) {
+            self.currency=currency; self.calendar=calendar; self.day=day; self.close=close
+            func at(_ minute:Int) -> Date? {
+                calendar.date(bySettingHour:minute/60,minute:minute%60,second:0,of:day)
             }
+            func range(_ start:Int,_ end:Int) -> Range<Date>? {
+                guard let a=at(start), let b=at(end), a<b else { return nil }
+                return a..<b
+            }
+            func untilClose(_ start:Int) -> Range<Date>? {
+                guard let a=at(start), a<close else { return nil }
+                return a..<close
+            }
+            switch currency {
+            case .usd:
+                intervals=[untilClose(570)].compactMap {$0}
+            case .cny:
+                intervals=[range(555,565),range(570,690),range(780,900)].compactMap {$0}
+            case .hkd:
+                let end=calendar.component(.hour,from:close)*60+calendar.component(.minute,from:close)
+                intervals=end<780 ? [untilClose(540)].compactMap {$0} : [range(540,720),untilClose(780)].compactMap {$0}
+            }
+        }
+        func contains(_ now:Date) -> Bool {
+            intervals.contains { $0.contains(now) }
         }
     }
     static func session(_ now:Date,_ currency:Currency) -> RegularSession? {

@@ -64,6 +64,30 @@ final class LiveTrendSamplingTests:XCTestCase {
         XCTAssertFalse(LiveTrendSampling.regular(time(.hkd,2026,12,23,12,5),.hkd))
         XCTAssertTrue(LiveTrendSampling.regular(time(.hkd,2026,12,23,13,0),.hkd))
     }
+    func testSessionIntervalsMatchCalendarRulesAtEveryMinute() throws {
+        for currency in Currency.allCases {
+            for (year,month,day) in [(2026,3,9),(2026,6,1),(2026,11,27),(2026,12,23),(2026,12,24)] {
+                let anchor=time(currency,year,month,day,10,0)
+                guard let session=LiveTrendSampling.session(anchor,currency) else { continue }
+                let cal=ExchangeCalendar.calendar(currency)
+                let start=cal.startOfDay(for:anchor)
+                for minute in -1...1440 {
+                    let date=start.addingTimeInterval(Double(minute*60)+37)
+                    let m=cal.component(.hour,from:date)*60+cal.component(.minute,from:date)
+                    let same=cal.isDate(date,inSameDayAs:start)
+                    let expected:Bool
+                    switch currency {
+                    case .usd: expected=same && m>=570 && date<session.close
+                    case .cny: expected=same && ((555..<565).contains(m) || (570..<690).contains(m) || (780..<900).contains(m))
+                    case .hkd:
+                        let end=cal.component(.hour,from:session.close)*60+cal.component(.minute,from:session.close)
+                        expected=same && m>=540 && date<session.close && (end<780 || m<720 || m>=780)
+                    }
+                    XCTAssertEqual(session.contains(date),expected,"\(currency) \(year)-\(month)-\(day) minute \(minute)")
+                }
+            }
+        }
+    }
     func testVisibleSamplesKeepLatestObservationPerBucket() {
         let start=Date(timeIntervalSince1970:1_700_000_000)
         let samples=(0..<30).map { i in
