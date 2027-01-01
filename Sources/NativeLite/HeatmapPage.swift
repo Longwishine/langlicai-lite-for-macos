@@ -782,7 +782,9 @@ struct HeatmapPage: View {
     }
     private func footerIcon(_ name:String) -> some View {
         Group {
-            if name=="square.and.arrow.up" { ShareGlyph(size:LiteContentLayout.androidPoints(22)) }
+            if name=="square.and.arrow.up" {
+                ShareGlyph(size:LiteContentLayout.androidPoints(21),strokeWidth:LiteContentLayout.androidPoints(1.6))
+            }
             else {
                 let symbol:AndroidControlSymbol = name.hasPrefix("star") ? .star : name=="list.bullet" ? .list : name=="arrow.clockwise" ? .reload : .collapse
                 AndroidControlIcon(symbol:symbol,size:LiteContentLayout.androidPoints(22),filled:name=="star.fill")

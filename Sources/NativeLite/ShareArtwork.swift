@@ -5,6 +5,7 @@ import AppKit
 struct ShareGlyph:View {
     var size:CGFloat=14.1
     var color:Color=Ink.text
+    var strokeWidth:CGFloat?=nil
     var body:some View {
         Canvas { context,canvas in
             let s=min(canvas.width,canvas.height)
@@ -14,7 +15,7 @@ struct ShareGlyph:View {
             path.addLine(to:point(0.80,0.82)); path.addLine(to:point(0.80,0.50))
             path.move(to:point(0.50,0.60)); path.addLine(to:point(0.50,0.16))
             path.move(to:point(0.33,0.33)); path.addLine(to:point(0.50,0.16)); path.addLine(to:point(0.67,0.33))
-            context.stroke(path,with:.color(color),style:StrokeStyle(lineWidth:s*1.6/15,lineCap:.round,lineJoin:.round))
+            context.stroke(path,with:.color(color),style:StrokeStyle(lineWidth:strokeWidth ?? s*1.6/15,lineCap:.round,lineJoin:.round))
         }.frame(width:size,height:size).accessibilityHidden(true)
     }
 }
