@@ -1,7 +1,18 @@
 import XCTest
+import SwiftUI
 @testable import NativeLite
 
 final class HoldingsWeatherTests:XCTestCase {
+    @MainActor func testWideWeatherRendersWithoutQuotes() throws {
+        let folder=FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString,isDirectory:true)
+        defer { try? FileManager.default.removeItem(at:folder) }
+        let store=PortfolioStore(directory:folder)
+        let renderer=ImageRenderer(content:HoldingsWeather(wide:true,fillHeight:true)
+            .environmentObject(store).frame(width:480,height:200))
+        let image=try XCTUnwrap(renderer.cgImage)
+        XCTAssertEqual(image.width,480)
+        XCTAssertEqual(image.height,200)
+    }
     func testDistributionUsesValidSamplesAndNormalizedWeights() throws {
         let d=try XCTUnwrap(WeatherDistribution([(4,0.2),(-2,0.1),(0,0.1),(.nan,1),(1,0),(1,.infinity)]))
         XCTAssertEqual(d.count,3)

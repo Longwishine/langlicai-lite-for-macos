@@ -277,11 +277,13 @@ struct HoldingsWeather: View {
                 Button("查看规则 ›") { detail = true }.font(.caption).buttonStyle(.plain).foregroundStyle(Ink.muted)
             }
             HStack(spacing:12) {
-                if let score { WeatherGlyph(temperature:score.temperature).frame(width:50.6,height:50.6) }
-                Text(score.map {"\($0.temperature)°"} ?? "—").font(.system(size:28.1,weight:.bold))
+                if score != nil || wide { WeatherGlyph(temperature:score?.temperature).frame(width:50.6,height:50.6) }
+                Text(score.map {"\($0.temperature)°"} ?? (wide ? "--°" : "—"))
+                    .font(.system(size:28.1,weight:.bold)).foregroundStyle(score == nil ? Ink.muted : Ink.text)
                 VStack(alignment:.leading,spacing:2.8) {
                     Text(score?.title ?? "暂无数据").font(.system(size:15,weight:.bold))
-                    Text(score.map {"\($0.count)/\(positions.count) 个有效样本"} ?? "暂无有效行情")
+                    Text(score.map {"\($0.count)/\(positions.count) 个有效样本"} ??
+                         (wide ? "0/\(positions.count) 个有效样本" : "暂无有效行情"))
                         .font(.system(size:10.3)).foregroundStyle(Ink.muted)
                 }
                 Spacer()
@@ -290,14 +292,25 @@ struct HoldingsWeather: View {
                         .foregroundStyle(score.average >= 0 ? Ink.up : Ink.down)
                 }
             }
-            if wide, let distribution {
+            if wide {
                 Spacer(minLength:0)
-                WeatherBreadthBar(distribution:distribution)
+                if let distribution {
+                    WeatherBreadthBar(distribution:distribution)
+                } else {
+                    VStack(spacing:5) {
+                        HStack {
+                            Text("上涨或持平  —")
+                            Spacer()
+                            Text("下跌  —")
+                        }.font(.system(size:10.5,weight:.semibold)).foregroundStyle(Ink.muted)
+                        Capsule().fill(Ink.stroke).frame(height:5)
+                    }
+                }
                 HStack(alignment:.top,spacing:8) {
-                    weatherMetric("最弱样本",String(format:"%+.2f%%",distribution.worst),
-                                  color:distribution.worst == 0 ? Ink.muted : (distribution.worst > 0 ? Ink.up : Ink.down))
-                    weatherMetric("走势分化",String(format:"%.2f",distribution.dispersion),color:Ink.text)
-                    weatherMetric("最大单一仓位",String(format:"%.1f%%",distribution.largestWeight*100),color:Ink.text)
+                    weatherMetric("最弱样本",distribution.map {String(format:"%+.2f%%",$0.worst)} ?? "—",
+                                  color:distribution.map {$0.worst == 0 ? Ink.muted : ($0.worst > 0 ? Ink.up : Ink.down)} ?? Ink.muted)
+                    weatherMetric("走势分化",distribution.map {String(format:"%.2f",$0.dispersion)} ?? "—",color:Ink.text)
+                    weatherMetric("最大单一仓位",distribution.map {String(format:"%.1f%%",$0.largestWeight*100)} ?? "—",color:Ink.text)
                 }
             }
         }.padding(.horizontal,15).padding(.top,14.125).padding(.bottom,19.125)

@@ -21,6 +21,8 @@ struct WelcomePanel:View {
         let chart:Bool
     }
     private let releases:[(String,[Highlight])]=[
+        ("0.10.126",[
+            .init(title:"持仓天气空行情状态",detail:"宽屏无有效样本时保留分布和指标位置，以横线标示缺失数据。",chart:false)]),
         ("0.10.125",[
             .init(title:"组合 K 线金额",detail:"光标中的开盘、最高和最低估值显示当前币种符号。",chart:true)]),
         ("0.10.124",[
