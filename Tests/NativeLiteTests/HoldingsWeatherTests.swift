@@ -1,8 +1,33 @@
 import XCTest
 import SwiftUI
+import AppKit
 @testable import NativeLite
 
 final class HoldingsWeatherTests:XCTestCase {
+    @MainActor func testCompactWeatherRendersWithSyntheticQuotes() throws {
+        let folder=FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString,isDirectory:true)
+        defer { try? FileManager.default.removeItem(at:folder) }
+        let cal=ExchangeCalendar.calendar(.usd)
+        let now=try XCTUnwrap(cal.date(from:DateComponents(year:2026,month:12,day:30,hour:11)))
+        var fixture=SavedPortfolio()
+        for (symbol,price) in [("AAPL",Decimal(110)),("MSFT",Decimal(90))] {
+            fixture.entries.append(Entry(kind:.buy,currency:.usd,symbol:symbol,name:symbol,
+                date:now.addingTimeInterval(-86400),amount:100,shares:1,price:100))
+            fixture.quotes[symbol]=Quote(symbol:symbol,name:symbol,price:price,previousClose:100,
+                sourceTime:now.addingTimeInterval(-60),fetchedAt:now)
+        }
+        try FileManager.default.createDirectory(at:folder,withIntermediateDirectories:true)
+        try JSONEncoder().encode(fixture).write(to:folder.appendingPathComponent("portfolio.json"))
+        let store=PortfolioStore(directory:folder)
+        let renderer=ImageRenderer(content:HoldingsWeather(now:now).environmentObject(store).frame(width:400))
+        let image=try XCTUnwrap(renderer.cgImage)
+        XCTAssertEqual(image.width,400)
+        XCTAssertGreaterThan(image.height,130)
+        if let path=ProcessInfo.processInfo.environment["NATIVE_WEATHER_PREVIEW"] {
+            let png=try XCTUnwrap(NSBitmapImageRep(cgImage:image).representation(using:.png,properties:[:]))
+            try png.write(to:URL(fileURLWithPath:path))
+        }
+    }
     @MainActor func testWideWeatherRendersWithoutQuotes() throws {
         let folder=FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString,isDirectory:true)
         defer { try? FileManager.default.removeItem(at:folder) }

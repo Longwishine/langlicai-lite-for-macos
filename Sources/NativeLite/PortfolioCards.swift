@@ -263,12 +263,13 @@ struct HoldingsWeather: View {
     @EnvironmentObject var store: PortfolioStore
     var wide=false
     var fillHeight=false
+    var now:Date?=nil
     @State private var detail = false
     var body: some View {
         let positions = store.state.holdings
         let samples=HoldingsWeatherSamples.calculate(positions:positions,regular:store.data.quotes,
             extended:store.preview ? [:] : store.extendedQuotes,weekend:store.weekendQuotes,
-            archive:store.data.extendedArchive ?? [:],fx:store.data.fx,advanced:store.advanced,now:Date())
+            archive:store.data.extendedArchive ?? [:],fx:store.data.fx,advanced:store.advanced,now:now ?? Date())
         let score = WeatherScore.calculate(samples,holdings:true)
         let distribution = WeatherDistribution(samples)
         VStack(alignment:.leading,spacing:8.5) {
@@ -292,8 +293,8 @@ struct HoldingsWeather: View {
                         .foregroundStyle(score.average >= 0 ? Ink.up : Ink.down)
                 }
             }
-            if wide {
-                Spacer(minLength:0)
+            if wide || distribution != nil {
+                if wide { Spacer(minLength:0) }
                 if let distribution {
                     WeatherBreadthBar(distribution:distribution)
                 } else {

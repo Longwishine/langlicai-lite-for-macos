@@ -21,6 +21,10 @@ struct WelcomePanel:View {
         let chart:Bool
     }
     private let releases:[(String,[Highlight])]=[
+        ("0.10.130",[
+            .init(title:"天气卡布局验证",detail:"使用固定行情时间的隔离样本验证单列天气布局。",chart:false)]),
+        ("0.10.129",[
+            .init(title:"单列持仓天气",detail:"单列天气卡也展示涨跌分布与仓位指标。",chart:false)]),
         ("0.10.128",[
             .init(title:"组合全天实时尾点",detail:"有效盘中报价更新组合曲线尾点，保留历史覆盖范围。",chart:true)]),
         ("0.10.127",[
