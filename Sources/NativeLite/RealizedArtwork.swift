@@ -83,10 +83,10 @@ struct RealizedArtwork:View {
             if settlement != nil { ArtworkBrandMark(size:29).position(x:54.5,y:56) }
             else { ArtworkBrandMark(size:28).position(x:50,y:53) }
             if let sale=settlement {
-                ShareCoin(symbol:sale.symbol,diameter:260).position(x:267.5,y:407.5)
+                ShareCoin(symbol:sale.symbol,diameter:260,dark:dark).position(x:267.5,y:407.5)
             } else {
                 ForEach(Array(top.prefix(4).enumerated()),id:\.offset) { i,row in
-                    ShareCoin(symbol:row.symbol,diameter:48).position(x:76,y:CGFloat(1108+i*176)/2)
+                    ShareCoin(symbol:row.symbol,diameter:48,dark:dark).position(x:76,y:CGFloat(1108+i*176)/2)
                 }
             }
         }.frame(width:540,height:960)

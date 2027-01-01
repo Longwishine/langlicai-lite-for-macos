@@ -296,7 +296,7 @@ struct WatchlistCard: View {
         let cost=shareAmounts ? q?.previousClose.map {money($0,currencyForSymbol(s))} : nil
         let price=shareAmounts ? q.map {money($0.price,currencyForSymbol(s))} : nil
         let ok=copyArtwork(ReturnArtwork(title:name(s),rate:changeText(s),symbol:s,cost:cost,price:price,
-            rateTitle:"最新行情涨跌",dark:scheme == .dark,sample:store.preview))
+            rateTitle:"最新行情涨跌",dark:scheme == .dark,sample:store.preview,footerLabel:"MyPicks Watchlist"))
         shareFeedback=ok ? "已复制 · ⌘V" : "复制失败"
     }
     private func share(_ sinceAdded:Bool) {
@@ -505,14 +505,14 @@ struct WatchlistArtwork:View {
             }.foregroundStyle(dark ? Color(white:0.95) : Color(white:0.12))
                 .frame(width:468,height:20,alignment:.leading).position(x:270,y:111)
             ForEach([3,4,1,2,0].filter {$0<spots.count},id:\.self) { i in
-                ShareCoin(symbol:ranked[i].symbol,diameter:spots[i].d/2,tilt:[-4,-9,8,-14,13][i])
+                ShareCoin(symbol:ranked[i].symbol,diameter:spots[i].d/2,tilt:[-4,-9,8,-14,13][i],dark:dark)
                     .position(x:spots[i].x/2,y:spots[i].y/2)
             }
             ForEach(Array(rows.enumerated()),id:\.offset) { i,row in
                 let single=rows.count<=6
                 let x:CGFloat=single ? 122 : 122+CGFloat(i%2)*468
                 let cy:CGFloat=single ? ledgerTop+70+CGFloat(i)*116 : ledgerTop+72+CGFloat(i/2)*112
-                ShareCoin(symbol:row.symbol,diameter:single ? 33 : 24,tilt:0).position(x:x/2,y:cy/2)
+                ShareCoin(symbol:row.symbol,diameter:single ? 33 : 24,tilt:0,dark:dark).position(x:x/2,y:cy/2)
             }
         }.frame(width:540,height:height/2)
     }

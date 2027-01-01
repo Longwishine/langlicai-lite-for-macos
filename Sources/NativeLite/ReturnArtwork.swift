@@ -5,17 +5,85 @@ struct ShareCoin:View {
     let symbol:String
     let diameter:CGFloat
     var tilt:Double = -22
+    var dark:Bool = true
+
+    private func rgb(_ n:UInt32, _ alpha:Double=1) -> Color {
+        Color(red:Double((n>>16)&255)/255,green:Double((n>>8)&255)/255,
+              blue:Double(n&255)/255,opacity:alpha)
+    }
     var body:some View {
         ZStack {
-            Circle().fill(.black.opacity(0.26)).blur(radius:diameter*0.035).offset(y:diameter*0.065)
+            Ellipse().fill(RadialGradient(colors:dark ? [.black.opacity(0.42),.black.opacity(0.20),.clear]
+                : [rgb(0x2e231a,0.12),rgb(0x4a392a,0.05),.clear],
+                center:.center,startRadius:0,endRadius:diameter*0.56))
+                .frame(width:diameter*1.12,height:diameter*0.92).offset(y:diameter*34/532)
             ZStack {
-                Circle().fill(LinearGradient(colors:[Color(white:0.52),Color(red:0.89,green:0.80,blue:0.71),Color(red:0.47,green:0.39,blue:0.33),Color(white:0.83)],startPoint:.topLeading,endPoint:.bottomTrailing))
-                    .offset(y:diameter*0.025)
-                Circle().fill(AngularGradient(colors:[Color(white:0.7),Color(white:0.96),Color(white:0.60),Color(white:0.97),Color(white:0.7)],center:.center))
-                Circle().fill(RadialGradient(colors:[.white,Color(red:0.97,green:0.95,blue:0.92)],center:.topLeading,startRadius:0,endRadius:diameter))
-                    .padding(diameter*0.025)
-                StockBadge(symbol:symbol,size:diameter*0.81)
-                Circle().strokeBorder(Color.black.opacity(0.08),lineWidth:1).padding(diameter*0.038)
+                Canvas { context,size in
+                    var c=context
+                    c.concatenate(CGAffineTransform(scaleX:size.width/568,y:size.height/568))
+                    c.concatenate(CGAffineTransform(translationX:284,y:284))
+                    func circle(_ r:CGFloat,_ y:CGFloat=0) -> Path {
+                        Path(ellipseIn:CGRect(x:-r,y:y-r,width:2*r,height:2*r))
+                    }
+                    let edge:[Color]=[0x7f6a5a,0xc8ae96,0xe4d0bc,0x9c8470,0x776557,0xbfa48c,0xe8d5c2,0x927c69].map { rgb($0) }
+                    var edgePath=Path()
+                    for i in 0...18 { edgePath.addPath(circle(258,CGFloat(i))) }
+                    c.fill(edgePath,with:.linearGradient(Gradient(colors:edge),
+                        startPoint:CGPoint(x:-258,y:0),endPoint:CGPoint(x:258,y:0)))
+                    var darkLines=Path(), lightLines=Path()
+                    for i in 1..<180 {
+                        let a=Double(i)*Double.pi/180
+                        let x=257.5*cos(a), y=257.5*sin(a)
+                        darkLines.move(to:CGPoint(x:x,y:y)); darkLines.addLine(to:CGPoint(x:x,y:y+17.5))
+                        lightLines.move(to:CGPoint(x:x+1,y:y)); lightLines.addLine(to:CGPoint(x:x+1,y:y+17))
+                    }
+                    c.stroke(darkLines,with:.color(rgb(0x1a120c,0.21)),lineWidth:1.05)
+                    c.stroke(lightLines,with:.color(rgb(0xfff2e0,0.17)),lineWidth:1.05)
+                    // Sweep gradient on the bezel, matching the Android metallic palette.
+                    let stops:[UInt32]=[0xb49b85,0xf0e2d2,0xbfa48c,0xe2ceb8,0x9c8776,0xf6f2ec,0xd0beac,0x9f8b7a,0xecddcb,0xb49b85]
+                    func sweep(_ radius:CGFloat,_ rotation:Double) {
+                        c.withCGContext { cg in
+                            let colors=stops.map { NSColor(red:CGFloat(($0>>16)&255)/255,
+                                green:CGFloat(($0>>8)&255)/255,blue:CGFloat($0&255)/255,alpha:1).cgColor }
+                            guard let gradient=CGGradient(colorsSpace:CGColorSpaceCreateDeviceRGB(),
+                                colors:colors as CFArray,locations:nil) else { return }
+                            cg.saveGState()
+                            cg.addEllipse(in:CGRect(x:-radius,y:-radius,width:radius*2,height:radius*2))
+                            cg.clip()
+                            CGContextDrawConicGradient(cg,gradient,.zero,CGFloat(rotation * .pi / 180))
+                            cg.restoreGState()
+                        }
+                    }
+                    sweep(258,0)
+                    c.fill(circle(252),with:.color(rgb(0x3e3026,0.28)))
+                    sweep(250,138)
+                    c.fill(circle(245),with:.radialGradient(Gradient(stops:[
+                        .init(color:.white,location:0),.init(color:rgb(0xfdfcfb),location:0.65),
+                        .init(color:rgb(0xf7f4f0),location:1)]),
+                        center:CGPoint(x:-60,y:-80),startRadius:0,endRadius:350))
+                    c.stroke(circle(238),with:.color(rgb(0x5a4636,0.063)),lineWidth:1.2)
+                }.frame(width:diameter*568/532,height:diameter*568/532)
+                if BadgeCatalog.bundled.url(for:symbol) != nil {
+                    StockBadge(symbol:symbol,size:diameter*432/532)
+                } else {
+                    Text(symbol).font(.system(size:diameter*104/532,weight:.bold))
+                        .foregroundStyle(rgb(0x222224)).lineLimit(1).minimumScaleFactor(0.1)
+                        .frame(width:diameter*350/532)
+                }
+                Canvas { context,size in
+                    var c=context
+                    c.concatenate(CGAffineTransform(scaleX:size.width/568,y:size.height/568))
+                    c.concatenate(CGAffineTransform(translationX:284,y:284))
+                    let face=Path(ellipseIn:CGRect(x:-245,y:-245,width:490,height:490))
+                    c.fill(face,with:.radialGradient(Gradient(stops:[
+                        .init(color:.clear,location:0),.init(color:.clear,location:0.84),
+                        .init(color:rgb(0x2a1e14,0.024),location:0.95),.init(color:rgb(0x382618,0.075),location:1)]),
+                        center:.zero,startRadius:0,endRadius:245))
+                    c.fill(face,with:.linearGradient(Gradient(stops:[
+                        .init(color:.white.opacity(0.137),location:0),.init(color:.white.opacity(0.03),location:0.28),
+                        .init(color:.clear,location:0.62),.init(color:.black.opacity(0.016),location:1)]),
+                        startPoint:CGPoint(x:-160,y:-210),endPoint:CGPoint(x:120,y:170)))
+                }.frame(width:diameter*568/532,height:diameter*568/532)
             }.scaleEffect(x:1,y:0.88).rotationEffect(.degrees(tilt))
         }.frame(width:diameter,height:diameter)
     }
@@ -46,6 +114,46 @@ struct ShareMiniCoin:View {
     }
 }
 
+enum ReturnFooterKind: Equatable {
+    case holding, pick, plain
+    init(label:String) {
+        switch label {
+        case "MyHoldings Watchlist": self = .holding
+        case "MyPicks Watchlist": self = .pick
+        default: self = .plain
+        }
+    }
+}
+
+private struct ReturnFooterBadge:View {
+    let kind:ReturnFooterKind
+    let dark:Bool
+    var body:some View {
+        if kind == .holding {
+            ShareWatchlistBadge(kind:.holding,dark:dark)
+        } else {
+            Canvas { c,size in
+                let w=size.width
+                let bg=dark ? Color(white:0.925) : Color(white:0.095)
+                let fg=dark ? Color(white:0.08) : Color.white
+                let tile=Path(roundedRect:CGRect(x:0.6,y:0.6,width:w-1.2,height:w-1.2),cornerRadius:w*0.30)
+                c.fill(tile,with:.color(bg))
+                c.stroke(tile,with:.color(dark ? .white.opacity(0.2) : .black.opacity(0.1)),lineWidth:0.5)
+                func p(_ x:CGFloat,_ y:CGFloat) -> CGPoint { CGPoint(x:x*w,y:y*w) }
+                var star=Path()
+                star.move(to:p(0.46,0.19))
+                star.addQuadCurve(to:p(0.77,0.50),control:p(0.53,0.43))
+                star.addQuadCurve(to:p(0.46,0.81),control:p(0.53,0.57))
+                star.addQuadCurve(to:p(0.15,0.50),control:p(0.39,0.57))
+                star.addQuadCurve(to:p(0.46,0.19),control:p(0.39,0.43))
+                star.closeSubpath()
+                c.fill(star,with:.color(fg))
+                c.fill(Path(ellipseIn:CGRect(x:w*0.682,y:w*0.182,width:w*0.136,height:w*0.136)),with:.color(fg))
+            }
+        }
+    }
+}
+
 struct ReturnArtwork:View {
     let title:String
     let rate:String
@@ -60,6 +168,7 @@ struct ReturnArtwork:View {
     var sample=false
     var footerLabel:String="浪理财 · 个人投资组合看板"
     var costLabel:String="持仓均价"
+    var generatedAt:Date?=nil
     private var white:UInt32 { dark ? 0xf5f4f1 : 0x191715 }
     private var muted:UInt32 { dark ? 0xa6a6aa : 0x6c6862 }
     private var warm:UInt32 { dark ? 0xeab78d : 0x8c6239 }
@@ -85,7 +194,7 @@ struct ReturnArtwork:View {
                 } else {
                     ShareCanvas.masthead(c,left:80,top:84,logo:58,title:32,white:white,muted:muted,dark:dark)
                 }
-                t(sample ? "示例预览" : ShareCanvas.stamp(),1000,124,26,muted,false,1,420)
+                t(sample ? "示例预览" : ShareCanvas.stamp(generatedAt ?? Date()),1000,124,26,muted,false,1,420)
                 ShareCanvas.rule(c,80,178,1000,dark)
                 ShareCanvas.number(c,account ? title : symbol ?? title,76,304,account ? 74 : 90,white,maxWidth:690)
                 let detail=account ? "浪理财 · 个人投资组合看板" : (title == symbol ? "" : title)
@@ -109,17 +218,37 @@ struct ReturnArtwork:View {
                     ShareCanvas.number(c,cost,80,d+134,44,white,maxWidth:405); ShareCanvas.number(c,price,592,d+134,44,white,maxWidth:405)
                 }
                 ShareCanvas.rule(c,80,1796,1000,dark)
-                t(footerLabel,80,1848,22,muted)
+                if ReturnFooterKind(label:footerLabel) == .plain { t(footerLabel,80,1848,22,muted) }
                 t("行情数据仅供参考",1000,1848,22,muted,false,1)
             }.frame(width:540,height:960)
+            if ReturnFooterKind(label:footerLabel) != .plain {
+                HStack(spacing:4.75) {
+                    ReturnFooterBadge(kind:ReturnFooterKind(label:footerLabel),dark:dark).frame(width:14,height:14)
+                    footerWordmark
+                }.foregroundStyle(Color(cgColor:ShareCanvas.color(muted)))
+                    .padding(.leading,40).padding(.top,913)
+                    .frame(width:540,height:960,alignment:.topLeading)
+            }
             if account {
                 ArtworkBrandMark(size:195).frame(width:195,height:43).position(x:270,y:329)
             } else if let symbol {
-                ShareCoin(symbol:symbol,diameter:260).position(x:267.5,y:407.5)
+                ShareCoin(symbol:symbol,diameter:260,dark:dark).position(x:267.5,y:407.5)
             }
             if !account {
                 ArtworkBrandMark(size:29).position(x:54.5,y:56)
             }
         }.frame(width:540,height:960)
     }
+    private var footerWordmark:some View {
+        let chars=Array(footerLabel)
+        let first=chars.firstIndex { String($0).lowercased()=="i" }
+        let last=chars.lastIndex { String($0).lowercased()=="i" }
+        return chars.enumerated().reduce(Text("")) { result,item in
+            let tint:Color = item.offset == first ? Color(cgColor:ShareCanvas.color(dark ? 0xe8807a : 0xce3e38))
+                : item.offset == last ? Color(cgColor:ShareCanvas.color(dark ? 0x7dcd9e : 0x148e52))
+                : Color(cgColor:ShareCanvas.color(muted))
+            return result + Text(String(item.element)).foregroundColor(tint)
+        }.font(.system(size:11,weight:.bold)).fixedSize()
+    }
+
 }

@@ -268,7 +268,7 @@ struct HoldingsArtwork:View {
             }
             ForEach([3,4,1,2,0].filter {$0<places.count},id:\.self) { i in
                 let place=places[i], row=top[i], d=place.diameter
-                ShareCoin(symbol:row.position.symbol,diameter:d,tilt:[-4,-9,8,-14,13][i])
+                ShareCoin(symbol:row.position.symbol,diameter:d,tilt:[-4,-9,8,-14,13][i],dark:dark)
                     .position(x:place.x,y:place.y)
                 Text(rate(row.rate)).font(.system(size:i==0 ? 13 : 11.5,weight:.medium))
                     .foregroundStyle(i==0 ? (dark ? Color(white:0.08) : .white) : color(row.rate))

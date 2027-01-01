@@ -21,6 +21,8 @@ struct WelcomePanel:View {
         let chart:Bool
     }
     private let releases:[(String,[Highlight])]=[
+        ("0.10.89",[
+            .init(title:"分享卡片标识",detail:"持仓与自选单标的分享图使用对应的徽标和双色字标。",chart:false)]),
         ("0.10.88",[
             .init(title:"热力图手势",detail:"按住图块时保持位置稳定，松开后继续按最新行情排列。",chart:false)]),
         ("0.10.87",[

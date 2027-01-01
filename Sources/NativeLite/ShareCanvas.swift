@@ -54,19 +54,25 @@ enum ShareCanvas {
         c.translateBy(x:center.x,y:center.y); c.scaleBy(x:scale,y:scale)
         c.rotate(by:-24 * .pi/180); c.scaleBy(x:1,y:0.48)
         c.saveGState()
-        radial(c,CGPoint(x:80,y:0),860,[color(dark ? 0x583323 : 0xc4a078,dark ? 0.25 : 0.13),color(0x583323,0)])
+        radial(c,CGPoint(x:80,y:0),860,dark
+            ? [color(0x694327,0),color(0x583323,64/255.0),color(0x583323,0)]
+            : [color(0xb08a64,0),color(0xc4a078,34/255.0),color(0xc4a078,0)],locations:[0,0.55,1])
         c.restoreGState()
+        let sweep:[UInt32]=dark
+            ? [0xe89250,0xffc387,0xd87a43,0xe89250,0xf6a466,0xe89250,0xe89250]
+            : [0xa3784a,0xb38554,0x996e42,0xa3784a,0xa87d4e,0xa3784a,0xa3784a]
+        let alpha:[CGFloat]=dark ? [21,192,48,5,121,5,21] : [24,153,40,8,85,8,24]
         for i in -14...14 {
             let a=CGFloat(i)*2.7
             let path=CGPath(ellipseIn:CGRect(x:-660+a,y:-427+a,width:1320,height:854-2*a),transform:nil)
             c.saveGState()
             c.addPath(path); c.setLineWidth(i == 0 ? 3 : 1.35)
             c.replacePathWithStrokedPath(); c.clip()
-            let alpha:CGFloat=i == 0 ? 0.88 : CGFloat(64-4*abs(i))/255
-            let col=dark ? UInt32(0xf6a466) : UInt32(0xa87d4e)
-            gradient(c,CGRect(x:-700,y:-460,width:1400,height:920),
-                     [color(col,alpha*0.08),color(col,alpha),color(col,alpha*0.12)],
-                     CGPoint(x:-660,y:0),CGPoint(x:660,y:0))
+            let opacity=CGFloat(i == 0 ? 240 : 64-4*abs(i))/255
+            let colors=zip(sweep,alpha).map {color($0.0,$0.1/255*opacity)}
+            if let g=CGGradient(colorsSpace:CGColorSpace(name:CGColorSpace.sRGB),colors:colors as CFArray,locations:nil) {
+                CGContextDrawConicGradient(c,g,.zero,0)
+            }
             c.restoreGState()
         }
         c.restoreGState()
