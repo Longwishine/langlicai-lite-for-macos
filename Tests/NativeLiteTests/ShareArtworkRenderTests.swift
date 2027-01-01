@@ -4,6 +4,21 @@ import AppKit
 @testable import NativeLite
 
 final class ShareArtworkRenderTests:XCTestCase {
+    @MainActor func testUnknownMiniCoinKeepsDarkTickerOnPorcelain() throws {
+        let renderer=ImageRenderer(content:ShareMiniCoin(symbol:"ZZZUNKNOWN",diameter:40,dark:true))
+        renderer.scale=2
+        let bitmap=NSBitmapImageRep(cgImage:try XCTUnwrap(renderer.cgImage))
+        var darkPixels=0
+        for y in 28..<52 {
+            for x in 23..<57 {
+                if let color=bitmap.colorAt(x:x,y:y)?.usingColorSpace(.deviceRGB),
+                   color.alphaComponent>0.8, max(color.redComponent,color.greenComponent,color.blueComponent)<0.35 {
+                    darkPixels+=1
+                }
+            }
+        }
+        XCTAssertGreaterThan(darkPixels,20)
+    }
     @MainActor func testShareArtworkRendersAtExportSize() throws {
         let item=NewsItem(id:"test",title:"英伟达发布季度业绩。市场关注数据中心业务增长。",source:"Reuters",
                           url:URL(string:"https://example.com/story")!,date:Date(timeIntervalSince1970:1700000000),symbol:"NVDA")

@@ -63,8 +63,8 @@ struct ShareCoin:View {
                         center:CGPoint(x:-60,y:-80),startRadius:0,endRadius:350))
                     c.stroke(circle(238),with:.color(rgb(0x5a4636,0.063)),lineWidth:1.2)
                 }.frame(width:diameter*568/532,height:diameter*568/532)
-                if BadgeCatalog.bundled.url(for:symbol) != nil {
-                    StockBadge(symbol:symbol,size:diameter*432/532)
+                if HeatmapBadgeArtwork.url(for:symbol) != nil {
+                    StockBadge(symbol:symbol,size:diameter*432/532,androidArtwork:true)
                 } else {
                     Text(symbol).font(.system(size:diameter*104/532,weight:.bold))
                         .foregroundStyle(rgb(0x222224)).lineLimit(1).minimumScaleFactor(0.1)
@@ -108,7 +108,14 @@ struct ShareMiniCoin:View {
                 : [.white,Color(red:241/255,green:236/255,blue:228/255)],
                 startPoint:.topLeading,endPoint:.bottomTrailing))
                 .padding(diameter*0.045)
-            StockBadge(symbol:symbol,size:diameter*(24.0/33.0))
+            if HeatmapBadgeArtwork.url(for:symbol) != nil {
+                StockBadge(symbol:symbol,size:diameter*(24.0/33.0),androidArtwork:true)
+            } else {
+                Text(String(symbol.prefix(3)))
+                    .font(.system(size:diameter*(symbol.count>=3 ? 18.0/66.0 : 21.0/66.0),weight:.bold))
+                    .foregroundStyle(Color(red:34/255,green:34/255,blue:36/255))
+                    .lineLimit(1)
+            }
             Circle().strokeBorder(.black.opacity(0.08),lineWidth:0.5).padding(diameter*0.045)
         }.frame(width:diameter,height:diameter)
     }
