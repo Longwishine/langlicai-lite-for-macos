@@ -509,6 +509,26 @@ struct MigrationPage:View {
     }
 }
 
+/// Reuse the decimal formatter across visible ledger rows and editor summaries.
+private final class EntryTotalFormatter: @unchecked Sendable {
+    private let lock=NSLock()
+    private let formatter:NumberFormatter = {
+        let f=NumberFormatter()
+        f.locale=Locale(identifier:"en_US_POSIX")
+        f.numberStyle = .decimal
+        f.usesGroupingSeparator=false
+        f.minimumFractionDigits=0
+        f.maximumFractionDigits=8
+        f.roundingMode = .halfUp
+        return f
+    }()
+    func string(_ value:Decimal) -> String {
+        lock.lock()
+        defer { lock.unlock() }
+        return formatter.string(from:NSDecimalNumber(decimal:value)) ?? "—"
+    }
+}
+
 enum EntryInput {
     static func currencyHint(symbol:String,currency:Currency) -> String? {
         let s=normalizeSymbol(symbol)
@@ -556,16 +576,8 @@ enum EntryInput {
               !result.isNaN, canonical(NSDecimalNumber(decimal:result).stringValue)==canonical(digits) else { return nil }
         return result
     }
-    static func displayTotal(_ value:Decimal) -> String {
-        let formatter=NumberFormatter()
-        formatter.locale=Locale(identifier:"en_US_POSIX")
-        formatter.numberStyle = .decimal
-        formatter.usesGroupingSeparator=false
-        formatter.minimumFractionDigits=0
-        formatter.maximumFractionDigits=8
-        formatter.roundingMode = .halfUp
-        return formatter.string(from:NSDecimalNumber(decimal:value)) ?? "—"
-    }
+    private static let totals=EntryTotalFormatter()
+    static func displayTotal(_ value:Decimal) -> String { totals.string(value) }
     static func positiveDecimal(_ value:String) -> Decimal? {
         let text=value.trimmingCharacters(in:.whitespacesAndNewlines)
         guard text.count<=60, text.range(of:#"^[0-9]+([.][0-9]+)?$"#,options:.regularExpression) != nil,
@@ -827,14 +839,18 @@ struct LedgerPage: View {
     @State private var operation:Entry?
     @State private var operationError:String?
     @State private var filter:LedgerFilter = .all
-    private var entries:[Entry] {
-        store.data.entries.reversed().filter { filter.includes($0.kind) }
+    @State private var visibleEntries:[Entry]=[]
+    private func refreshEntries() {
+        visibleEntries=store.data.entries.reversed().filter { filter.includes($0.kind) }
     }
     var body:some View {
-        if back == nil { ScrollView { pageContent } } else { pageContent }
+        Group {
+            if back == nil { ScrollView { pageContent } } else { pageContent }
+        }
+        .onChange(of:store.data.entries,initial:true) { _,_ in refreshEntries() }
+        .onChange(of:filter) { _,_ in refreshEntries() }
     }
     private var pageContent:some View {
-        let visibleEntries=entries
         return VStack(alignment:.leading,spacing:14) {
             HStack(spacing:12) {
                 if let back {
@@ -866,7 +882,7 @@ struct LedgerPage: View {
                     .font(.callout).foregroundStyle(Ink.muted).padding(24).frame(maxWidth:.infinity)
             } else {
                 LazyVStack(spacing:0) {
-                    ForEach(Array(visibleEntries.enumerated()),id:\.element.id) { index,e in
+                    ForEach(visibleEntries) { e in
                         Button { if let manageEntry { manageEntry(e) } else { pending=e } } label: {
                             HStack(spacing:10) {
                                 if !e.symbol.isEmpty {
@@ -912,7 +928,7 @@ struct LedgerPage: View {
                                 .frame(maxWidth:.infinity,alignment:.leading).contentShape(Rectangle()).opacity(e.voided ? 0.52 : 1)
                         }.buttonStyle(.plain)
                         .accessibilityHint("点击管理流水")
-                        if index<visibleEntries.count-1 { Rectangle().fill(Ink.adaptive(0x2d2d30,0xe4e6e9)).frame(height:1).padding(.horizontal,14) }
+                        if e.id != visibleEntries.last?.id { Rectangle().fill(Ink.adaptive(0x2d2d30,0xe4e6e9)).frame(height:1).padding(.horizontal,14) }
                     }
                 }.padding(.vertical,3.75).surface(radius:18.75)
             }

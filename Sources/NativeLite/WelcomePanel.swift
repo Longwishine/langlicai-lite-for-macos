@@ -21,6 +21,8 @@ struct WelcomePanel:View {
         let chart:Bool
     }
     private let releases:[(String,[Highlight])]=[
+        ("0.10.100",[
+            .init(title:"流水列表性能",detail:"流水筛选结果按账本变化更新，复用金额格式器以减少滚动开销。",chart:false)]),
         ("0.10.99",[
             .init(title:"个股图表光标",detail:"校准 K 线十字光标与分时标记，复用交易所时间格式。",chart:true)]),
         ("0.10.98",[
