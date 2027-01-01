@@ -2,6 +2,14 @@ import XCTest
 @testable import NativeLite
 
 final class HeatmapToolbarLayoutTests:XCTestCase {
+    func testFooterUsesAndroidWidthsAndSmallScreenThreshold() {
+        XCTAssertTrue(HeatmapFooterLayout.isSmall(346))
+        XCTAssertFalse(HeatmapFooterLayout.isSmall(347))
+        XCTAssertEqual(HeatmapFooterLayout.buttonWidth(500),37.5,accuracy:0.001)
+        XCTAssertEqual(HeatmapFooterLayout.buttonWidth(320),31.875,accuracy:0.001)
+        XCTAssertEqual(HeatmapFooterLayout.statusWidth(500),69.375,accuracy:0.001)
+        XCTAssertEqual(HeatmapFooterLayout.statusWidth(320),43.125,accuracy:0.001)
+    }
     func testFilterSegmentsFillAvailableWidthAtEverySize() {
         for width:CGFloat in [210,320,560,720,1100,1512] {
             let segments=(0..<3).map { HeatmapToolbarLayout.segmentWidth(width,index:$0) }

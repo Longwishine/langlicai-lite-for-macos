@@ -3,19 +3,23 @@ import AppKit
 import QuartzCore
 
 enum DockNavigationLayout {
+    static let maxWidth=LiteContentLayout.androidPoints(560)
+    static let horizontalInset=LiteContentLayout.androidPoints(4)
+    static let height=LiteContentLayout.androidPoints(62)
+    static let lensHeight=LiteContentLayout.androidPoints(54)
     static func slot(width:CGFloat,count:Int) -> CGFloat {
-        max(1,(width-8)/CGFloat(max(1,count)))
+        max(1,width/CGFloat(max(1,count)))
     }
     static func center(index:Int,width:CGFloat,count:Int) -> CGFloat {
-        4+slot(width:width,count:count)*(CGFloat(index)+0.5)
+        slot(width:width,count:count)*(CGFloat(index)+0.5)
     }
-    static func lensWidth(slot:CGFloat) -> CGFloat { max(20,slot-8) }
+    static func lensWidth(slot:CGFloat) -> CGFloat { max(1,slot-2*horizontalInset) }
     static func clampedX(_ x:CGFloat,width:CGFloat,count:Int) -> CGFloat {
         let s=slot(width:width,count:count)
-        return min(4+s*(CGFloat(max(1,count))-0.5),max(4+s*0.5,x))
+        return min(s*(CGFloat(max(1,count))-0.5),max(s*0.5,x))
     }
     static func index(at x:CGFloat,width:CGFloat,count:Int) -> Int {
-        min(max(0,count-1),max(0,Int((x-4)/slot(width:width,count:count))))
+        min(max(0,count-1),max(0,Int(x/slot(width:width,count:count))))
     }
 }
 
@@ -158,7 +162,7 @@ final class DockGlassView:NSView {
         let slot=DockNavigationLayout.slot(width:bounds.width,count:count)
         let width=DockNavigationLayout.lensWidth(slot:slot)
         let speed=reduced ? 0 : min(1,abs(velocity)/920)
-        let size=CGSize(width:width,height:50)
+        let size=CGSize(width:width,height:DockNavigationLayout.lensHeight)
         let center=CGPoint(x:x,y:bounds.midY)
         let deform=pressed && !reduced
         let scale=CATransform3DMakeScale(deform ? 1.10+speed*0.10 : 1,
@@ -370,7 +374,7 @@ struct DockNavigation:View {
                             .contentShape(Rectangle())
                     }.buttonStyle(.plain).accessibilityLabel(item.title).help(item.title)
                 }
-            }.padding(.horizontal,4)
+            }
             DockPointerCapture(bridge:bridge,selected:page.rawValue,hover:{ value in
                 if hover != value { hover=value }
             },select:{ index in
@@ -379,7 +383,7 @@ struct DockNavigation:View {
                 if pages.indices.contains(index) { select(pages[index]) }
             }).accessibilityHidden(true)
         }
-        .frame(height:58)
+        .frame(height:DockNavigationLayout.height)
         .background { LiveResizeObserver { liveResizing=$0 }.allowsHitTesting(false) }
         .onDisappear { hover=nil }
     }

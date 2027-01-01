@@ -100,6 +100,13 @@ enum HeatmapHistoryPlan {
 
 /// Viewport transforms use screen points. Tile layout is recomputed for the
 /// current size before this transform is applied.
+enum HeatmapFooterLayout {
+    static func isSmall(_ width:CGFloat) -> Bool { width<LiteContentLayout.androidPoints(370) }
+    static func buttonWidth(_ width:CGFloat) -> CGFloat { LiteContentLayout.androidPoints(isSmall(width) ? 34 : 40) }
+    static func statusWidth(_ width:CGFloat) -> CGFloat { LiteContentLayout.androidPoints(isSmall(width) ? 46 : 74) }
+    static func smallPadding(_ width:CGFloat) -> CGFloat { LiteContentLayout.androidPoints(isSmall(width) ? 5 : 8) }
+}
+
 enum HeatmapPageViewport {
     static func steppedZoom(_ scale:CGFloat, direction:Int) -> CGFloat {
         guard scale.isFinite, scale>=1 else { return 1 }
@@ -725,23 +732,26 @@ struct HeatmapPage: View {
                     shareReset?.cancel()
                     shareReset=Task { try? await Task.sleep(for:.seconds(2)); if !Task.isCancelled { shareNotice=nil } }
                 } label:{ footerIcon("square.and.arrow.up") }.help("分享热力图").accessibilityLabel("分享热力图")
-                Spacer(minLength:0)
-                HStack(spacing:2) {
-                    if availableWidth>=370 {
+                HStack(spacing:0) {
+                    if !HeatmapFooterLayout.isSmall(availableWidth) {
                         Text("−3%").font(.system(size:9,weight:.semibold)).foregroundStyle(Ink.muted).fixedSize()
+                            .padding(.trailing,LiteContentLayout.androidPoints(5))
                     }
                     ForEach(-4...4,id:\.self) { band in
                         HeatmapPalette.displayColor(band==0 ? 0 : Double(abs(band)-1)*Double(band<0 ? -1 : 1)+Double(band<0 ? -0.5 : 0.5),dark:scheme == .dark)
                             .frame(maxWidth:.infinity).frame(height:10).clipShape(RoundedRectangle(cornerRadius:2))
+                            .padding(.leading,band == -4 ? 0 : LiteContentLayout.androidPoints(1))
                     }
-                    if availableWidth>=370 {
+                    if !HeatmapFooterLayout.isSmall(availableWidth) {
                         Text("+3%").font(.system(size:9,weight:.semibold)).foregroundStyle(Ink.muted).fixedSize()
+                            .padding(.leading,LiteContentLayout.androidPoints(5))
                     }
-                }.frame(maxWidth:180).padding(.horizontal,5).padding(.vertical,4).background(Ink.pill,in:RoundedRectangle(cornerRadius:9))
-                    .padding(.leading,4)
+                }.frame(maxWidth:.infinity).padding(.horizontal,HeatmapFooterLayout.smallPadding(availableWidth))
+                    .padding(.vertical,LiteContentLayout.androidPoints(5)).background(Ink.pill,in:RoundedRectangle(cornerRadius:9))
+                    .padding(.leading,LiteContentLayout.androidPoints(4)).padding(.trailing,LiteContentLayout.androidPoints(6))
                 Text(statusText)
                     .font(.system(size:9)).foregroundStyle(Ink.muted).lineLimit(1).minimumScaleFactor(0.65)
-                    .frame(width:availableWidth<370 ? 52 : 74).padding(.leading,3)
+                    .frame(width:HeatmapFooterLayout.statusWidth(availableWidth),alignment:.trailing)
                     .accessibilityLabel("行情状态 · "+statusText)
             }.buttonStyle(.plain).foregroundStyle(Ink.text).help(status)
                 .overlay(alignment:.top) {
@@ -766,15 +776,15 @@ struct HeatmapPage: View {
             return historyTask != nil ? "补充区间" : "部分缺区间"
         }
         guard let date=stats.latest else { return "暂无行情" }
-        return date.formatted(availableWidth<370
-            ? .dateTime.hour(.twoDigits(amPM:.omitted)).minute(.twoDigits)
-            : .dateTime.month(.twoDigits).day(.twoDigits).hour(.twoDigits(amPM:.omitted)).minute(.twoDigits))
+        return FinancialDateLabels.shared.string(date,zone:.current,
+            pattern:HeatmapFooterLayout.isSmall(availableWidth) ? "HH:mm" : "MM-dd HH:mm")
     }
     private func footerIcon(_ name:String) -> some View {
         Group {
-            if name=="square.and.arrow.up" { ShareGlyph(size:17.5) }
-            else { Image(systemName:name).font(.system(size:17.5)) }
-        }.frame(width:32,height:28).contentShape(Rectangle())
+            if name=="square.and.arrow.up" { ShareGlyph(size:LiteContentLayout.androidPoints(22)) }
+            else { Image(systemName:name).font(.system(size:LiteContentLayout.androidPoints(22))) }
+        }.frame(width:HeatmapFooterLayout.buttonWidth(availableWidth),height:LiteContentLayout.androidPoints(44))
+            .contentShape(Rectangle())
     }
     private var renderRows:[HeatmapRenderRow] {
         let favorites=Set(store.data.watchlist)

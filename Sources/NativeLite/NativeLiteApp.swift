@@ -169,7 +169,7 @@ struct LiteRoot: View {
                 .accessibilityHidden(portfolioTrendPresentation.isExpanded)
                 }
                 if (!heatmapFull || page != .heatmap) && !portfolioTrendPresentation.isExpanded { nav
-                    .frame(maxWidth:min(560,geo.size.width-22))
+                    .frame(maxWidth:min(DockNavigationLayout.maxWidth,max(1,geo.size.width-22)))
                     .padding(.horizontal,11).padding(.bottom,9) }
                 if store.preview && page != .heatmap {
                     VStack { HStack { Spacer(); Text("示例预览").font(.caption.weight(.semibold))

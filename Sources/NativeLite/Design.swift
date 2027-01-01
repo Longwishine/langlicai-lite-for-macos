@@ -334,6 +334,6 @@ struct NavGlyph: View {
                 line(pts([4.5,12,13,12])); line(pts([17,12,19.5,12])); oval(13.1,10.1,3.8,3.8)
                 line(pts([4.5,17,7,17])); line(pts([11,17,19.5,17])); oval(7.1,15.1,3.8,3.8)
             }
-        }.frame(width:24,height:24)
+        }.frame(width:LiteContentLayout.androidPoints(24),height:LiteContentLayout.androidPoints(24))
     }
 }

@@ -9,7 +9,7 @@ final class DockNavigationLayoutTests:XCTestCase {
             let slot=DockNavigationLayout.slot(width:width,count:LitePage.allCases.count)
             for page in LitePage.allCases {
                 let x=DockNavigationLayout.center(index:page.rawValue,width:width,count:LitePage.allCases.count)
-                XCTAssertEqual(x,4+slot*(CGFloat(page.rawValue)+0.5),accuracy:0.001)
+                XCTAssertEqual(x,slot*(CGFloat(page.rawValue)+0.5),accuracy:0.001)
                 XCTAssertGreaterThan(x,0)
                 XCTAssertLessThan(x,width)
             }
@@ -18,7 +18,16 @@ final class DockNavigationLayoutTests:XCTestCase {
     }
     func testSmallWidthsRemainFinite() {
         XCTAssertEqual(DockNavigationLayout.slot(width:0,count:0),1)
-        XCTAssertEqual(DockNavigationLayout.lensWidth(slot:1),20)
+        XCTAssertEqual(DockNavigationLayout.lensWidth(slot:1),1)
+    }
+    func testAndroidDockDimensions() {
+        XCTAssertEqual(DockNavigationLayout.maxWidth,525,accuracy:0.001)
+        XCTAssertEqual(DockNavigationLayout.height,58.125,accuracy:0.001)
+        XCTAssertEqual(DockNavigationLayout.lensHeight,50.625,accuracy:0.001)
+        let slot=DockNavigationLayout.slot(width:525,count:6)
+        XCTAssertEqual(slot,87.5,accuracy:0.001)
+        XCTAssertEqual(DockNavigationLayout.lensWidth(slot:slot),80,accuracy:0.001)
+        XCTAssertEqual(DockNavigationLayout.index(at:87.5,width:525,count:6),1)
     }
     func testPointerClampsAndSelectsEveryTab() {
         let count=LitePage.allCases.count
