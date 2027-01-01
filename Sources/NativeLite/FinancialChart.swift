@@ -150,7 +150,7 @@ struct FinancialChart:View {
                     cost:cost,baseline:sessionBaseline,scheme:scheme)
                     .equatable()
                 FinancialCursorLayer(plot:plot,layout:layout,size:geo.size,selected:selected,
-                    range:range,stock:stock,scheme:scheme)
+                    range:range,stock:stock,baseline:sessionBaseline,scheme:scheme)
                     .allowsHitTesting(false)
             }
             .contentShape(Rectangle())
@@ -329,6 +329,7 @@ private struct FinancialCursorLayer:View {
     let selected:TrendBar?
     let range:FinancialRange
     let stock:Bool
+    let baseline:Double?
     let scheme:ColorScheme
     var body:some View {
         ZStack(alignment:.topLeading) {
@@ -338,13 +339,20 @@ private struct FinancialCursorLayer:View {
                 Canvas { context,_ in
                     func line(_ a:CGPoint,_ b:CGPoint) {
                         var p=Path(); p.move(to:a); p.addLine(to:b)
-                        context.stroke(p,with:.color(Ink.muted),style:StrokeStyle(lineWidth:0.8,lineCap:.round))
+                        let tint:Color = stock && range.candle
+                            ? (scheme == .dark ? .white.opacity(0.8) : .black.opacity(0.66))
+                            : stock ? Ink.movement(Decimal((plot.bars.last?.close ?? 0)-(baseline ?? plot.bars.first?.open ?? 0))) : Ink.muted
+                        context.stroke(p,with:.color(tint),style:StrokeStyle(lineWidth:stock ? 1 : 0.8,lineCap:.butt))
                     }
-                    line(CGPoint(x:point.x,y:layout.rect.minY),CGPoint(x:point.x,y:layout.rect.maxY))
+                    line(CGPoint(x:point.x,y:stock ? 0 : layout.rect.minY),
+                         CGPoint(x:point.x,y:layout.rect.maxY+(stock ? (range.candle ? 4 : 8) : 0)))
                     if stock && range.candle {
                         line(CGPoint(x:layout.rect.minX,y:point.y),CGPoint(x:layout.rect.maxX,y:point.y))
                     }
-                    context.fill(Path(ellipseIn:CGRect(x:point.x-3,y:point.y-3,width:6,height:6)),with:.color(Ink.muted))
+                    if !(stock && range.candle) {
+                        let tint=stock ? Ink.movement(Decimal((plot.bars.last?.close ?? 0)-(baseline ?? plot.bars.first?.open ?? 0))) : Ink.muted
+                        context.fill(Path(ellipseIn:CGRect(x:point.x-3,y:point.y-3,width:6,height:6)),with:.color(tint))
+                    }
                 }
                 if !stock {
                     let content=FinancialTooltipContent(bar:bar,plot:plot,range:range)

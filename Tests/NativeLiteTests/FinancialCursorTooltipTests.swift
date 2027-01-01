@@ -2,6 +2,14 @@ import XCTest
 @testable import NativeLite
 
 final class FinancialCursorTooltipTests:XCTestCase {
+    func testCachedLabelsKeepExchangeTimeZonesSeparate() {
+        let date=Date(timeIntervalSince1970:1_780_321_800)
+        let us=ExchangeCalendar.calendar(.usd).timeZone, hk=ExchangeCalendar.calendar(.hkd).timeZone
+        let a=FinancialDateLabels.shared.string(date,zone:us,pattern:"yyyy-MM-dd HH:mm")
+        let b=FinancialDateLabels.shared.string(date,zone:hk,pattern:"yyyy-MM-dd HH:mm")
+        XCTAssertNotEqual(a,b)
+        XCTAssertEqual(FinancialDateLabels.shared.string(date,zone:us,pattern:"yyyy-MM-dd HH:mm"),a)
+    }
     func testPlacementStaysInsidePlotAndAvoidsCursorWhenSpaceAllows() {
         let plot=CGRect(x:5,y:11,width:620,height:160)
         for point in [CGPoint(x:10,y:20),CGPoint(x:610,y:150),CGPoint(x:300,y:80)] {

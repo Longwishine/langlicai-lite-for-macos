@@ -21,6 +21,8 @@ struct WelcomePanel:View {
         let chart:Bool
     }
     private let releases:[(String,[Highlight])]=[
+        ("0.10.99",[
+            .init(title:"个股图表光标",detail:"校准 K 线十字光标与分时标记，复用交易所时间格式。",chart:true)]),
         ("0.10.98",[
             .init(title:"个股 K 线细节",detail:"校准密集 K 线的影线宽度和极薄实体。",chart:true)]),
         ("0.10.97",[

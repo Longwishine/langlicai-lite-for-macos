@@ -360,11 +360,9 @@ struct StockPriceChart:View {
     var currency:Currency = .usd
     @State private var selected:TrendBar?
     private func caption(_ bar:TrendBar,range:FinancialRange) -> String {
-        let formatter=DateFormatter()
-        formatter.locale=Locale(identifier:"en_US_POSIX")
-        formatter.timeZone=ExchangeCalendar.calendar(currency).timeZone
-        formatter.dateFormat=range.candle && range.minuteKey==nil ? "yyyy-MM-dd" : "MM-dd HH:mm"
-        let date=formatter.string(from:bar.date)
+        let pattern=range.candle && range.minuteKey==nil ? "yyyy-MM-dd" : "MM-dd HH:mm"
+        let date=FinancialDateLabels.shared.string(bar.date,
+            zone:ExchangeCalendar.calendar(currency).timeZone,pattern:pattern)
         if selected != nil && range.candle {
             let o=StockPriceFormat.number(bar.open), h=StockPriceFormat.number(bar.high)
             let l=StockPriceFormat.number(bar.low), c=StockPriceFormat.number(bar.close)

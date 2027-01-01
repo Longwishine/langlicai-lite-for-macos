@@ -2,7 +2,7 @@ import Foundation
 
 /// Reuse formatters for axis and cursor labels. DateFormatter construction is
 /// expensive during pointer movement; the lock also protects shared instances.
-private final class FinancialDateLabels: @unchecked Sendable {
+final class FinancialDateLabels: @unchecked Sendable {
     static let shared=FinancialDateLabels()
     private struct Key:Hashable { let zone:String; let pattern:String }
     private let lock=NSLock()
