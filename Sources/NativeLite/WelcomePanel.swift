@@ -21,6 +21,8 @@ struct WelcomePanel:View {
         let chart:Bool
     }
     private let releases:[(String,[Highlight])]=[
+        ("0.10.114",[
+            .init(title:"宽屏数据页",detail:"快捷入口、收益和管理与行情、股票池和外观分栏排列。",chart:false)]),
         ("0.10.113",[
             .init(title:"分时与分享图细节",detail:"保留分时孤立数据点，校准分享图日期标签和持平颜色。",chart:true)]),
         ("0.10.112",[

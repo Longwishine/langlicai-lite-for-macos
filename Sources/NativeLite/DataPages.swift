@@ -4,6 +4,8 @@ import UniformTypeIdentifiers
 
 enum DataHomeGroup:CaseIterable {
     case shortcuts, realized, quotes, stockPool, appearance, management
+    static let primary:[Self]=[.shortcuts,.realized,.management]
+    static let secondary:[Self]=[.quotes,.stockPool,.appearance]
 }
 
 struct DataPage: View {
@@ -24,7 +26,18 @@ struct DataPage: View {
         } else {
             Text("数据").font(NativeTypography.heading(24)).offset(y:-0.5)
                 .frame(maxWidth:.infinity,minHeight:45,alignment:.leading).padding(.leading,4).padding(.bottom,-4)
-            ForEach(DataHomeGroup.allCases,id:\.self) { group in homeGroup(group) }
+            if wide {
+                HStack(alignment:.top,spacing:14) {
+                    VStack(alignment:.leading,spacing:14) {
+                        ForEach(DataHomeGroup.primary,id:\.self) { group in homeGroup(group) }
+                    }.frame(maxWidth:.infinity,alignment:.topLeading)
+                    VStack(alignment:.leading,spacing:14) {
+                        ForEach(DataHomeGroup.secondary,id:\.self) { group in homeGroup(group) }
+                    }.frame(maxWidth:.infinity,alignment:.topLeading)
+                }
+            } else {
+                ForEach(DataHomeGroup.allCases,id:\.self) { group in homeGroup(group) }
+            }
             VStack(spacing:3) {
                 HStack(spacing:4) {
                     Text("Co-Engineered with OpenAI")
