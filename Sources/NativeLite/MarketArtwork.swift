@@ -3,6 +3,7 @@ import Darwin
 
 struct WorldMap: View {
     let indices: [MarketIndex]
+    var projection:Projection?=nil
     var height:CGFloat=144
     var zoom:CGFloat=1
     var pan:CGSize = .zero
@@ -33,6 +34,28 @@ struct WorldMap: View {
         add(103.8198,1.3521,["gzFTSTI"]); add(101.6869,3.139,["ftFBMKLCI"])
         add(151.2093,-33.8688,["gzS51"]); return result
     }()
+    struct Projection {
+        struct Point:Hashable { let x:CGFloat; let y:CGFloat }
+        struct Dot {
+            let movement:Int
+            let paths:[Path]
+        }
+        let dots:[Dot]
+        init(indices:[MarketIndex]) {
+            var moves:[Point:Decimal]=[:]
+            for index in indices {
+                guard let p=WorldMap.venues[index.id] else { continue }
+                let point=Point(x:p.x,y:p.y)
+                moves[point,default:0] += Decimal(string:index.change) ?? 0
+            }
+            dots=moves.map { point,change in
+                let paths:[Path]=[4.7,2.9,2.05].map { radius in
+                    Path(ellipseIn:CGRect(x:point.x-radius,y:point.y-radius,width:2*radius,height:2*radius))
+                }
+                return Dot(movement:change>0 ? 1 : change<0 ? -1 : 0,paths:paths)
+            }
+        }
+    }
     private static let gridPath:Path = {
         var grid=Path()
         for lat in stride(from:-40,through:80,by:20) { grid.move(to:CGPoint(x:0,y:86-lat)); grid.addLine(to:CGPoint(x:360,y:86-lat)) }
@@ -45,6 +68,7 @@ struct WorldMap: View {
         return dots
     }()
     var body: some View {
+        let dots=(projection ?? Projection(indices:indices)).dots
         Canvas { context,size in
             let scale=min(size.width/360,size.height/144)
             var c=context
@@ -55,16 +79,11 @@ struct WorldMap: View {
             c.scaleBy(x:scale,y:scale)
             c.stroke(Self.gridPath,with:.color(Ink.stroke),lineWidth:0.26)
             c.fill(Self.landPath,with:.color(Ink.muted.opacity(0.65)))
-            var moves: [String:Double] = [:]
-            for i in indices { if let point=Self.venues[i.id] { let key="\(point.x),\(point.y)"; moves[key,default:0] += Double(i.change) ?? 0 } }
-            for (key,value) in moves {
-                let xy=key.split(separator:",").compactMap { Double($0) }
-                guard xy.count==2 else { continue }
-                let color=value>0 ? Ink.up : value<0 ? Ink.down : Ink.muted
-                for (r,opacity) in [(4.7,0.25),(2.9,1.0),(2.05,1.0)] {
-                    let path=Path(ellipseIn:CGRect(x:xy[0]-r,y:xy[1]-r,width:2*r,height:2*r))
-                    c.fill(path,with:.color(r==2.9 ? Ink.card : color.opacity(opacity)))
-                }
+            for dot in dots {
+                let color=dot.movement>0 ? Ink.up : dot.movement<0 ? Ink.down : Ink.muted
+                c.fill(dot.paths[0],with:.color(color.opacity(0.25)))
+                c.fill(dot.paths[1],with:.color(Ink.card))
+                c.fill(dot.paths[2],with:.color(color))
             }
         }.frame(height:height)
     }
@@ -83,9 +102,10 @@ struct InteractiveWorldMap:View {
     @State private var zoomStart:CGFloat=1
     @State private var pan:CGSize = .zero
     @State private var panStart:CGSize = .zero
+    @State private var projection:WorldMap.Projection?
     var body:some View {
         GeometryReader { geo in
-            WorldMap(indices:indices,height:height,zoom:zoom,pan:pan)
+            WorldMap(indices:indices,projection:projection,height:height,zoom:zoom,pan:pan)
                 .frame(width:geo.size.width,height:height).clipped()
                 .contentShape(Rectangle())
                 .simultaneousGesture(MagnifyGesture().onChanged { value in
@@ -118,6 +138,9 @@ struct InteractiveWorldMap:View {
                 }
                 .onChange(of:geo.size) { _,size in
                     pan=WorldMapViewport.clamp(pan,zoom:zoom,size:size); panStart=pan
+                }
+                .onChange(of:indices.map { $0.id+"|"+$0.change },initial:true) { _,_ in
+                    projection=WorldMap.Projection(indices:indices)
                 }
         }.frame(height:height)
             .accessibilityLabel("主要指数分布")

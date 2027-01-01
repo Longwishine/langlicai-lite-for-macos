@@ -3,6 +3,16 @@ import AppKit
 @testable import NativeLite
 
 final class MarketLayoutTests:XCTestCase {
+    func testWorldMapProjectionGroupsVenuesAndKeepsMovement() {
+        func index(_ id:String,_ change:String) -> MarketIndex {
+            MarketIndex(id:id,name:id,region:"",value:"",change:change,status:"")
+        }
+        let projection=WorldMap.Projection(indices:[index("s_usINX","1.2"),index("s_usDJI","-0.2"),
+            index("gzN225","-0.5"),index("unknown","3")])
+        XCTAssertEqual(projection.dots.count,2)
+        XCTAssertEqual(Set(projection.dots.map(\.movement)),Set([-1,1]))
+        XCTAssertTrue(projection.dots.allSatisfy {$0.paths.count==3})
+    }
     func testTradingPulseUsesRetainedAnimationAndStops() async {
         await MainActor.run {
             let dot=IndexPulseDot(frame:NSRect(x:0,y:0,width:4.3,height:4.3))
