@@ -35,6 +35,12 @@ final class HeatmapRefreshTests:XCTestCase {
         XCTAssertEqual(Set(HeatmapHistoryPlan.selected(quotes,symbols:["AAPL","MSFT"]).keys),["AAPL","MSFT"])
         XCTAssertTrue(HeatmapHistoryPlan.selected(quotes,symbols:[]).isEmpty)
     }
+    func testHistoryReportIncludesDirectAndFetchedValues() {
+        XCTAssertEqual(HeatmapHistoryPlan.resolvedCount(total:10,requested:0,returned:0),10)
+        XCTAssertEqual(HeatmapHistoryPlan.resolvedCount(total:10,requested:6,returned:3),7)
+        XCTAssertEqual(HeatmapHistoryPlan.resolvedCount(total:10,requested:10,returned:0),0)
+        XCTAssertEqual(HeatmapHistoryPlan.resolvedCount(total:10,requested:2,returned:20),10)
+    }
     func testFullscreenButtonZoomClampsAndKeepsCenter() {
         XCTAssertEqual(HeatmapPageViewport.steppedZoom(1,direction:-1),1)
         XCTAssertEqual(HeatmapPageViewport.steppedZoom(9,direction:1),10)

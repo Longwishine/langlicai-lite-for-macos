@@ -416,7 +416,7 @@ struct FeedReport {
             previewRowRegularBackup=[:]
         }
     }
-    private func report(_ key:String,count:Int,expected:Int? = nil,failed:Bool = false) {
+    func report(_ key:String,count:Int,expected:Int? = nil,failed:Bool = false) {
         feedReports[key]=FeedReport(checked:Date(),count:count,expected:expected,failed:failed)
     }
     /// Fetch timestamps alone do not change the displayed market information.

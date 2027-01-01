@@ -15,3 +15,11 @@ mapping.json lists symbol → expected Android drawable name → exported filena
 Exclude share_brand_logo_dark and share_brand_qr because they are app branding. Exclude stock_spacex because SPACEX and SPCX take the special ic_spacex_mark rendering branch. The receiver exports that special mark separately using SPCX as ic_spacex_mark.png. TV and issuer marks already follow a separate full-bleed rendering path and are outside this export.
 
 For short broadcasts, pass integer extras --ei start 0 --ei count 10 and repeat with starts 10, 20, etc. Batch manifests use manifest-<start>.json.
+
+`TokenProbeReceiver.kt` exports the home token pools at Android's 192 px
+marquee resolution. Register it only in an isolated, network-disabled debug
+application. Send `com.langlicai.portfolio.TOKEN_PROBE` in batches of 12 with
+`start` and `count`, then retrieve `files/tokenprobe` with `run-as`.
+Run `python3 scripts/import-token-badges.py /path/to/tokenprobe` from the
+native project to verify hashes and import the complete pools. The imported
+files are content-addressed and the symbol mapping is in `token-badges.json`.

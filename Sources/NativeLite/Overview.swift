@@ -102,20 +102,24 @@ struct OverviewPage: View {
             watchFilter == "全部" || (watchFilter == "持仓" ? heldSymbols.contains($0) : !heldSymbols.contains($0))
         }
     }
-    var body: some View {
+    private var tokenStage: some View {
         TokenStage(market:store.poolMarket,select:open)
-            .padding(.bottom,-6)
             .contextMenu {
                 ForEach(["美股","港股","沪深"],id:\.self) { m in Button(m) { store.poolMarket = m } }
             }
+    }
+    var body: some View {
         if split {
             OverviewColumns {
-                assetCard(fillHeight:true)
-                    .frame(maxWidth:.infinity,alignment:.topLeading)
+                VStack(alignment:.leading,spacing:8) {
+                    tokenStage
+                    assetCard()
+                }.frame(maxWidth:.infinity,maxHeight:.infinity,alignment:.topLeading)
                 PortfolioTrend(wide:true,fillHeight:true)
                     .frame(maxWidth:.infinity,alignment:.topLeading)
             }
         } else {
+            tokenStage.padding(.bottom,-6)
             assetCard()
             PortfolioTrend(wide:wide,expanded:wide)
         }

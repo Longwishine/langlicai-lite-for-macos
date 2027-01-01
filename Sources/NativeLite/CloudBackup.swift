@@ -54,7 +54,7 @@ struct NativeSettings: Codable {
         Currency(rawValue:currency) != nil && ["system","light","dark"].contains(appearance) &&
         ["美股","港股","沪深"].contains(poolMarket) && weatherExcluded.count<10000 && newsPreferences.count<100000 &&
         (mapScope.map {["美股","沪深","持仓"].contains($0)} ?? true) &&
-        (mapPeriod.map {["1D","5D","10D","5分钟","本周","本月","年初至今"].contains($0)} ?? true) &&
+        (mapPeriod.map {["1D","5D","10D","5分钟","本周","本月","年初至今","开仓至今"].contains($0)} ?? true) &&
         (mapRoute.map {$0.count<100} ?? true) && (marketWeatherSelection.map {$0.count<10000} ?? true) && (favoriteIndices.map {$0.count<10000} ?? true) &&
         (mapGrouping.map {["一级行业","二级行业","不分行业"].contains($0)} ?? true) &&
         (mapArea.map {["总市值","成交额"].contains($0)} ?? true)
@@ -318,11 +318,15 @@ struct SnapshotPage: View {
     @State private var exporting=false
     @State private var confirm=false
     @State private var incoming: NativeSnapshot?
+    @State private var incomingPrefs: AndroidCloudPreferences?
+    @State private var incomingLedger: [Entry]?
     @State private var document=SnapshotDocument()
+    @State private var exportingPreferences=false
     @State private var status=""
     @State private var password=""
     @State private var repeated=""
     @State private var pending:Data?
+    @State private var legacyLedger=false
     @State private var entering=false
     @State private var busy=false
     var body: some View {
@@ -332,25 +336,36 @@ struct SnapshotPage: View {
                 .font(.callout).foregroundStyle(Ink.muted)
             if entering {
                 SecureField("备份密码（12 至 256 个字符）",text:$password)
-                if pending==nil { SecureField("再次输入密码",text:$repeated) }
+                    .textFieldStyle(.plain).padding(12).background(Ink.pill,in:RoundedRectangle(cornerRadius:12))
+                if pending==nil {
+                    SecureField("再次输入密码",text:$repeated)
+                        .textFieldStyle(.plain).padding(12).background(Ink.pill,in:RoundedRectangle(cornerRadius:12))
+                }
                 HStack {
-                    Button("取消") { clearPassword(); pending=nil; entering=false }
-                    Button(pending==nil ? "加密并导出" : "解密并预览") { process() }
+                    backupButton("取消") { clearPassword(); pending=nil; entering=false }
+                    backupButton(pending==nil ? "加密并导出" : "解密并预览",primary:true) { process() }
                         .disabled(busy)
                 }
             } else {
-                Button("导出加密备份") { pending=nil; entering=true; status="" }
-                Button("导入备份") { importing=true }
+                backupButton("导出加密备份",primary:true) { pending=nil; entering=true; status="" }
+                backupButton("导入备份") { importing=true }
+                backupButton("导出自选与新闻规则（明文）") {
+                    do {
+                        let prefs=AndroidCloudPreferences.capture(store.data,news:NewsPreferences.decode(UserDefaults.standard.string(forKey:"newsPreferences") ?? ""))
+                        document=SnapshotDocument(data:try JSONEncoder().encode(prefs))
+                        exportingPreferences=true; exporting=true
+                    } catch { status=error.localizedDescription }
+                }
             }
             if busy { ProgressView().controlSize(.small) }
             Text(status).font(.caption).foregroundStyle(Ink.muted)
         }.padding(22).frame(maxWidth:420).disabled(busy)
-        .fileExporter(isPresented:$exporting,document:document,contentType:.json,defaultFilename:"浪理财Lite-加密全量备份") { result in
+        .fileExporter(isPresented:$exporting,document:document,contentType:.json,defaultFilename:exportingPreferences ? "LangLiCai-Lite-Prefs" : "浪理财Lite-加密全量备份") { result in
             if case .failure(let error)=result, (error as? CocoaError)?.code != .userCancelled {
                 status=error.localizedDescription
             }
         }
-        .fileImporter(isPresented:$importing,allowedContentTypes:[.json]) { result in
+        .fileImporter(isPresented:$importing,allowedContentTypes:[.json,.data]) { result in
             do {
                 let url=try result.get(), access=url.startAccessingSecurityScopedResource()
                 defer { if access { url.stopAccessingSecurityScopedResource() } }
@@ -358,8 +373,15 @@ struct SnapshotPage: View {
                 guard let size, size<=80*1024*1024 else { throw LedgerError.format }
                 let data=try Data(contentsOf:url)
                 guard data.count<=80*1024*1024 else { throw LedgerError.format }
+                incoming=nil; incomingPrefs=nil; incomingLedger=nil; legacyLedger=false
                 if EncryptedNativeSnapshot.matches(data) {
                     pending=data; entering=true; status=""
+                } else if BackupCipher.isEncrypted(data) {
+                    pending=data; legacyLedger=true; entering=true; status=""
+                } else if data.starts(with:LedgerBackup.magic) {
+                    incomingLedger=try LedgerBackup.decode(data); status="流水备份"; confirm=true
+                } else if let prefs=try? AndroidCloudPreferences.decode(data) {
+                    incomingPrefs=prefs; status="自选与新闻规则备份"; confirm=true
                 } else {
                     incoming=try JSONDecoder().decode(NativeSnapshot.self,from:data)
                     status="旧版未加密备份"; confirm=true
@@ -368,30 +390,48 @@ struct SnapshotPage: View {
                 if (error as? CocoaError)?.code != .userCancelled { status=error.localizedDescription }
             }
         }
-        .windowSheet(isPresented:$confirm,width:400,height:240,onDismiss:{ if !confirm { incoming=nil } }) {
-            WindowNoticeContent(title:"恢复全量备份？",message:"本机流水、自选、收藏和缓存将被替换。替换前会自动保存本机快照。",actions:[
-                ("取消",{ confirm=false; incoming=nil }),
+        .windowSheet(isPresented:$confirm,width:400,height:240,onDismiss:{ if !confirm { incoming=nil; incomingPrefs=nil; incomingLedger=nil } }) {
+            WindowNoticeContent(title:incomingLedger != nil ? "恢复流水？" : incomingPrefs != nil ? "恢复自选与新闻规则？" : "恢复全量备份？",message:incomingLedger != nil ? "将替换本机流水，自选保持不变。替换前会自动保存流水快照。" : incomingPrefs != nil ? "将替换本机自选和新闻规则，流水保持不变。替换前会自动保存本机快照。" : "本机流水、自选、收藏和缓存将被替换。替换前会自动保存本机快照。",actions:[
+                ("取消",{ confirm=false; incoming=nil; incomingPrefs=nil; incomingLedger=nil }),
                 ("覆盖本机数据",{
-                    do { if let incoming { try store.restoreSnapshot(incoming) }; status="已恢复"; Task { await store.refresh() } }
+                    do {
+                        if let incomingLedger { try store.replaceEntries(incomingLedger,merge:false) }
+                        else if let incomingPrefs { try store.restoreAndroidPreferences(incomingPrefs) }
+                        else if let incoming { try store.restoreSnapshot(incoming) }
+                        status="已恢复"; Task { await store.refresh() }
+                    }
                     catch { status=error.localizedDescription }
-                    incoming=nil; confirm=false
+                    incoming=nil; incomingPrefs=nil; incomingLedger=nil; confirm=false
                 })])
         }
+    }
+    private func backupButton(_ title:String,primary:Bool=false,action:@escaping ()->Void) -> some View {
+        Button(action:action) {
+            Text(title).font(.system(size:15,weight:primary ? .bold : .medium))
+                .foregroundStyle(primary ? Color(white:0.12) : Ink.text)
+                .frame(maxWidth:.infinity,minHeight:44)
+                .background(primary ? Color(white:0.92) : Ink.pill,in:RoundedRectangle(cornerRadius:14))
+                .overlay(RoundedRectangle(cornerRadius:14).strokeBorder(Ink.stroke,lineWidth:primary ? 0 : 0.8))
+        }.buttonStyle(.plain)
     }
     private func clearPassword() { password=""; repeated="" }
     private func process() {
         guard (12...256).contains(password.utf16.count) else { status=BackupCipherError.password.localizedDescription; return }
         if pending==nil && password != repeated { status="两次输入的密码不一致"; return }
-        let pass=password, encrypted=pending, snapshot=NativeSnapshot.capture(store.data)
+        let pass=password, encrypted=pending, legacy=legacyLedger, snapshot=NativeSnapshot.capture(store.data)
         clearPassword(); busy=true; status=""
         Task {
             do {
                 if let encrypted {
-                    let restored=try await Task.detached { try EncryptedNativeSnapshot.decode(encrypted,password:pass) }.value
-                    incoming=restored; pending=nil; entering=false; confirm=true
+                    if legacy {
+                        incomingLedger=try await Task.detached { try LedgerCSV.decode(BackupCipher.open(encrypted,password:pass)) }.value
+                    } else {
+                        incoming=try await Task.detached { try EncryptedNativeSnapshot.decode(encrypted,password:pass) }.value
+                    }
+                    pending=nil; entering=false; confirm=true
                 } else {
                     let data=try await Task.detached { try EncryptedNativeSnapshot.encode(snapshot,password:pass) }.value
-                    document=SnapshotDocument(data:data); entering=false; exporting=true
+                    document=SnapshotDocument(data:data); exportingPreferences=false; entering=false; exporting=true
                 }
             } catch { status=error.localizedDescription }
             busy=false

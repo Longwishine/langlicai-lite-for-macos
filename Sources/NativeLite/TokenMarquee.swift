@@ -34,7 +34,7 @@ private final class TokenArtworkCache {
         if let image=images.object(forKey:key as NSString) { completion(image); return }
         if missing.contains(key) { completion(nil); return }
         if pending[key] != nil { pending[key]?.append(completion); return }
-        guard let url=BadgeCatalog.bundled.url(for:symbol) else {
+        guard let url=TokenArtworkCatalog.url(for:symbol) ?? BadgeCatalog.bundled.url(for:symbol) else {
             missing.insert(key); completion(nil); return
         }
         pending[key]=[completion]
@@ -56,6 +56,23 @@ private final class TokenArtworkCache {
                 for callback in callbacks { callback(image) }
             }
         }
+    }
+}
+
+/// Android's rendered, circular 192 px badges for the home token pools.
+/// Several symbols can share the same rendered issuer artwork.
+enum TokenArtworkCatalog {
+    private static let files:[String:String] = {
+        guard let url=NativeResources.bundle.url(forResource:"token-badges",withExtension:"json"),
+              let data=try? Data(contentsOf:url),
+              let map=try? JSONDecoder().decode([String:String].self,from:data) else { return [:] }
+        return map
+    }()
+    static func url(for symbol:String) -> URL? {
+        guard let name=files[symbol], name.count==64,
+              name.allSatisfy({$0.isHexDigit}),
+              let root=NativeResources.bundle.resourceURL else { return nil }
+        return root.appendingPathComponent("TokenBadges").appendingPathComponent(name+".png")
     }
 }
 
@@ -82,11 +99,15 @@ final class TokenMarqueeView:NSView {
     private var isRunning=false
     private var downSymbol:String?
     private let fade=CAGradientLayer()
-    private let slot:CGFloat=TokenMotion.slot*TokenMotion.displayScale
+    private var slot:CGFloat { TokenMotion.marqueeSlot(width:bounds.width) }
     private let rowHeight:CGFloat=70*TokenMotion.displayScale
     private let coinSize:CGFloat=54*TokenMotion.displayScale
     private var resizing=false
-    private var cellCount:Int { max(2,Int(ceil(bounds.width/slot))+3) }
+    private var cellCount:Int { TokenMotion.visibleColumns+4 }
+    private var lastLayoutWidth:CGFloat=0
+    private func offset(_ motion:(index:Int,offset:CGFloat,duration:Double)) -> CGFloat {
+        motion.offset / TokenMotion.slot * slot
+    }
     override var isFlipped:Bool { true }
 
     init() {
@@ -110,11 +131,19 @@ final class TokenMarqueeView:NSView {
             CATransaction.begin(); CATransaction.setDisableActions(true)
             if cellCount>count { growCells(to:cellCount) }
             fade.frame=bounds
-            let edge=min(0.25,22/max(1,bounds.width))
+            let edge=min(0.25,TokenMotion.edgeWidth/max(1,bounds.width))
             fade.locations=[0,NSNumber(value:Double(edge)),NSNumber(value:Double(1-edge)),1]
             for (row,strip) in strips.enumerated() {
                 strip.superlayer?.frame=CGRect(x:0,y:CGFloat(row)*rowHeight,width:bounds.width,height:rowHeight)
+                if lastLayoutWidth != bounds.width {
+                    for (col,cell) in cells[row].enumerated() {
+                        cell.frame.origin.x=CGFloat(col)*slot+(slot-coinSize)/2
+                    }
+                    let motion=TokenMotion.segment(elapsed:time,reverse:row%2==1,count:rows[row].count)
+                    animate(strip:strip,row:row,count:count,motion:motion)
+                }
             }
+            lastLayoutWidth=bounds.width
             CATransaction.commit()
             if !resizing { setAccessibilityChildren(makeAccessibilityChildren()) }
             return
@@ -159,7 +188,7 @@ final class TokenMarqueeView:NSView {
         guard let root=layer, bounds.width>0, bounds.height>0 else { return }
         CATransaction.begin(); CATransaction.setDisableActions(true)
         fade.frame=bounds
-        let edge=min(0.25,22/max(1,bounds.width))
+        let edge=min(0.25,TokenMotion.edgeWidth/max(1,bounds.width))
         fade.locations=[0,NSNumber(value:Double(edge)),NSNumber(value:Double(1-edge)),1]
         let requestedCount=cellCount
         let count=max(requestedCount,cells.first?.count ?? 0)
@@ -190,7 +219,7 @@ final class TokenMarqueeView:NSView {
             strip.frame=CGRect(x:0,y:0,width:CGFloat(count)*slot,height:rowHeight)
             let tokens=rows.indices.contains(row) ? rows[row] : []
             let motion=TokenMotion.segment(elapsed:t,reverse:row%2==1,count:tokens.count)
-            let base=motion.index, offset=motion.offset*TokenMotion.displayScale
+            let base=motion.index
             let names=(0..<count).map { col in tokens.isEmpty ? "" : tokens[(base+col)%tokens.count] }
             if labels.indices.contains(row) {
                 let rotation=TokenCellReuse.rotation(previous:labels[row],next:names)
@@ -214,24 +243,31 @@ final class TokenMarqueeView:NSView {
                 }
             }
             if labels.count<=row { labels.append(names) } else { labels[row]=names }
-            let x = -offset
-            strip.transform=CATransform3DMakeTranslation(x,0,0)
-            if isRunning {
-                let target:CGFloat=row%2==0 ? -slot : 0
-                let anim=CABasicAnimation(keyPath:"transform.translation.x")
-                anim.fromValue=x; anim.toValue=target
-                anim.duration=max(0.001,motion.duration)
-                anim.timingFunction=CAMediaTimingFunction(name:.linear)
-                strip.add(anim,forKey:"marquee")
-                strip.transform=CATransform3DMakeTranslation(target,0,0)
-            }
+            animate(strip:strip,row:row,count:count,motion:motion)
         }
+        lastLayoutWidth=bounds.width
         CATransaction.commit()
         setAccessibilityChildren(makeAccessibilityChildren())
         if isRunning {
             let duration=TokenMotion.segment(elapsed:t,reverse:false,count:1).duration
             let next=Timer(timeInterval:max(0.001,duration),repeats:false) { [weak self] _ in self?.rebuild() }
             timer=next; RunLoop.main.add(next,forMode:.common)
+        }
+    }
+    private func animate(strip:CALayer,row:Int,count:Int,motion:(index:Int,offset:CGFloat,duration:Double)) {
+        strip.removeAnimation(forKey:"marquee")
+        strip.transform=CATransform3DIdentity
+        strip.frame=CGRect(x:0,y:0,width:CGFloat(count)*slot,height:rowHeight)
+        let x = -offset(motion)
+        strip.transform=CATransform3DMakeTranslation(x,0,0)
+        if isRunning {
+            let target:CGFloat=row%2==0 ? -slot : 0
+            let anim=CABasicAnimation(keyPath:"transform.translation.x")
+            anim.fromValue=x; anim.toValue=target
+            anim.duration=max(0.001,motion.duration)
+            anim.timingFunction=CAMediaTimingFunction(name:.linear)
+            strip.add(anim,forKey:"marquee")
+            strip.transform=CATransform3DMakeTranslation(target,0,0)
         }
     }
     private func makeCell(at col:Int) -> CALayer {
@@ -266,8 +302,9 @@ final class TokenMarqueeView:NSView {
         cell.sublayers?.forEach {$0.removeFromSuperlayer()}
         cell.contents=nil
         cell.backgroundColor=NSColor.controlBackgroundColor.cgColor
-        cell.borderWidth=0.65
-        cell.borderColor=NSColor.separatorColor.cgColor
+        cell.borderWidth=0.65*TokenMotion.displayScale
+        let dark=effectiveAppearance.bestMatch(from:[.darkAqua,.aqua]) == .darkAqua
+        cell.borderColor=(dark ? NSColor.white.withAlphaComponent(0.14) : NSColor.black.withAlphaComponent(0.086)).cgColor
         if !symbol.isEmpty {
             let text=CATextLayer()
             text.string=symbol
@@ -291,7 +328,7 @@ final class TokenMarqueeView:NSView {
         let row=Int(point.y/rowHeight)
         guard rows.indices.contains(row), !rows[row].isEmpty else { return nil }
         let motion=TokenMotion.segment(elapsed:time,reverse:row%2==1,count:rows[row].count)
-        let offset=motion.offset*TokenMotion.displayScale
+        let offset=self.offset(motion)
         let col=Int(floor((point.x+offset)/slot)), tokens=rows[row]
         let base=motion.index
         return tokens[((base+col)%tokens.count+tokens.count)%tokens.count]
@@ -307,7 +344,7 @@ final class TokenMarqueeView:NSView {
         for row in rows.indices {
             let tokens=rows[row]; guard !tokens.isEmpty else { continue }
             let motion=TokenMotion.segment(elapsed:time,reverse:row%2==1,count:tokens.count)
-            let offset=motion.offset*TokenMotion.displayScale, base=motion.index
+            let offset=self.offset(motion), base=motion.index
             for col in 0..<max(0,Int(bounds.width/slot)+2) {
                 let rect=CGRect(x:CGFloat(col)*slot-offset+(slot-coinSize)/2,y:CGFloat(row)*rowHeight+(rowHeight-coinSize)/2,width:coinSize,height:coinSize)
                 guard rect.intersects(bounds) else { continue }

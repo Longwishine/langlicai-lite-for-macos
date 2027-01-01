@@ -214,7 +214,8 @@ struct LiteRoot: View {
             guard !Task.isCancelled, sheet==nil else { return }
             withAnimation(.easeOut(duration:0.18)) { showWelcome=true }
         }
-        .windowSheet(item:Binding<LiteSheet?>(get:{ isPanel ? nil : sheet },set:{ sheet=$0 })) { item in
+        .windowSheet(item:Binding<LiteSheet?>(get:{ isPanel ? nil : sheet },set:{ sheet=$0 }),
+                     width:isFullBackup ? 440 : 520,height:isFullBackup ? 370 : 640) { item in
             Group {
                 switch item {
                 case .entry: EmptyView()
@@ -408,6 +409,10 @@ struct LiteRoot: View {
         return false
     }
     private func closeManagement() { managedEntry=nil; confirmingEntry=false; managementError=nil }
+    private var isFullBackup:Bool {
+        if case .fullBackup? = sheet { return true }
+        return false
+    }
     private var isCloud:Bool {
         if case .cloud? = sheet { return true }
         return false

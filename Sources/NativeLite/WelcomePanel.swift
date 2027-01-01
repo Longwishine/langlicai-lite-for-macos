@@ -21,6 +21,8 @@ struct WelcomePanel:View {
         let chart:Bool
     }
     private let releases:[(String,[Highlight])]=[
+        ("0.10.91",[
+            .init(title:"热力图数据状态",detail:"数据状态分别显示常规、延长时段与历史行情的请求结果。",chart:false)]),
         ("0.10.90",[
             .init(title:"标志与 K 线",detail:"更新港股与 SpaceX 标志，调整组合 K 线实体和悬浮提示。",chart:true),
             .init(title:"分享与开仓收益",detail:"补齐分享时段标识，展示热力图开仓收益的来源与时间。",chart:false)]),

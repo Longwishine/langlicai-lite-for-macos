@@ -91,6 +91,10 @@ enum HeatmapHistoryPlan {
     static func selected(_ quotes:[String:Quote],symbols:Set<String>) -> [String:Quote] {
         quotes.filter { symbols.contains($0.key) }
     }
+    static func resolvedCount(total:Int,requested:Int,returned:Int) -> Int {
+        let size=max(0,total), pending=min(size,max(0,requested))
+        return min(size,size-pending+max(0,returned))
+    }
 }
 
 /// Viewport transforms use screen points. Tile layout is recomputed for the
@@ -992,6 +996,8 @@ struct HeatmapPage: View {
             }
             guard active() else { return }
             failedBatches=report.failedBatches
+            store.report("map",count:report.received,expected:symbols.count,
+                         failed:report.failedBatches>0 && report.received==0)
             regularAt=Date()
             if report.failedBatches>0 || report.received==0 {
                 status=book.quotes.isEmpty ? "行情暂不可用" : "部分行情未返回 · \(coloredCount(symbols))/\(symbols.count)"
@@ -1035,6 +1041,9 @@ struct HeatmapPage: View {
                     }
                     if current() {
                         returns=available.merging(history) { _,new in new }
+                        store.report(selectedPeriod=="5分钟" ? "mapMinutes" : "mapDaily",
+                                     count:HeatmapHistoryPlan.resolvedCount(total:historyQuotes.count,
+                                         requested:needed.count,returned:history.count),expected:historyQuotes.count)
                         let ids=visible.map(\.id)
                         status="周期 · \(coloredCount(ids))/\(ids.count)"
                         historyTask=nil
@@ -1075,6 +1084,7 @@ struct HeatmapPage: View {
         let marks=phase == .night ? await HeatmapBatchQuotes.overnight(usd,now:now) :
             await HeatmapBatchQuotes.session(usd,phase:phase,now:now)
         guard !Task.isCancelled, smartGeneration==run, requestKey==key else { return }
+        store.report("mapExtended",count:marks.count,expected:usd.count)
         var updates:[String:Quote]=[:]
         for (symbol,mark) in marks {
             if var q=usd[symbol] {
@@ -1124,6 +1134,7 @@ struct HeatmapPage: View {
         let batch=phase == .night ? await HeatmapBatchQuotes.overnight(usd,now:now) :
             await HeatmapBatchQuotes.session(usd,phase:phase,now:now)
         guard active() else { return }
+        store.report("mapExtended",count:batch.count,expected:usd.count)
         merge(batch)
         let favorites=Set(store.data.watchlist).union(holdingsIndex.keys)
         let ordered=usd.keys.sorted {

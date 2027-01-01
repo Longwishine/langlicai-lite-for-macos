@@ -136,6 +136,13 @@ extension EnvironmentValues {
 enum TokenMotion {
     static let slot:CGFloat=74
     static let laneCount=4
+    static let visibleColumns=4
+    static let naturalSlot=slot*displayScale
+    static let edgeWidth:CGFloat=22*displayScale
+    static let marqueeWidth=naturalSlot*CGFloat(visibleColumns)+2*edgeWidth
+    static func marqueeSlot(width:CGFloat) -> CGFloat {
+        max(1,min(naturalSlot,(width-2*edgeWidth)/CGFloat(visibleColumns)))
+    }
     // The Android comparison sandbox uses 300 ppi (1.875 px/dp), Retina uses 2 px/pt.
     static let displayScale:CGFloat=0.9375
     static func lanes(_ tokens:[String]) -> [[String]] {
@@ -170,6 +177,8 @@ struct TokenStage: View {
     var body: some View {
         GeometryReader { geo in
             TokenMarquee(rows:rows,running:running,select:select)
+                .frame(maxWidth:TokenMotion.marqueeWidth)
+                .frame(maxWidth:.infinity)
                 .onAppear { updateVisibility(geo.frame(in:.global)) }
                 .onChange(of:geo.frame(in:.global)) { _,frame in updateVisibility(frame) }
         }

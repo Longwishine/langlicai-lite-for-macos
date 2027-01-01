@@ -457,6 +457,7 @@ struct MigrationPage:View {
         heading("云端与本地快照").padding(.bottom,-4)
         DataGroup {
             DataLink(icon:.cloud,title:"OneDrive 云备份",value:"加密同步") { open(.cloud) }
+            DataLink(icon:.export,title:"本地全量备份",value:"流水与自选") { open(.fullBackup) }
             DataLink(icon:.history,title:"本地安全快照",value:"一键回退",last:true) { open(.backup) }
         }.padding(.bottom,3)
         heading("CSV 账本文件").padding(.bottom,-4)

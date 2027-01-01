@@ -20,6 +20,8 @@ let package = Package(
             .copy("Resources/Fonts"),
             .copy("Resources/Artwork"),
             .copy("Resources/token_pool_cn.json"),
+            .copy("Resources/token-badges.json"),
+            .copy("Resources/TokenBadges"),
             .copy("Resources/heatmap_stocks.json"),
             .copy("Resources/heatmap_csi300.json")
         ]),

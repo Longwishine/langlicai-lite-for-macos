@@ -2,6 +2,29 @@ import XCTest
 @testable import NativeLite
 
 final class AndroidCloudPreferencesTests:XCTestCase {
+    @MainActor func testFilePreferencesRestorePreservesLedgerAndPersists() async throws {
+        let directory=FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString,isDirectory:true)
+        let defaults=UserDefaults.standard, oldNews=defaults.object(forKey:"newsPreferences")
+        defer {
+            if let oldNews { defaults.set(oldNews,forKey:"newsPreferences") } else { defaults.removeObject(forKey:"newsPreferences") }
+            try? FileManager.default.removeItem(at:directory)
+        }
+        let store=PortfolioStore(directory:directory)
+        let entry=Entry(kind:.deposit,currency:.usd,amount:100)
+        try store.add(entry)
+        let file=Data(#"""
+        {"version":1,"updatedAt":1700000000000,"watchlist":[
+          {"symbol":"AAPL","name":"苹果","currency":"USD","addedPrice":"123.45","addedAt":1690000000123,"addedPriceSource":"displayed_quote"}
+        ],"newsKeywordsCustom":["芯片"],"newsKeywordsHidden":[],"newsBlockedWords":[],"newsBlockedMedia":[]}
+        """#.utf8)
+        try store.restoreAndroidPreferences(AndroidCloudPreferences.decode(file))
+        let reopened=PortfolioStore(directory:directory)
+        XCTAssertEqual(reopened.data.entries,[entry])
+        XCTAssertEqual(reopened.data.watchlist,["AAPL"])
+        XCTAssertEqual(reopened.data.watchRecords?["AAPL"]?.addedPrice,Decimal(string:"123.45"))
+        XCTAssertEqual(NewsPreferences.decode(defaults.string(forKey:"newsPreferences") ?? "").custom,["芯片"])
+        XCTAssertEqual(reopened.localRecoveryItems.first?.scope,.full)
+    }
     func testAndroidV1RoundTrip() throws {
         let fixture = Data(#"""
         {

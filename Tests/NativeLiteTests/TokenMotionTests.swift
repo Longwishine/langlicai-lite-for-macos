@@ -1,8 +1,16 @@
 import XCTest
 import AppKit
+import CryptoKit
 @testable import NativeLite
 
 final class TokenMotionTests:XCTestCase {
+    func testAndroidRenderedTokenBadgesCoverEveryPool() throws {
+        for symbol in Set(TokenCatalog.us+TokenCatalog.cn+TokenCatalog.hk) {
+            let url=try XCTUnwrap(TokenArtworkCatalog.url(for:symbol),symbol)
+            let digest=SHA256.hash(data:try Data(contentsOf:url)).map {String(format:"%02x",$0)}.joined()
+            XCTAssertEqual(digest,url.deletingPathExtension().lastPathComponent,symbol)
+        }
+    }
     @MainActor func testMarqueeRetainsLayersAcrossResize() async throws {
         let view=TokenMarqueeView()
         let window=NSWindow(contentRect:CGRect(x:0,y:0,width:400,height:300),
@@ -20,8 +28,9 @@ final class TokenMotionTests:XCTestCase {
         let grown=try XCTUnwrap(view.layer?.sublayers).compactMap {$0.sublayers?.first}
         XCTAssertEqual(grown.map(ObjectIdentifier.init),strips.map(ObjectIdentifier.init))
         let expanded=try XCTUnwrap(grown.first?.sublayers)
-        XCTAssertGreaterThan(expanded.count,initial.count)
-        XCTAssertEqual(expanded.prefix(initial.count).map(ObjectIdentifier.init),initial.map(ObjectIdentifier.init))
+        XCTAssertEqual(expanded.count,TokenMotion.visibleColumns+4)
+        XCTAssertEqual(expanded.map(ObjectIdentifier.init),initial.map(ObjectIdentifier.init))
+        XCTAssertEqual(expanded[1].frame.minX-expanded[0].frame.minX,TokenMotion.naturalSlot,accuracy:0.001)
         view.setFrameSize(CGSize(width:350,height:260)); view.layout()
         XCTAssertEqual(strips.first?.sublayers?.count,expanded.count)
         view.viewWillStartLiveResize()
@@ -38,6 +47,10 @@ final class TokenMotionTests:XCTestCase {
     }
     func testTokenPoolAlwaysHasFourLanes() {
         XCTAssertEqual(TokenMotion.lanes([]).count,4)
+        for width:CGFloat in [320,341,720,1100,1920] {
+            let viewport=min(width,TokenMotion.marqueeWidth)
+            XCTAssertEqual((viewport-2*TokenMotion.edgeWidth)/TokenMotion.marqueeSlot(width:viewport),4,accuracy:0.001)
+        }
         XCTAssertEqual(TokenMotion.lanes(["A","B","C","D","E","F"]),
                        [["A","E"],["B","F"],["C"],["D"]])
     }

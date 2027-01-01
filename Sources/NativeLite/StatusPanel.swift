@@ -76,9 +76,10 @@ struct StatusPage:View {
                         row("沪深与恒生科技","腾讯",key:"extraIndices")
                         row("指数分时与 K 线","腾讯 / Yahoo",idle:"按需")
                         row("美元汇率",store.data.fx.map {"CNY "+decimalText($0.cny)+" · HKD "+decimalText($0.hkd)} ?? "腾讯",key:"fx")
-                        row("热力图行情与盘口","腾讯 / TradingView / BOATS",idle:"按需")
-                        row("热力图 5 分钟","腾讯 / 百度",idle:"按需")
-                        row("热力图区间涨跌","腾讯前复权",idle:"按需")
+                        row("热力图行情与盘口","腾讯",key:"map",idle:"按需")
+                        row("热力图延长秒开","TradingView / BOATS",key:"mapExtended",idle:"按需")
+                        row("热力图 5 分钟","腾讯 / 百度 / TradingView",key:"mapMinutes",idle:"按需")
+                        row("热力图区间涨跌","腾讯直读 / 前复权",key:"mapDaily",idle:"按需")
                         row("个股异动解读","Finviz",idle:"按需")
                     }
                     group("快讯、外媒与社区") {
