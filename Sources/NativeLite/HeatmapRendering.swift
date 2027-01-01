@@ -117,23 +117,47 @@ struct HeatmapRenderValues:Equatable {
     }
 }
 
+/// Bundled artwork is immutable for the lifetime of the process. Cache misses
+/// as well as hits so drawing never repeatedly constructs file URLs.
+struct HeatmapBadgePathCache {
+    private var found:[String:URL]=[:]
+    private var missing:Set<String>=[]
+    let limit:Int
+    init(limit:Int=4096) { self.limit=max(1,limit) }
+    mutating func url(for symbol:String,resolve:(String)->URL?) -> URL? {
+        let normalized=BadgeCatalog.normalized(symbol)
+        if let url=found[normalized] { return url }
+        if missing.contains(normalized) { return nil }
+        if found.count+missing.count>=limit {
+            found.removeAll(keepingCapacity:true); missing.removeAll(keepingCapacity:true)
+        }
+        let url=resolve(normalized)
+        if let url { found[normalized]=url } else { missing.insert(normalized) }
+        return url
+    }
+}
+
 /// Decode each badge into a small image once. Rendering only reads the cache.
 @MainActor final class HeatmapBadgeImages:ObservableObject {
     static let shared=HeatmapBadgeImages()
     private let cache=NSCache<NSString,CGImage>()
     private var pending=Set<String>()
+    private var paths=HeatmapBadgePathCache()
     @Published private(set) var revision=0
     private init() { cache.countLimit=2048 }
     private func key(_ symbol:String) -> String {
         symbol.trimmingCharacters(in:.whitespacesAndNewlines).lowercased()
             .replacingOccurrences(of:".",with:"_").replacingOccurrences(of:"-",with:"_")
     }
-    func hasImage(_ symbol:String) -> Bool { HeatmapBadgeArtwork.url(for:symbol) != nil }
+    private func path(_ symbol:String) -> URL? {
+        paths.url(for:symbol,resolve:HeatmapBadgeArtwork.url(for:))
+    }
+    func hasImage(_ symbol:String) -> Bool { path(symbol) != nil }
     func image(_ symbol:String) -> CGImage? { cache.object(forKey:key(symbol) as NSString) }
     func prepare(_ symbols:[String]) async {
         let jobs=Set(symbols.map(BadgeCatalog.normalized)).compactMap { symbol -> (String,URL)? in
             let k=key(symbol)
-            guard let path=HeatmapBadgeArtwork.url(for:symbol), cache.object(forKey:k as NSString)==nil, !pending.contains(k) else { return nil }
+            guard let path=path(symbol), cache.object(forKey:k as NSString)==nil, !pending.contains(k) else { return nil }
             return (k,path)
         }
         guard !jobs.isEmpty else { return }

@@ -21,6 +21,8 @@ struct WelcomePanel:View {
         let chart:Bool
     }
     private let releases:[(String,[Highlight])]=[
+        ("0.10.115",[
+            .init(title:"热力图徽标缓存",detail:"重绘复用徽标路径和缺失结果，减少缩放时的文件系统查询。",chart:false)]),
         ("0.10.114",[
             .init(title:"宽屏数据页",detail:"快捷入口、收益和管理与行情、股票池和外观分栏排列。",chart:false)]),
         ("0.10.113",[
