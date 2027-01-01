@@ -146,7 +146,7 @@ func quoteMoney(_ n:Decimal,_ currency:Currency) -> String {
     return (n<0 ? "−" : "")+currency.mark+(formatter.string(from:NSDecimalNumber(decimal:absDecimal(n))) ?? "—")
 }
 
-struct Quote: Codable, Sendable {
+struct Quote: Codable, Sendable, Equatable {
     var symbol: String
     var name: String
     var price: Decimal

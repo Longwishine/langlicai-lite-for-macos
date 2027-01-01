@@ -1,4 +1,5 @@
 import SwiftUI
+import Combine
 
 enum HeatmapHoldingReturnCaption {
     static func text(opened:Date?,quoted:Date,phase:String,timeZone:TimeZone = .current) -> String {
@@ -93,12 +94,49 @@ enum HeatmapMovement {
     }
 }
 
+/// Coalesce the book's pre-change notifications, then publish only changes
+/// relevant to the open symbol. Other tiles can update without rebuilding its chart.
+@MainActor final class HeatmapDetailSelection:ObservableObject {
+    struct Snapshot:Equatable {
+        let period:String
+        let personal:Bool
+        let quote:Quote?
+        let change:Double?
+        let area:Double?
+        let disposition:HeatmapQuoteValidity.Disposition?
+    }
+    @Published private(set) var snapshot:Snapshot
+    private let book:HeatmapQuoteBook
+    private let symbol:String
+    private var subscription:AnyCancellable?
+    private var pending=false
+    init(book:HeatmapQuoteBook,symbol:String) {
+        self.book=book; self.symbol=symbol
+        snapshot=Self.read(book,symbol:symbol)
+        subscription=book.objectWillChange.sink { [weak self] _ in
+            guard let self, !self.pending else { return }
+            self.pending=true
+            DispatchQueue.main.async { [weak self] in self?.refresh() }
+        }
+    }
+    private static func read(_ book:HeatmapQuoteBook,symbol:String) -> Snapshot {
+        Snapshot(period:book.period,personal:book.scope=="持仓",quote:book.quote(for:symbol),
+                 change:book.change(for:symbol),area:book.area(for:symbol),disposition:book.smartDisposition(for:symbol))
+    }
+    private func refresh() {
+        pending=false
+        let next=Self.read(book,symbol:symbol)
+        if next != snapshot { snapshot=next }
+    }
+}
+
 struct HeatmapStockDetail:View {
     @EnvironmentObject var store:PortfolioStore
     @Environment(\.dismiss) private var dismiss
     @Environment(\.windowDismiss) private var windowDismiss
     let stock:CatalogStock
-    @ObservedObject var book:HeatmapQuoteBook
+    let book:HeatmapQuoteBook
+    @StateObject private var selection:HeatmapDetailSelection
     var close:(()->Void)?=nil
     var panelHeight:CGFloat?=nil
     @State private var fundamentals:HeatmapFundamentals?
@@ -113,11 +151,15 @@ struct HeatmapStockDetail:View {
     @State private var movementStatus="正在查询 Finviz…"
     @State private var report=false
     @State private var refreshID=0
-    private var period:String { book.period }
-    private var personal:Bool { book.scope=="持仓" }
-    private var change:Double? { book.change(for:stock.id) }
-    private var area:Double { book.area(for:stock.id) ?? 0 }
-    private var current:Quote? { book.quote(for:stock.id) }
+    init(stock:CatalogStock,book:HeatmapQuoteBook,close:(()->Void)?=nil,panelHeight:CGFloat?=nil) {
+        self.stock=stock; self.book=book; self.close=close; self.panelHeight=panelHeight
+        _selection=StateObject(wrappedValue:HeatmapDetailSelection(book:book,symbol:stock.id))
+    }
+    private var period:String { selection.snapshot.period }
+    private var personal:Bool { selection.snapshot.personal }
+    private var change:Double? { selection.snapshot.change }
+    private var area:Double { selection.snapshot.area ?? 0 }
+    private var current:Quote? { selection.snapshot.quote }
     private var currency:Currency { currencyForSymbol(stock.id) }
     private var priceChange:Decimal? {
         guard let q=current, let base=q.previousClose else { return nil }

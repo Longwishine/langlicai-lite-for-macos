@@ -2,6 +2,38 @@ import XCTest
 @testable import NativeLite
 
 final class HeatmapQuoteBookTests:XCTestCase {
+    @MainActor func testDetailSelectionIgnoresOtherSymbolsAndPublishesOwnChanges() async {
+        let now=Date().addingTimeInterval(-5)
+        let a=Quote(symbol:"AAPL",name:"Apple",price:100,previousClose:99,sourceTime:now,fetchedAt:now)
+        var b=Quote(symbol:"MSFT",name:"Microsoft",price:200,previousClose:199,sourceTime:now,fetchedAt:now)
+        let book=HeatmapQuoteBook()
+        book.regularQuotes=["AAPL":a,"MSFT":b]
+        book.quotes=["AAPL":a,"MSFT":b]
+        let selection=HeatmapDetailSelection(book:book,symbol:"AAPL")
+        var updates=0
+        let subscription=selection.$snapshot.dropFirst().sink { _ in updates+=1 }
+        func flush() async {
+            await withCheckedContinuation { continuation in
+                DispatchQueue.main.async { continuation.resume() }
+            }
+        }
+        b.price=201
+        book.regularQuotes=["AAPL":a,"MSFT":b]
+        book.quotes=["AAPL":a,"MSFT":b]
+        await flush()
+        XCTAssertEqual(updates,0)
+        var changed=a; changed.price=102
+        book.regularQuotes=["AAPL":changed,"MSFT":b]
+        book.quotes=["AAPL":changed,"MSFT":b]
+        await flush()
+        XCTAssertEqual(selection.snapshot.quote?.price,102)
+        XCTAssertEqual(updates,1)
+        book.period="5D"
+        await flush()
+        XCTAssertEqual(selection.snapshot.period,"5D")
+        XCTAssertEqual(updates,2)
+        withExtendedLifetime(subscription) {}
+    }
     func testHoldingAreaUsesSelectedSpotAndExcludesWeekendPerpetualMark() {
         let time=date(6,1,17,0)
         let regular=quote(time,100), portfolio=quote(time,99)
