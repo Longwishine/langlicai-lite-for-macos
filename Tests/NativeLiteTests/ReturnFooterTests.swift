@@ -4,6 +4,16 @@ import SwiftUI
 @testable import NativeLite
 
 final class ReturnFooterTests: XCTestCase {
+    @MainActor func testSessionBadgeAppearsOnReturnArtwork() throws {
+        func rendered(_ label:String?) throws -> Data {
+            let renderer=ImageRenderer(content:ReturnArtwork(title:"苹果",rate:"+12.34%",symbol:"AAPL",
+                footerLabel:"MyHoldings Watchlist",sessionLabel:label,generatedAt:Date(timeIntervalSince1970:1798671600)))
+            renderer.scale=1
+            let image=try XCTUnwrap(renderer.cgImage)
+            return try XCTUnwrap(NSBitmapImageRep(cgImage:image).representation(using:.png,properties:[:]))
+        }
+        XCTAssertNotEqual(try rendered(nil),try rendered(SessionBadgeKind.night.rawValue))
+    }
     func testWatchlistFooterKinds() {
         XCTAssertEqual(ReturnFooterKind(label:"MyHoldings Watchlist"),.holding)
         XCTAssertEqual(ReturnFooterKind(label:"MyPicks Watchlist"),.pick)

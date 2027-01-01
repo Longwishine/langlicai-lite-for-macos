@@ -71,6 +71,8 @@ struct HoldingsSharePanel:View {
     let fx:FX?
     let currency:Currency
     var sample=false
+    var heldDays:Int?=nil
+    var sessionLabel:String?=nil
     let close:()->Void
     let completed:(String)->Void
     var body:some View {
@@ -100,8 +102,8 @@ struct HoldingsSharePanel:View {
             let artwork=ReturnArtwork(title:row.name,rate:rateText,symbol:row.position.symbol,
                 amount:displayAmount,cost:row.referencePrice.map {money($0,row.position.currency)},
                 price:row.quote.map {money($0.price,row.position.currency)},
-                rateTitle:"",amountLabel:"未实现盈亏",dark:scheme == .dark,sample:sample,
-                footerLabel:"MyHoldings Watchlist")
+                rateTitle:heldDays.map {"已持仓 \($0) 天"} ?? "",amountLabel:"未实现盈亏",dark:scheme == .dark,sample:sample,
+                footerLabel:"MyHoldings Watchlist",sessionLabel:sessionLabel)
             let copied=copyArtwork(artwork)
             close()
             completed(copied ? "已复制 · ⌘V" : "复制失败")

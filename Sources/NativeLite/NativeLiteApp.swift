@@ -342,7 +342,11 @@ struct LiteRoot: View {
             } else if case .holdingsShare(let positions)? = sheet {
                 EntryPanel(close:{ sheet=nil }) {
                     HoldingsSharePanel(positions:positions,quotes:HoldingQuoteSelection.quotes(positions,store:store),fx:store.data.fx,
-                        currency:store.currency,sample:store.preview,close:{ sheet=nil },completed:showToast)
+                        currency:store.currency,sample:store.preview,
+                        heldDays:positions.count == 1 ? positions.first.flatMap {store.state.heldDays($0)} : nil,
+                        sessionLabel:positions.count == 1 ? positions.first.flatMap {
+                            store.compactSession($0.symbol,regularOnly:store.isRowRegular($0.symbol))?.rawValue
+                        } : nil,close:{ sheet=nil },completed:showToast)
                 }.transition(.opacity)
             } else if case .realized(let bySymbol)? = sheet {
                 GeometryReader { geo in

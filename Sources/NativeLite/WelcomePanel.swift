@@ -21,6 +21,8 @@ struct WelcomePanel:View {
         let chart:Bool
     }
     private let releases:[(String,[Highlight])]=[
+        ("0.10.122",[
+            .init(title:"持仓分享时段",detail:"持仓分享图显示对应交易时段，单一持仓组合分享保留持仓天数。",chart:false)]),
         ("0.10.121",[
             .init(title:"持仓天气宽屏布局",detail:"宽屏展示涨跌分布、最弱样本、走势分化和最大单一仓位。",chart:false)]),
         ("0.10.120",[

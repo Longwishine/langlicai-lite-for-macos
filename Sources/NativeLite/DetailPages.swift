@@ -171,7 +171,7 @@ struct SymbolDetail: View {
                                     price:shareAmounts ? quoteMoney(q.price,p.currency) : nil,
                                     rateTitle:store.state.heldDays(p).map {"已持仓 \($0) 天"} ?? "",
                                     amountLabel:"未实现盈亏",dark:scheme == .dark,sample:store.preview,
-                                    footerLabel:"MyHoldings Watchlist")
+                                    footerLabel:"MyHoldings Watchlist",sessionLabel:store.compactSession(symbol)?.rawValue)
                             }
                         }
                         Button { store.toggleWatch(symbol); Task { await store.refresh() } } label: {

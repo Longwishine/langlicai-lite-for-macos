@@ -557,7 +557,8 @@ struct HoldingRow: View {
                     price:showAmounts ? quoteMoney(quote.price,position.currency) : nil,
                     rateTitle:store.state.heldDays(position).map {"已持仓 \($0) 天"} ?? "",
                     amountLabel:"未实现盈亏",dark:scheme == .dark,
-                    sample:store.preview,footerLabel:"MyHoldings Watchlist")
+                    sample:store.preview,footerLabel:"MyHoldings Watchlist",
+                    sessionLabel:store.compactSession(position.symbol,regularOnly:store.isRowRegular(position.symbol))?.rawValue)
             }
         }
     }
