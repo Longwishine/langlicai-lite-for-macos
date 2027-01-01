@@ -30,6 +30,17 @@ final class FinancialCursorTooltipTests:XCTestCase {
         XCTAssertEqual(normal.minY,50,accuracy:0.001)
         XCTAssertEqual(normal.height,10,accuracy:0.001)
     }
+    func testStockCandleKeepsAndroidMinimumBelowTopEdge() {
+        for (open,close) in [(50.0,50.0),(50.0,50.4),(50.4,50.0)] {
+            let body=FinancialCandleGeometry.body(x:20,openY:open,closeY:close,width:4,stock:true)
+            XCTAssertEqual(body.minY,50,accuracy:0.001)
+            XCTAssertEqual(body.height,1,accuracy:0.001)
+        }
+        let normal=FinancialCandleGeometry.body(x:20,openY:60,closeY:50,width:4,stock:true)
+        XCTAssertEqual(normal.height,10,accuracy:0.001)
+        XCTAssertEqual(FinancialCandleGeometry.wickWidth(stock:true),1)
+        XCTAssertEqual(FinancialCandleGeometry.wickWidth(stock:false),0.9)
+    }
     func testNarrowPlacementReflowsOHLC() {
         let compact=FinancialTooltipPlacement(plotRect:CGRect(x:5,y:11,width:180,height:160),
             cursor:CGPoint(x:90,y:20),candle:true,hasNote:false)

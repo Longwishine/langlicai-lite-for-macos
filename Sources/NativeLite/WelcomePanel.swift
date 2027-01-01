@@ -21,6 +21,8 @@ struct WelcomePanel:View {
         let chart:Bool
     }
     private let releases:[(String,[Highlight])]=[
+        ("0.10.98",[
+            .init(title:"个股 K 线细节",detail:"校准密集 K 线的影线宽度和极薄实体。",chart:true)]),
         ("0.10.97",[
             .init(title:"紧凑列表分时宽度",detail:"持仓、自选和指数列表随窗口扩展分时，长名称超过上限时显示省略号。",chart:true)]),
         ("0.10.96",[

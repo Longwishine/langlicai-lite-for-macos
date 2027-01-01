@@ -106,9 +106,16 @@ struct FinancialCursorState: Equatable {
 /// The minimum portfolio candle body is centered on the open/close midpoint.
 enum FinancialCandleGeometry {
     static func body(x:CGFloat,openY:CGFloat,closeY:CGFloat,width:CGFloat,stock:Bool) -> CGRect {
-        let height=max(stock ? 0.5 : 1.3,abs(openY-closeY))
+        if stock {
+            // Android's stock candle keeps a one-point body below its top edge.
+            let top=min(openY,closeY)
+            return CGRect(x:x-width/2,y:top,width:width,height:max(1,abs(openY-closeY)))
+        }
+        let height=max(1.3,abs(openY-closeY))
         return CGRect(x:x-width/2,y:(openY+closeY-height)/2,width:width,height:height)
     }
+    // Android's stock wick is capped at one density-independent point.
+    static func wickWidth(stock:Bool) -> CGFloat { stock ? 1 : 0.9 }
 }
 
 /// Draws the same fixed time slots, gutters, candles and cursor in compact and full layouts.
@@ -278,14 +285,9 @@ private struct FinancialStaticLayer:View, Equatable {
             let width=plot.candleBodyWidth(plotWidth:r.width)
             for (i,b) in plot.bars.enumerated() {
                 let color=tone(b.close-b.open), xx=x(i)
-                line(CGPoint(x:xx,y:y(b.high)),CGPoint(x:xx,y:y(b.low)),color,width:stock ? 0.7 : 0.9)
-                let body:CGRect
-                if stock {
-                    let top=min(y(b.open),y(b.close)), bottom=max(y(b.open),y(b.close))
-                    body=CGRect(x:xx-width/2,y:top,width:width,height:max(0.5,bottom-top))
-                } else {
-                    body=FinancialCandleGeometry.body(x:xx,openY:y(b.open),closeY:y(b.close),width:width,stock:false)
-                }
+                line(CGPoint(x:xx,y:y(b.high)),CGPoint(x:xx,y:y(b.low)),color,
+                     width:FinancialCandleGeometry.wickWidth(stock:stock))
+                let body=FinancialCandleGeometry.body(x:xx,openY:y(b.open),closeY:y(b.close),width:width,stock:stock)
                 context.fill(Path(body),with:.color(color))
             }
         } else {
