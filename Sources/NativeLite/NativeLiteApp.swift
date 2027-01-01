@@ -73,14 +73,24 @@ enum WindowPreset {
     }
 }
 enum LiteContentLayout {
+    // The Android reference renders 1 dp at 1.875 px and the Retina
+    // reference renders 1 pt at 2 px. Compare logical sizes at that scale.
+    static let pointsPerAndroidDP:CGFloat=0.9375
+    static func androidPoints(_ dp:CGFloat) -> CGFloat { dp*pointsPerAndroidDP }
+    // The overview summary and trend need more room than two list cards.
     static let splitWidth:CGFloat=960
-    static let desktopWidth:CGFloat=600
+    static let desktopWidth:CGFloat=androidPoints(600)
+    static let watchlistWidth:CGFloat=androidPoints(540)
     static let expandedMaxWidth:CGFloat=1440
     static func contentWidth(_ windowWidth:CGFloat, page:LitePage) -> CGFloat {
         let limit:CGFloat = page == .overview || page == .holdings ? expandedMaxWidth : 1080
         return min(limit,max(0,windowWidth-22))
     }
     static func isSplit(_ width:CGFloat) -> Bool { width >= splitWidth }
+    static func isCardSplit(_ width:CGFloat) -> Bool { width >= desktopWidth }
+    static func isWatchlistSplit(_ width:CGFloat,windowWidth:CGFloat) -> Bool {
+        width >= watchlistWidth || windowWidth >= androidPoints(580)
+    }
 }
 struct LiteRoot: View {
     @EnvironmentObject var store: PortfolioStore
@@ -131,9 +141,11 @@ struct LiteRoot: View {
                     VStack(alignment:.leading,spacing:14) {
                         switch page {
                         case .overview: OverviewPage(open:{ sheet = .symbol($0) }, write:{ openEntry(nil) },wide:contentWidth>=LiteContentLayout.desktopWidth,
-                                                     split:LiteContentLayout.isSplit(contentWidth),openWatchlist:{ sheet = .watchlistSymbol($0) })
+                                                     split:LiteContentLayout.isSplit(contentWidth),
+                                                     watchlistWide:LiteContentLayout.isWatchlistSplit(contentWidth,windowWidth:geo.size.width),
+                                                     openWatchlist:{ sheet = .watchlistSymbol($0) })
                         case .holdings: HoldingsPage(open:{ sheet = .symbol($0) },share:{ sheet = .holdingsShare($0) },
-                            allocation:{ sheet = .allocation($0) },wide:LiteContentLayout.isSplit(contentWidth))
+                            allocation:{ sheet = .allocation($0) },wide:LiteContentLayout.isCardSplit(contentWidth))
                         case .market: MarketPage(open:{ sheet = .symbol($0) },wide:contentWidth>=LiteContentLayout.desktopWidth)
                         case .heatmap: EmptyView()
                         case .news: EmptyView()

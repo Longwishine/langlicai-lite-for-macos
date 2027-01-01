@@ -1,7 +1,46 @@
 import XCTest
+import AppKit
 @testable import NativeLite
 
 final class TokenMotionTests:XCTestCase {
+    @MainActor func testMarqueeRetainsLayersAcrossResize() async throws {
+        let view=TokenMarqueeView()
+        let window=NSWindow(contentRect:CGRect(x:0,y:0,width:400,height:300),
+                            styleMask:[.borderless],backing:.buffered,defer:false)
+        window.isReleasedWhenClosed=false
+        window.contentView=view
+        view.frame=CGRect(x:0,y:0,width:400,height:260)
+        view.configure(rows:Array(repeating:["AAPL","MSFT","NVDA","GOOG"],count:4),running:false) {_ in}
+        view.layout()
+        let strips=try XCTUnwrap(view.layer?.sublayers).compactMap {$0.sublayers?.first}
+        XCTAssertEqual(strips.count,4)
+        let initial=try XCTUnwrap(strips.first?.sublayers)
+        XCTAssertFalse(initial.isEmpty)
+        view.setFrameSize(CGSize(width:1000,height:260)); view.layout()
+        let grown=try XCTUnwrap(view.layer?.sublayers).compactMap {$0.sublayers?.first}
+        XCTAssertEqual(grown.map(ObjectIdentifier.init),strips.map(ObjectIdentifier.init))
+        let expanded=try XCTUnwrap(grown.first?.sublayers)
+        XCTAssertGreaterThan(expanded.count,initial.count)
+        XCTAssertEqual(expanded.prefix(initial.count).map(ObjectIdentifier.init),initial.map(ObjectIdentifier.init))
+        view.setFrameSize(CGSize(width:350,height:260)); view.layout()
+        XCTAssertEqual(strips.first?.sublayers?.count,expanded.count)
+        view.viewWillStartLiveResize()
+        let start=ProcessInfo.processInfo.systemUptime
+        for n in 0..<240 {
+            view.setFrameSize(CGSize(width:350+CGFloat(n%120)*5,height:260))
+            view.layout()
+        }
+        let elapsed=ProcessInfo.processInfo.systemUptime-start
+        view.viewDidEndLiveResize()
+        XCTAssertEqual(strips.first?.sublayers?.count,expanded.count)
+        print(String(format:"TOKEN live resize 240 layouts: %.2f ms",elapsed*1000))
+        view.stop(); window.close()
+    }
+    func testTokenPoolAlwaysHasFourLanes() {
+        XCTAssertEqual(TokenMotion.lanes([]).count,4)
+        XCTAssertEqual(TokenMotion.lanes(["A","B","C","D","E","F"]),
+                       [["A","E"],["B","F"],["C"],["D"]])
+    }
     func testAndroidMarqueeCadenceAndDirection() {
         let forward=TokenMotion.segment(elapsed:2.5,reverse:false,count:4)
         XCTAssertEqual(forward.index,0)

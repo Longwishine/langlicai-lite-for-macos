@@ -114,8 +114,13 @@ struct WatchlistCard: View {
                 }.background(Ink.cardLow,in:RoundedRectangle(cornerRadius:15))
                     .overlay(RoundedRectangle(cornerRadius:15).strokeBorder(Ink.stroke,lineWidth:1))
             } else if wide && visible.count >= 2 {
-                LazyVGrid(columns:[GridItem(.flexible(),spacing:10),GridItem(.flexible(),spacing:10)],spacing:10) {
-                    ForEach(visible,id:\.self) { item($0) }
+                LazyVStack(spacing:10) {
+                    ForEach(Array(stride(from:0,to:visible.count,by:2)),id:\.self) { i in
+                        EqualHeightColumns(spacing:10) {
+                            item(visible[i])
+                            if i+1<visible.count { item(visible[i+1]) } else { Color.clear }
+                        }
+                    }
                 }
             } else {
                 LazyVStack(spacing:10) {
@@ -258,7 +263,7 @@ struct WatchlistCard: View {
                         Text((held.contains(s) ? "开仓至今" : "加入至今") + elapsed(s) + "  " + since(s))
                             .foregroundStyle(q.flatMap { quote in store.watchReference(s).map { Ink.movement(quote.price-$0) } } ?? Ink.muted)
                     }.font(.system(size:11)).foregroundStyle(Ink.muted)
-                }.padding(13).frame(maxWidth:.infinity,alignment:.leading)
+                }.padding(13).frame(maxWidth:.infinity,maxHeight:wide ? .infinity : nil,alignment:.topLeading)
                     .background(Ink.cardLow,in:RoundedRectangle(cornerRadius:15))
                     .overlay(RoundedRectangle(cornerRadius:15).strokeBorder(Ink.stroke,lineWidth:1))
             }

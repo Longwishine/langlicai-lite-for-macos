@@ -1,6 +1,7 @@
 import SwiftUI
 import AppKit
 import QuartzCore
+import ImageIO
 
 enum TokenCellReuse {
     /// The marquee advances one slot at a time in either direction.
@@ -9,6 +10,52 @@ enum TokenCellReuse {
         if previous.dropFirst().elementsEqual(next.dropLast()) { return 1 }
         if previous.dropLast().elementsEqual(next.dropFirst()) { return -1 }
         return 0
+    }
+}
+
+/// Decode the small marquee artwork off the UI thread. Slot reuse checks the
+/// symbol again when the image arrives, so a late decode cannot change a new slot.
+private final class TokenArtworkCache {
+    static let shared=TokenArtworkCache()
+    private let images=NSCache<NSString,CGImage>()
+    private let queue:OperationQueue={
+        let q=OperationQueue()
+        q.name="Token artwork decoding"
+        q.maxConcurrentOperationCount=2
+        q.qualityOfService = .utility
+        return q
+    }()
+    // Accessed on the main thread, along with the completion callbacks.
+    private var pending:[String:[(CGImage?)->Void]]=[:]
+    private var missing:Set<String>=[]
+    private init() { images.countLimit=600 }
+    func image(_ symbol:String,completion:@escaping (CGImage?)->Void) {
+        let key=BadgeCatalog.resourceKey(symbol)
+        if let image=images.object(forKey:key as NSString) { completion(image); return }
+        if missing.contains(key) { completion(nil); return }
+        if pending[key] != nil { pending[key]?.append(completion); return }
+        guard let url=BadgeCatalog.bundled.url(for:symbol) else {
+            missing.insert(key); completion(nil); return
+        }
+        pending[key]=[completion]
+        queue.addOperation { [weak self] in
+            let options:[String:Any]=[
+                kCGImageSourceCreateThumbnailFromImageAlways as String:true,
+                kCGImageSourceCreateThumbnailWithTransform as String:true,
+                kCGImageSourceThumbnailMaxPixelSize as String:128,
+                kCGImageSourceShouldCacheImmediately as String:true
+            ]
+            let image=CGImageSourceCreateWithURL(url as CFURL,nil).flatMap {
+                CGImageSourceCreateThumbnailAtIndex($0,0,options as CFDictionary)
+            }
+            DispatchQueue.main.async {
+                guard let self else { return }
+                if let image { self.images.setObject(image,forKey:key as NSString) }
+                else { self.missing.insert(key) }
+                let callbacks=self.pending.removeValue(forKey:key) ?? []
+                for callback in callbacks { callback(image) }
+            }
+        }
     }
 }
 
@@ -59,8 +106,9 @@ final class TokenMarqueeView:NSView {
         // Width changes within the same cell count only resize the clips.
         // Keep the Core Animation strips and their current animation alive.
         if bounds.width>0, bounds.height>0, !strips.isEmpty,
-           strips.count==rows.count, cells.first?.count==cellCount {
+           strips.count==rows.count, let count=cells.first?.count {
             CATransaction.begin(); CATransaction.setDisableActions(true)
+            if cellCount>count { growCells(to:cellCount) }
             fade.frame=bounds
             let edge=min(0.25,22/max(1,bounds.width))
             fade.locations=[0,NSNumber(value:Double(edge)),NSNumber(value:Double(1-edge)),1]
@@ -113,8 +161,9 @@ final class TokenMarqueeView:NSView {
         fade.frame=bounds
         let edge=min(0.25,22/max(1,bounds.width))
         fade.locations=[0,NSNumber(value:Double(edge)),NSNumber(value:Double(1-edge)),1]
-        let count=cellCount
-        if strips.count != rows.count || cells.first?.count != count {
+        let requestedCount=cellCount
+        let count=max(requestedCount,cells.first?.count ?? 0)
+        if strips.count != rows.count {
             strips.forEach {$0.removeFromSuperlayer()}
             strips=[]; cells=[]; labels=[]
             for row in rows.indices {
@@ -125,16 +174,13 @@ final class TokenMarqueeView:NSView {
                 clip.addSublayer(strip); root.addSublayer(clip)
                 var rowCells:[CALayer]=[]
                 for col in 0..<count {
-                    let cell=CALayer()
-                    cell.frame=CGRect(x:CGFloat(col)*slot+(slot-coinSize)/2,y:(rowHeight-coinSize)/2,width:coinSize,height:coinSize)
-                    cell.cornerRadius=coinSize/2; cell.masksToBounds=true
-                    cell.contentsGravity = .resizeAspectFill
-                    cell.contentsScale=window?.backingScaleFactor ?? 2
+                    let cell=makeCell(at:col)
                     strip.addSublayer(cell); rowCells.append(cell)
                 }
                 strips.append(strip); cells.append(rowCells)
             }
         }
+        if let existing=cells.first?.count, count>existing { growCells(to:count) }
         let t=time
         for row in rows.indices {
             let strip=strips[row], clip=strip.superlayer!
@@ -188,16 +234,41 @@ final class TokenMarqueeView:NSView {
             timer=next; RunLoop.main.add(next,forMode:.common)
         }
     }
+    private func makeCell(at col:Int) -> CALayer {
+        let cell=CALayer()
+        cell.frame=CGRect(x:CGFloat(col)*slot+(slot-coinSize)/2,y:(rowHeight-coinSize)/2,width:coinSize,height:coinSize)
+        cell.cornerRadius=coinSize/2; cell.masksToBounds=true
+        cell.contentsGravity = .resizeAspectFill
+        cell.contentsScale=window?.backingScaleFactor ?? 2
+        return cell
+    }
+    private func growCells(to count:Int) {
+        for row in strips.indices {
+            let old=cells[row].count
+            guard count>old else { continue }
+            for col in old..<count {
+                let cell=makeCell(at:col)
+                strips[row].addSublayer(cell)
+                cells[row].append(cell)
+                if labels.indices.contains(row), let last=labels[row].last,
+                   !rows[row].isEmpty, let index=rows[row].firstIndex(of:last) {
+                    let symbol=rows[row][(index+col-old+1)%rows[row].count]
+                    bind(cell,symbol:symbol)
+                    labels[row].append(symbol)
+                } else if labels.indices.contains(row) {
+                    labels[row].append("")
+                }
+            }
+        }
+    }
     private func bind(_ cell:CALayer,symbol:String) {
+        cell.name=symbol
         cell.sublayers?.forEach {$0.removeFromSuperlayer()}
         cell.contents=nil
         cell.backgroundColor=NSColor.controlBackgroundColor.cgColor
         cell.borderWidth=0.65
         cell.borderColor=NSColor.separatorColor.cgColor
-        if let image=BadgeCache.shared.image(symbol) {
-            var rect=CGRect(x:0,y:0,width:54,height:54)
-            cell.contents=image.cgImage(forProposedRect:&rect,context:nil,hints:nil)
-        } else if !symbol.isEmpty {
+        if !symbol.isEmpty {
             let text=CATextLayer()
             text.string=symbol
             text.font=NSFont.boldSystemFont(ofSize:symbol.count>4 ? 9 : 11)
@@ -206,6 +277,13 @@ final class TokenMarqueeView:NSView {
             text.alignmentMode = .center; text.contentsScale=window?.backingScaleFactor ?? 2
             text.frame=CGRect(x:2,y:(coinSize-16)/2,width:coinSize-4,height:16)
             cell.addSublayer(text)
+            TokenArtworkCache.shared.image(symbol) { [weak cell] image in
+                guard let cell, cell.name==symbol, let image else { return }
+                CATransaction.begin(); CATransaction.setDisableActions(true)
+                cell.sublayers?.forEach {$0.removeFromSuperlayer()}
+                cell.contents=image
+                CATransaction.commit()
+            }
         }
     }
     private func symbol(at point:NSPoint) -> String? {

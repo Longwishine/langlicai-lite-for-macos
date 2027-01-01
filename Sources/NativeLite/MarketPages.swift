@@ -104,12 +104,12 @@ struct MarketPage: View {
         }
     }
     private func weatherCards(local:[MarketIndex],global:[MarketIndex],selectedCount:Int) -> some View {
-        HStack(spacing:8) {
-            weather("市场天气",items:local,caption:"交易中 \(local.count)/\(selectedCount) · 指数设置")
-            weather("全球天气",items:global,caption:"\(liveOnly ? "交易中" : "最近交易日") · \(global.count) 个指数")
+        EqualHeightColumns(spacing:8) {
+            weather("市场天气",items:local,caption:"交易中 \(local.count)/\(selectedCount) · 指数设置",fillHeight:true)
+            weather("全球天气",items:global,caption:"\(liveOnly ? "交易中" : "最近交易日") · \(global.count) 个指数",fillHeight:true)
         }
     }
-    func weather(_ name: String, items: [MarketIndex], caption:String) -> some View {
+    func weather(_ name: String, items: [MarketIndex], caption:String,fillHeight:Bool=false) -> some View {
         let score = WeatherScore.calculate(items.compactMap { Double($0.change).map { ($0,1.0) } },holdings:false)
         return Button { weatherScope=name } label: {
           VStack(alignment:.leading,spacing:0) {
@@ -138,7 +138,7 @@ struct MarketPage: View {
             Text(caption).font(.system(size:10.3)).foregroundStyle(Ink.muted).lineLimit(1).minimumScaleFactor(0.7).padding(.top,9.5)
           }.foregroundStyle(Ink.text).frame(maxWidth:.infinity,alignment:.leading)
             .padding(.horizontal,13.1).padding(.vertical,12)
-            .frame(minHeight:152,alignment:.leading).surface()
+            .frame(minHeight:152,maxHeight:fillHeight ? .infinity : nil,alignment:.topLeading).surface()
         }.buttonStyle(.plain)
     }
 }

@@ -135,8 +135,14 @@ extension EnvironmentValues {
 }
 enum TokenMotion {
     static let slot:CGFloat=74
+    static let laneCount=4
     // The Android comparison sandbox uses 300 ppi (1.875 px/dp), Retina uses 2 px/pt.
     static let displayScale:CGFloat=0.9375
+    static func lanes(_ tokens:[String]) -> [[String]] {
+        var result=Array(repeating:[String](),count:laneCount)
+        for (index,symbol) in tokens.enumerated() { result[index%laneCount].append(symbol) }
+        return result
+    }
     static func segment(elapsed:TimeInterval,reverse:Bool,count:Int) -> (index:Int,offset:CGFloat,duration:Double) {
         guard count>0, elapsed.isFinite else { return (0,0,5) }
         let t=max(0,elapsed), step=Int(floor(t/5)), remainder=t.truncatingRemainder(dividingBy:5)
@@ -146,7 +152,6 @@ enum TokenMotion {
 }
 struct TokenStage: View {
     var market: String
-    var rowCount=4
     var select: (String)->Void
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.tokenStagePaused) private var paused
@@ -155,10 +160,7 @@ struct TokenStage: View {
     private var running:Bool { visible && !paused && scenePhase == .active }
     private var tokens: [String] { market == "港股" ? TokenCatalog.hk : market == "沪深" ? TokenCatalog.cn : TokenCatalog.us }
     private func shuffle() {
-        let count=max(1,rowCount)
-        var buckets=Array(repeating:[String](),count:count)
-        for (i,symbol) in tokens.shuffled().enumerated() { buckets[i%count].append(symbol) }
-        rows=buckets
+        rows=TokenMotion.lanes(tokens.shuffled())
     }
     private func updateVisibility(_ frame:CGRect) {
         guard let size=NSApp.mainWindow?.contentView?.bounds.size else { return }
@@ -171,10 +173,9 @@ struct TokenStage: View {
                 .onAppear { updateVisibility(geo.frame(in:.global)) }
                 .onChange(of:geo.frame(in:.global)) { _,frame in updateVisibility(frame) }
         }
-        .frame(height:CGFloat(max(1,rowCount))*70*TokenMotion.displayScale)
+        .frame(height:CGFloat(TokenMotion.laneCount)*70*TokenMotion.displayScale)
         .onAppear { shuffle() }
         .onChange(of:market) { _,_ in shuffle() }
-        .onChange(of:rowCount) { _,_ in shuffle() }
     }
 }
 struct MetricTile: View {
@@ -185,6 +186,7 @@ struct MetricTile: View {
     var primary = false
     var emphasis = false
     var uniform = false
+    var fillHeight = false
     var share: (() -> Void)?
     var action: (() -> Void)?
     var body: some View {
@@ -204,7 +206,8 @@ struct MetricTile: View {
             Text(detail).font(.system(size:10.3)).foregroundStyle(color == Ink.text ? Ink.muted : color)
                 .lineLimit(1).minimumScaleFactor(0.7).padding(.top,3.75)
         }.padding(.horizontal,11.25).padding(.vertical,primary || emphasis ? 8.5 : 11)
-            .frame(maxWidth:.infinity,minHeight:uniform || primary || emphasis ? 94 : 80,alignment:.leading)
+            .frame(maxWidth:.infinity,minHeight:uniform || primary || emphasis ? 94 : 80,
+                   maxHeight:fillHeight ? .infinity : nil,alignment:.leading)
             .background(primary ? Ink.overviewPrimary : Ink.overviewTile,in:RoundedRectangle(cornerRadius:13))
             .contentShape(Rectangle()).onTapGesture { action?() }
     }

@@ -16,23 +16,39 @@ final class PortfolioMixedMarketTests:XCTestCase {
         let full=FinancialPlot.weightedMinutes(series:[cn,us],factors:[2,3],cash:10,
             currencies:[.cny,.usd],activeMarkets:true)
         let monday=PortfolioMinuteWindows.window(full,period:"1d",currencies:[.cny,.usd])
-        // The latest observation is US Monday, so the current US civil day is
-        // the full-day anchor. No later price is used on Asian Monday morning.
+        // The primary US session defines the historical portfolio time axis.
+        // Asian observations still update the carried value for the next US open.
         let asia=full.first {$0.date==date(.cny,9,9,30)}
-        XCTAssertEqual(asia?.close,10+11*2+101*3)
-        XCTAssertEqual(asia?.valuationInputs?[1].observedAt,date(.usd,6,16,0))
-        XCTAssertEqual(asia?.valuationInputs?[1].carried,true)
+        XCTAssertNil(asia)
+        XCTAssertEqual(full.map(\.date),[date(.usd,6,15,59),date(.usd,9,9,30)])
+        XCTAssertEqual(monday.last?.valuationInputs?.first?.observedAt,date(.cny,9,10,0))
+        XCTAssertEqual(monday.last?.valuationInputs?.first?.carried,true)
         XCTAssertTrue(full.allSatisfy { b in (b.valuationInputs ?? []).allSatisfy {$0.observedAt<=b.date} })
         XCTAssertEqual(monday.last?.close,10+12*2+105*3)
         let beforeUS=FinancialPlot.weightedMinutes(series:[cn,Array(us.prefix(2))],factors:[2,3],cash:10,
             currencies:[.cny,.usd],activeMarkets:true)
         let asiaDay=PortfolioMinuteWindows.window(beforeUS,period:"1d",currencies:[.cny,.usd])
-        XCTAssertEqual(asiaDay.map(\.date),[date(.cny,9,9,30),date(.cny,9,10,0)])
-        XCTAssertEqual(asiaDay.last?.close,10+12*2+101*3)
+        XCTAssertEqual(asiaDay.map(\.date),[date(.usd,6,15,59)])
+        XCTAssertEqual(asiaDay.last?.close,10+10*2+100*3)
         XCTAssertEqual(PortfolioMinuteWindows.window(beforeUS,period:"5m",currencies:[.cny,.usd]).count,1)
         let plot=FinancialPlot(bars:asiaDay,range:.day,markets:[.cny,.usd])
-        XCTAssertEqual(plot.start,date(.cny,9,9,15))
-        XCTAssertEqual(plot.end,date(.cny,9,15,0))
+        XCTAssertEqual(plot.start,date(.usd,6,9,30))
+        XCTAssertEqual(plot.end,date(.usd,6,16,0))
+    }
+
+    func testMixedHistoryExcludesPrimaryLunchAndCloseButCarriesOtherMarket() {
+        let cn=[bar(date(.cny,9,9,30),10),bar(date(.cny,9,13,0),11)]
+        let hk=[bar(date(.hkd,9,9,30),20),bar(date(.hkd,9,12,30),99),
+                bar(date(.hkd,9,13,0),21),bar(date(.hkd,9,16,0),22),bar(date(.hkd,9,16,10),23)]
+        let result=FinancialPlot.weightedMinutes(series:[cn,hk],factors:[1,1],cash:0,
+            currencies:[.cny,.hkd],activeMarkets:true)
+        XCTAssertEqual(result.map(\.date),[date(.hkd,9,9,30),date(.hkd,9,13,0),date(.hkd,9,16,0)])
+        XCTAssertEqual(result.map(\.close),[30,32,33])
+        let day=PortfolioMinuteWindows.window(result,period:"1d",currencies:[.cny,.hkd])
+        XCTAssertEqual(day.map(\.date),result.map(\.date))
+        let plot=FinancialPlot(bars:day,range:.day,markets:[.cny,.hkd])
+        XCTAssertEqual(plot.start,date(.hkd,9,9,30))
+        XCTAssertEqual(plot.end,date(.hkd,9,16,10))
     }
 
     func testUSMondayUsesKnownAsiaCloseAndPreservesSeconds() {

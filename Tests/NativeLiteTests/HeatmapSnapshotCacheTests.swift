@@ -35,4 +35,26 @@ final class HeatmapSnapshotCacheTests:XCTestCase {
         }
         XCTAssertEqual(builds,keys.count)
     }
+
+    func testFXIdentityDetectsRateChangesEvenWithSameTimestamp() {
+        let time=Date(timeIntervalSince1970:100)
+        let original=FX(cny:7,hkd:8,sourceTime:time)
+        let changed=FX(cny:7.2,hkd:8,sourceTime:time)
+        XCTAssertEqual(HeatmapFXIdentity(original),HeatmapFXIdentity(original))
+        XCTAssertNotEqual(HeatmapFXIdentity(original),HeatmapFXIdentity(changed))
+        XCTAssertNotEqual(Optional(HeatmapFXIdentity(original)),nil)
+    }
+
+    func testFooterStatisticsKeepPriceAndChangeAvailabilitySeparate() {
+        let time=Date(timeIntervalSince1970:100)
+        let quote=Quote(symbol:"AAPL",name:"Apple",price:100,previousClose:90,
+                        sourceTime:time,fetchedAt:time)
+        let stats=HeatmapFooterStatistics(symbols:["AAPL","MSFT","NVDA"],quotes:["AAPL":quote]) {
+            $0=="MSFT" ? 1 : nil
+        }
+        XCTAssertEqual(stats.count,3)
+        XCTAssertEqual(stats.priced,1)
+        XCTAssertEqual(stats.colored,1)
+        XCTAssertEqual(stats.latest,time)
+    }
 }

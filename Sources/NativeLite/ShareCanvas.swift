@@ -161,10 +161,10 @@ enum ShareCanvas {
             }
         }
     }
-    static func stamp() -> String {
+    static func stamp(_ date:Date=Date()) -> String {
         let f=DateFormatter(); f.locale=Locale(identifier:"en_US_POSIX")
         f.timeZone=TimeZone(identifier:"Asia/Shanghai"); f.dateFormat="yyyy/MM/dd HH:mm"
-        return f.string(from:Date())
+        return f.string(from:date)
     }
 }
 

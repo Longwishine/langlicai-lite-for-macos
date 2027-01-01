@@ -21,6 +21,15 @@ struct WelcomePanel:View {
         let chart:Bool
     }
     private let releases:[(String,[Highlight])]=[
+        ("0.10.87",[
+            .init(title:"桌面卡片排列",detail:"中等宽度下持仓和自选按两列排列，资产指标保持两行。",chart:false),
+            .init(title:"组合图与滚动性能",detail:"校准组合图主市场时间轴，后台加载滚动标志并复用图层。",chart:true)]),
+        ("0.10.86",[
+            .init(title:"双列卡片等高",detail:"总览、持仓、自选和市场双列卡片按行对齐高度。",chart:false),
+            .init(title:"四列滚动代币",detail:"标的池在所有窗口宽度保持四条滚动列。",chart:false)]),
+        ("0.10.85",[
+            .init(title:"跨市场分时",detail:"按主市场交易时段排列组合历史，保留其他市场已知价格的来源时间。",chart:true),
+            .init(title:"热力图刷新与分享",detail:"修复面积和汇率变更后的即时更新，补齐分享图时段徽章。",chart:false)]),
         ("0.10.84",[
             .init(title:"宽屏布局",detail:"调整总览图表、行情时段切换和宽屏页面的卡片排列。",chart:true),
             .init(title:"热力图标志与分享",detail:"补充 ETF 和网络安全标的标志，校准分享图排版。",chart:false),

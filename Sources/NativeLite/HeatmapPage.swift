@@ -42,9 +42,49 @@ struct HeatmapRenderSnapshotKey:Equatable {
     let holdings:[HeatmapCatalogIdentity]
 }
 
+struct HeatmapFXIdentity:Equatable {
+    let cny:Decimal
+    let hkd:Decimal
+    let sourceTime:Date
+
+    init(_ fx:FX) {
+        cny=fx.cny; hkd=fx.hkd; sourceTime=fx.sourceTime
+    }
+}
+
+struct HeatmapPortfolioQuoteIdentity:Equatable {
+    let name:String
+    let price:Decimal
+
+    init(_ quote:Quote) {
+        name=quote.name; price=quote.price
+    }
+}
+
+struct HeatmapFooterStatistics {
+    let count:Int
+    let priced:Int
+    let colored:Int
+    let latest:Date?
+
+    init(symbols:[String],quotes:[String:Quote],change:(String)->Double?) {
+        count=symbols.count
+        var priced=0, colored=0, latest:Date?
+        for symbol in symbols {
+            if let quote=quotes[symbol] {
+                priced+=1
+                latest=max(latest ?? quote.sourceTime,quote.sourceTime)
+            }
+            if change(symbol) != nil { colored+=1 }
+        }
+        self.priced=priced; self.colored=colored; self.latest=latest
+    }
+}
+
 private struct HeatmapPageRenderSnapshot {
     let layoutRows:[HeatmapLayoutRow]
     let values:HeatmapRenderValues
+    let footer:HeatmapFooterStatistics
 }
 
 enum HeatmapHistoryPlan {
@@ -494,7 +534,13 @@ struct HeatmapPage: View {
                     }
                 }
     }
-    var body:some View {
+    private var portfolioQuoteIdentities:[String:HeatmapPortfolioQuoteIdentity] {
+        guard scope=="持仓" else { return [:] }
+        return store.data.quotes.mapValues { HeatmapPortfolioQuoteIdentity($0) }
+    }
+    private var fxIdentity:HeatmapFXIdentity? { store.data.fx.map { HeatmapFXIdentity($0) } }
+
+    private var loadedMap:some View {
         mapContent
             // The book publishes before mutation. Invalidate synchronously,
             // so the next body evaluation reads the new quote snapshot.
@@ -513,6 +559,9 @@ struct HeatmapPage: View {
             }
             .windowSheet(item:$panel,width:panel?.id=="settings" ? 440 : 520,
                          height:panel?.id=="settings" ? 360 : 640) { panelContent($0) }
+    }
+    private var synchronizedMap:some View {
+        loadedMap
             .onChange(of:grouping) { _,_ in route=[]; resetZoom() }
             .onChange(of:precise) { _,value in
                 if !value && grouping != "不分行业" && scope != "持仓" { smart=false }
@@ -522,12 +571,18 @@ struct HeatmapPage: View {
                 resetZoom()
             }
             .onChange(of:store.data.entries) { _,_ in syncBook() }
+            .onChange(of:area) { _,_ in syncBook() }
+            .onChange(of:fxIdentity) { _,_ in syncBook() }
+            .onChange(of:portfolioQuoteIdentities) { _,_ in syncBook() }
             .onChange(of:displayModeKey,initial:true) { _,_ in prepareDisplayMode() }
             .onDisappear {
                 smartTask?.cancel(); smartTask=nil; smartGeneration=UUID(); smartKey=""; smartAt=nil
                 smartBatchTask?.cancel(); smartBatchTask=nil; smartBatchAt=nil
                 historyTask?.cancel(); historyTask=nil; historyGeneration=UUID(); historyAt=nil
             }
+    }
+    var body:some View {
+        synchronizedMap
             .onAppear {
                 let codes=savedRoute.split(separator:"|").map(String.init)
                 if codes == HeatmapHierarchy.path(to:codes.last ?? ""),
@@ -625,7 +680,8 @@ struct HeatmapPage: View {
         }.padding(.trailing,4).frame(maxHeight:.infinity).contentShape(Rectangle())
     }
     var mapFooter:some View {
-        HStack(spacing:0) {
+        let statusText=footerStatus
+        return HStack(spacing:0) {
                 if zoom>1 { Button { resetZoom() } label:{ footerIcon("arrow.counterclockwise") }.help("复位") }
                 Button {
                     if store.data.watchlist.isEmpty { panel = .stars }
@@ -638,13 +694,15 @@ struct HeatmapPage: View {
                 Button {
                     if quotes.isEmpty { shareNotice="暂无可分享的热力图数据" }
                     else {
+                        let generatedAt=Date()
                         let artwork=HeatmapShareCanvasArtwork(rows:weighted.map {
                             HeatmapShareItem(stock:$0.0,change:change($0.0.id),weight:$0.1,
                                              group:section($0.0),valueWeight:book.area(for:$0.0.id))
                         },title:shareScopeTitle+"  ·  "+period,
                           groupTitles:Dictionary(uniqueKeysWithValues:Set(weighted.compactMap {section($0.0)}).map {($0,title($0))}),
                           precise:precise,dark:scheme == .dark,sample:store.preview,
-                          sessionLabel:shareSessionLabel(now:Date()),routeLabel:route.last.map {title($0)})
+                          sessionLabel:shareSessionLabel(now:generatedAt),routeLabel:route.last.map {title($0)},
+                          generatedAt:generatedAt)
                         shareNotice=copyArtwork(artwork) ? "已复制 · ⌘V" : "复制失败"
                     }
                     shareReset?.cancel()
@@ -664,10 +722,10 @@ struct HeatmapPage: View {
                     }
                 }.frame(maxWidth:180).padding(.horizontal,5).padding(.vertical,4).background(Ink.pill,in:RoundedRectangle(cornerRadius:9))
                     .padding(.leading,4)
-                Text(footerStatus)
+                Text(statusText)
                     .font(.system(size:9)).foregroundStyle(Ink.muted).lineLimit(1).minimumScaleFactor(0.65)
                     .frame(width:availableWidth<370 ? 52 : 74).padding(.leading,3)
-                    .accessibilityLabel("行情状态 · "+footerStatus)
+                    .accessibilityLabel("行情状态 · "+statusText)
             }.buttonStyle(.plain).foregroundStyle(Ink.text).help(status)
                 .overlay(alignment:.top) {
                     if let shareNotice {
@@ -678,20 +736,19 @@ struct HeatmapPage: View {
     }
     private var footerStatus:String {
         if store.preview { return "示例预览" }
-        let members=visible
+        let stats=renderSnapshot.footer
         if loading || smartTask != nil || historyTask != nil {
-            return members.isEmpty ? "同步中" : "\(coloredCount(members.map(\.id)))/\(members.count)"
+            return stats.count==0 ? "同步中" : "\(stats.colored)/\(stats.count)"
         }
         if !store.autoRefresh { return "刷新已暂停" }
         if failedBatches>0 { return quotes.isEmpty ? "行情不可用" : "更新失败 · 缓存" }
-        if members.isEmpty { return scope=="持仓" ? "暂无持仓" : "暂无成分股" }
-        let priced=members.filter {quotes[$0.id] != nil}.count
-        if priced==0 { return "暂无行情" }
-        if priced<members.count { return "\(priced)/\(members.count)" }
-        if members.contains(where:{change($0.id)==nil}) {
+        if stats.count==0 { return scope=="持仓" ? "暂无持仓" : "暂无成分股" }
+        if stats.priced==0 { return "暂无行情" }
+        if stats.priced<stats.count { return "\(stats.priced)/\(stats.count)" }
+        if stats.colored<stats.count {
             return historyTask != nil ? "补充区间" : "部分缺区间"
         }
-        guard let date=members.compactMap({quotes[$0.id]?.sourceTime}).max() else { return "暂无行情" }
+        guard let date=stats.latest else { return "暂无行情" }
         return date.formatted(availableWidth<370
             ? .dateTime.hour(.twoDigits(amPM:.omitted)).minute(.twoDigits)
             : .dateTime.month(.twoDigits).day(.twoDigits).hour(.twoDigits(amPM:.omitted)).minute(.twoDigits))
@@ -738,14 +795,19 @@ struct HeatmapPage: View {
         }
         return menu
     }
-    var mapStage:some View {
+    private var renderSnapshot:HeatmapPageRenderSnapshot {
         let snapshotKey=HeatmapRenderSnapshotKey(scope:scope,period:period,grouping:grouping,
             area:area,precise:precise,route:route,favorites:store.data.watchlist,
             holdings:scope=="持仓" ? holdingsCatalog.map(HeatmapCatalogIdentity.init) : [])
-        let snapshot=renderCache.value(for:snapshotKey) {
+        return renderCache.value(for:snapshotKey) {
             let rows=renderRows
-            return HeatmapPageRenderSnapshot(layoutRows:rows.map(\.layout),values:HeatmapRenderValues(rows))
+            let footer=HeatmapFooterStatistics(symbols:visible.map(\.id),quotes:quotes,change:change)
+            return HeatmapPageRenderSnapshot(layoutRows:rows.map(\.layout),values:HeatmapRenderValues(rows),footer:footer)
         }
+    }
+
+    var mapStage:some View {
+        let snapshot=renderSnapshot
         let layoutRows=snapshot.layoutRows
         let values=snapshot.values
         return GeometryReader { geo in

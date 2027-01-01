@@ -65,6 +65,7 @@ struct AllocationSlice: Identifiable {
 struct AllocationCard: View {
     @EnvironmentObject var store: PortfolioStore
     let open:([AllocationSlice])->Void
+    var fillHeight=false
     private let colors:[Color] = [(140,184,246),(173,149,231),(90,188,178),(241,187,120),(216,147,178),(142,151,162)]
         .map { Color(red:Double($0.0)/255,green:Double($0.1)/255,blue:Double($0.2)/255) }
     var slices: [AllocationSlice] {
@@ -129,7 +130,8 @@ struct AllocationCard: View {
                     .frame(maxWidth:.infinity,minHeight:missing ? (store.state.holdings.count>=5 ? 138 : 118) : 0)
                     .padding(.top,missing ? 12 : 16)
             }
-        }.padding(.horizontal,16).padding(.top,19).padding(.bottom,15).frame(maxWidth:.infinity,alignment:.leading).surface()
+        }.padding(.horizontal,16).padding(.top,19).padding(.bottom,15)
+            .frame(maxWidth:.infinity,maxHeight:fillHeight ? .infinity : nil,alignment:.topLeading).surface()
             .contentShape(Rectangle()).onTapGesture { if !all.isEmpty { open(all) } }
     }
 }
@@ -237,6 +239,7 @@ enum HoldingsWeatherSamples {
 struct HoldingsWeather: View {
     @EnvironmentObject var store: PortfolioStore
     var wide=false
+    var fillHeight=false
     @State private var detail = false
     var body: some View {
         let positions = store.state.holdings
@@ -264,7 +267,8 @@ struct HoldingsWeather: View {
                 }
             }
         }.padding(.horizontal,15).padding(.top,14.125).padding(.bottom,19.125)
-            .frame(maxWidth:.infinity,minHeight:wide ? 150 : nil,alignment:.topLeading).surface()
+            .frame(maxWidth:.infinity,minHeight:wide ? 150 : nil,maxHeight:fillHeight ? .infinity : nil,
+                   alignment:.topLeading).surface()
             .windowSheet(isPresented:$detail,width:460,height:580) { WeatherDetail(title:"持仓天气",samples:samples,holdings:true) }
             .contentShape(Rectangle()).onTapGesture { detail=true }
     }

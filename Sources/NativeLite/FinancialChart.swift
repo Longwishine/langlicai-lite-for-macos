@@ -1,4 +1,5 @@
 import SwiftUI
+import AppKit
 
 private struct FinancialPlotInput:Equatable {
     let bars:[TrendBar]
@@ -16,8 +17,11 @@ private struct CachedFinancialPlot {
 }
 
 enum FinancialAxisDensity {
-    static func intradayTickCount(width:CGFloat) -> Int {
-        width >= 900 ? 7 : width >= 620 ? 5 : 3
+    static func middleTickFits(plotWidth:CGFloat,firstLabelWidth:CGFloat) -> Bool {
+        firstLabelWidth*4+16*TokenMotion.displayScale < plotWidth
+    }
+    static func labelWidth(_ label:String) -> CGFloat {
+        (label as NSString).size(withAttributes:[.font:NSFont.systemFont(ofSize:10.5*TokenMotion.displayScale)]).width
     }
 }
 
@@ -229,31 +233,10 @@ private struct FinancialStaticLayer:View, Equatable {
                     text(plot.label(last.date,pattern:pattern),at:CGPoint(x:size.width,y:size.height-2),anchor:.bottomTrailing,size:9.4)
                 }
             }
-        } else if !stock && !range.candle && r.width >= 620 {
-            let count=FinancialAxisDensity.intradayTickCount(width:r.width)
-            let pattern=range == .minutes5 ? "HH:mm:ss" : range == .fiveDays ? "MM/dd HH:mm" : "HH:mm"
-            var drawn=Set<String>()
-            for i in 0..<count {
-                let fraction=Double(i)/Double(count-1)
-                let date:Date
-                if range == .fiveDays, let index=plot.nearest(fraction) {
-                    date=plot.bars[index].date
-                } else {
-                    date=plot.start.addingTimeInterval(plot.end.timeIntervalSince(plot.start)*fraction)
-                }
-                let label=plot.label(date,pattern:pattern)
-                guard drawn.insert(label).inserted else { continue }
-                let anchor:UnitPoint=i==0 ? .bottomLeading : i==count-1 ? .bottomTrailing : .bottom
-                text(label,at:CGPoint(x:layout.x(fraction),y:size.height-6),anchor:anchor,size:9.8)
-            }
         } else if !stock {
             let dates:[Date]
             if range.candle {
                 dates=plot.slots
-            } else if range == .fiveDays, let middle=plot.nearest(0.5) {
-                // Five-day X positions compress closed sessions. Label the actual
-                // observation at the midpoint of that projection.
-                dates=[plot.start,plot.bars[middle].date,plot.end]
             } else {
                 dates=[plot.start,plot.start.addingTimeInterval(plot.end.timeIntervalSince(plot.start)/2),plot.end]
             }
@@ -265,7 +248,8 @@ private struct FinancialStaticLayer:View, Equatable {
                 if dates.count>1 {
                     text(plot.label(last,pattern:pattern),at:CGPoint(x:r.maxX,y:y),anchor:.bottomTrailing,size:9.8)
                 }
-                if dates.count>2 && r.width>210 {
+                if dates.count>2 && FinancialAxisDensity.middleTickFits(plotWidth:r.width,
+                    firstLabelWidth:FinancialAxisDensity.labelWidth(plot.label(first,pattern:pattern))) {
                     let i=dates.count/2
                     let x=range.candle ? layout.x((Double(i)+0.5)/Double(dates.count)) : r.midX
                     text(plot.label(dates[i],pattern:pattern),at:CGPoint(x:x,y:y),anchor:.bottom,size:9.8)

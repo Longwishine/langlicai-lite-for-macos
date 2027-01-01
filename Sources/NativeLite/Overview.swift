@@ -25,9 +25,27 @@ struct OverviewColumns: Layout {
         let columns=Self.widths(bounds.width)
         // Use the resolved bounds after the unconstrained measurement.
         subviews[0].place(at:CGPoint(x:bounds.minX,y:bounds.minY),anchor:.topLeading,
-                          proposal:ProposedViewSize(width:columns.summary,height:nil))
+                          proposal:ProposedViewSize(width:columns.summary,height:bounds.height))
         subviews[1].place(at:CGPoint(x:bounds.minX+columns.summary+14,y:bounds.minY),anchor:.topLeading,
                           proposal:ProposedViewSize(width:columns.trend,height:bounds.height))
+    }
+}
+
+/// Two desktop cards share the taller card's height.
+struct EqualHeightColumns:Layout {
+    var spacing:CGFloat=14
+    func sizeThatFits(proposal:ProposedViewSize,subviews:Subviews,cache:inout ()) -> CGSize {
+        let width=proposal.width ?? 960
+        let column=max(0,(width-spacing)/2)
+        let height=subviews.map {$0.sizeThatFits(ProposedViewSize(width:column,height:nil)).height}.max() ?? 0
+        return CGSize(width:width,height:height)
+    }
+    func placeSubviews(in bounds:CGRect,proposal:ProposedViewSize,subviews:Subviews,cache:inout ()) {
+        let column=max(0,(bounds.width-spacing)/2)
+        for (index,subview) in subviews.enumerated() {
+            subview.place(at:CGPoint(x:bounds.minX+CGFloat(index)*(column+spacing),y:bounds.minY),
+                          anchor:.topLeading,proposal:ProposedViewSize(width:column,height:bounds.height))
+        }
     }
 }
 
@@ -71,6 +89,7 @@ struct OverviewPage: View {
     var write: ()->Void
     var wide=false
     var split=false
+    var watchlistWide=false
     var openWatchlist:((String)->Void)?=nil
     @State private var watchFilter = "全部"
     @State private var searchingWatchlist = false
@@ -84,28 +103,28 @@ struct OverviewPage: View {
         }
     }
     var body: some View {
-        TokenStage(market:store.poolMarket,rowCount:wide ? 2 : 4,select:open)
+        TokenStage(market:store.poolMarket,select:open)
             .padding(.bottom,-6)
             .contextMenu {
                 ForEach(["美股","港股","沪深"],id:\.self) { m in Button(m) { store.poolMarket = m } }
             }
         if split {
             OverviewColumns {
-                assetCard
+                assetCard(fillHeight:true)
                     .frame(maxWidth:.infinity,alignment:.topLeading)
                 PortfolioTrend(wide:true,fillHeight:true)
                     .frame(maxWidth:.infinity,alignment:.topLeading)
             }
         } else {
-            assetCard
+            assetCard()
             PortfolioTrend(wide:wide,expanded:wide)
         }
-        WatchlistCard(open:openWatchlist ?? open,wide:split)
+        WatchlistCard(open:openWatchlist ?? open,wide:watchlistWide)
         if store.state.holdings.isEmpty && !store.preview {
             Button("录入第一笔交易",action:write).frame(maxWidth:.infinity).padding(12).surface()
         }
     }
-    private var assetCard: some View {
+    private func assetCard(fillHeight:Bool=false) -> some View {
         let v=store.valuation
         return VStack(alignment:.leading,spacing:0) {
             HStack {
@@ -124,52 +143,47 @@ struct OverviewPage: View {
             }.padding(.top,14)
             Text(status(v)).font(.system(size:12)).foregroundStyle(Ink.muted)
                 .padding(.top,4).padding(.bottom,17.5)
-            if wide && !split {
-                HStack(spacing:6) {
-                    dayTile(v); profitTile(v); marketTile(v); cashTile(v)
-                }.fixedSize(horizontal:false,vertical:true)
-            } else {
-                HStack(spacing:6) {
-                    dayTile(v); profitTile(v)
-                }.fixedSize(horizontal:false,vertical:true)
-                HStack(spacing:6) {
-                    marketTile(v); cashTile(v)
-                }.fixedSize(horizontal:false,vertical:true).padding(.top,6)
-            }
+            HStack(spacing:6) {
+                dayTile(v,fillHeight:fillHeight); profitTile(v,fillHeight:fillHeight)
+            }.fixedSize(horizontal:false,vertical:!fillHeight)
+            HStack(spacing:6) {
+                marketTile(v,fillHeight:fillHeight); cashTile(v,fillHeight:fillHeight)
+            }.fixedSize(horizontal:false,vertical:!fillHeight).padding(.top,6)
         }
         .padding(.horizontal,18.5).padding(.vertical,19)
-        .frame(maxWidth:.infinity,alignment:.leading).surface(hero:true,radius:22)
+        .frame(maxWidth:.infinity,maxHeight:fillHeight ? .infinity : nil,alignment:.topLeading)
+        .surface(hero:true,radius:22)
         .windowSheet(isPresented:Binding(get:{notice != nil},set:{if !$0 { notice=nil; noticeTitle="收益" }}),width:400,height:240) {
             WindowNoticeContent(title:noticeTitle,message:notice ?? "",actions:[("好",{ notice=nil })])
         }
     }
-    private func dayTile(_ v:Valuation) -> some View {
+    private func dayTile(_ v:Valuation,fillHeight:Bool=false) -> some View {
         let day=v.dayComplete && v.hasData ? v.day : nil
         let title=store.advanced && WeekendMarket.windowStart(entries:store.data.entries,now:Date()) != nil
             ? (WeekendMarket.isRealWeekend(Date()) ? "周末变动" : "休市变动") : "今日收益"
         return MetricTile(title:title,value:day.map { money($0,store.currency,signed:true) } ?? "—",
             detail:day.map { percent($0,v.opening)+(v.dayUnavailable>0 ? " · 部分行情缺失" : "") } ?? "",
-            color:day.map(Ink.movement) ?? Ink.muted,primary:true,uniform:wide && !split,
+            color:day.map(Ink.movement) ?? Ink.muted,primary:true,uniform:wide && !split,fillHeight:fillHeight,
             share:day.map { d in { share(title,money(d,store.currency,signed:true),percent(d,v.opening)) } },
             action:{ noticeTitle="收益"; notice = v.dayUnavailable>0 ? "\(v.dayUnavailable) 只证券缺少可用行情，显示已取得的部分收益" : "按交易时段与上次收盘价计算，行情可能延迟。" })
     }
-    private func profitTile(_ v:Valuation) -> some View {
+    private func profitTile(_ v:Valuation,fillHeight:Bool=false) -> some View {
         let profit=v.profit, basis=v.cash+v.cost
         return MetricTile(title:"浮动盈亏",value:profit.map { money($0,store.currency,signed:true) } ?? "—",
-            detail:profit.map { percent($0,basis) } ?? "",color:profit.map(Ink.movement) ?? Ink.muted,emphasis:true,uniform:wide && !split,
+            detail:profit.map { percent($0,basis) } ?? "",color:profit.map(Ink.movement) ?? Ink.muted,emphasis:true,uniform:wide && !split,fillHeight:fillHeight,
             share:profit.map { p in { share("浮动盈亏",money(p,store.currency,signed:true),percent(p,basis)) } })
     }
-    private func marketTile(_ v:Valuation) -> some View {
+    private func marketTile(_ v:Valuation,fillHeight:Bool=false) -> some View {
         let total=max(0,v.market)+max(0,v.cash)
         return MetricTile(title:"持仓市值",value:v.total != nil ? money(v.market,store.currency) : "—",
-            detail:v.total != nil ? "占比 " + percent(v.market,total) : "",uniform:wide && !split)
+            detail:v.total != nil ? "占比 " + percent(v.market,total) : "",uniform:wide && !split,fillHeight:fillHeight)
     }
-    private func cashTile(_ v:Valuation) -> some View {
+    private func cashTile(_ v:Valuation,fillHeight:Bool=false) -> some View {
         let total=max(0,v.market)+max(0,v.cash)
         return MetricTile(title:v.cash < 0 ? "融资余额" : "可用现金",
             value:v.complete && v.hasData ? money(v.cash,store.currency) : "—",
             detail:v.cash < 0 ? "融资买入中" : v.total != nil ? "占比 " + percent(max(0,v.cash),total) : "",
-            color:v.cash < 0 ? Ink.down : Ink.text,uniform:wide && !split,action:{
+            color:v.cash < 0 ? Ink.down : Ink.text,uniform:wide && !split,fillHeight:fillHeight,action:{
                 noticeTitle="分币种余额"
                 notice=store.state.cash.isEmpty ? "暂无现金流水" : Currency.allCases.map { c in
                     c.rawValue+"  "+money(store.state.cash[c] ?? 0,c)
@@ -237,9 +251,9 @@ struct HoldingsPage: View {
             Spacer()
         }.padding(.bottom,6)
         if wide && !store.state.holdings.isEmpty {
-            HStack(alignment:.top,spacing:14) {
-                AllocationCard(open:allocation).frame(maxWidth:.infinity,alignment:.topLeading)
-                HoldingsWeather(wide:true).frame(maxWidth:.infinity,alignment:.topLeading)
+            EqualHeightColumns {
+                AllocationCard(open:allocation,fillHeight:true)
+                HoldingsWeather(wide:true,fillHeight:true)
             }
         } else {
             AllocationCard(open:allocation)
@@ -292,14 +306,13 @@ struct HoldingsPage: View {
                 }.background(Ink.cardLow,in:RoundedRectangle(cornerRadius:15))
                     .overlay(RoundedRectangle(cornerRadius:15).strokeBorder(Ink.stroke,lineWidth:1))
             } else if !compact && wide {
-                LazyVGrid(columns:[GridItem(.flexible(),spacing:10),GridItem(.flexible(),spacing:10)],spacing:10) {
-                    ForEach(ranked) { p in
-                        HoldingRow(metrics:p,compact:false,open:{ open(p.position.symbol) })
-                            .padding(13)
-                            .frame(maxHeight:.infinity,alignment:.topLeading)
-                            .background(Ink.cardLow,in:RoundedRectangle(cornerRadius:16))
-                            .overlay(RoundedRectangle(cornerRadius:16).strokeBorder(Ink.stroke,lineWidth:1))
-                            .contextMenu { holdingActions(p.position) }
+                LazyVStack(spacing:10) {
+                    ForEach(Array(stride(from:0,to:ranked.count,by:2)),id:\.self) { i in
+                        EqualHeightColumns(spacing:10) {
+                            holdingCard(ranked[i])
+                            if i+1<ranked.count { holdingCard(ranked[i+1]) }
+                            else { Color.clear }
+                        }
                     }
                 }
             } else if !compact {
@@ -314,6 +327,13 @@ struct HoldingsPage: View {
                 }
             }
         }.padding(16).frame(maxWidth:.infinity,alignment:.leading).surface()
+    }
+    private func holdingCard(_ row:HoldingMetrics) -> some View {
+        HoldingRow(metrics:row,compact:false,open:{ open(row.position.symbol) })
+            .padding(13).frame(maxWidth:.infinity,maxHeight:.infinity,alignment:.topLeading)
+            .background(Ink.cardLow,in:RoundedRectangle(cornerRadius:16))
+            .overlay(RoundedRectangle(cornerRadius:16).strokeBorder(Ink.stroke,lineWidth:1))
+            .contextMenu { holdingActions(row.position) }
     }
     var tableHeader:some View {
         HStack(spacing:4) {

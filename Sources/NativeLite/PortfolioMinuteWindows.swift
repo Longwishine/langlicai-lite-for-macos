@@ -3,34 +3,25 @@ import Foundation
 /// Window policy for portfolio valuations. A point represents a complete valuation
 /// at an observed time. Closed-market inputs retain their earlier observation time.
 enum PortfolioMinuteWindows {
-    static func anchor(_ bar:TrendBar,currencies:[Currency]) -> Currency? {
-        if let inputs=bar.valuationInputs {
-            let active=inputs.filter {!$0.carried}.map(\.currency)
-            if !active.isEmpty { return FinancialPlot.primaryMarket(Set(active)) }
-        }
-        let active=Set(currencies.filter {LiveTrendSampling.regular(bar.date,$0)})
-        return active.isEmpty ? nil : FinancialPlot.primaryMarket(active)
-    }
-
-    /// Short windows end at the latest observed valuation. A full day uses the
-    /// civil session date of the market supplying that last observation. Five
-    /// days use the last five observed dates in that market's time zone.
+    /// Calendar windows use the primary market's time zone. Short windows
+    /// end at the latest observed valuation.
     static func window(_ bars:[TrendBar],period:String,currencies:[Currency]) -> [TrendBar] {
-        guard let last=bars.last, !currencies.isEmpty else { return [] }
+        guard let end=bars.last, !currencies.isEmpty else { return [] }
+        // Mixed valuations are already filtered to the primary session by weightedMinutes.
+        // Keep the original observation timestamps and values.
+        let markets=Set(currencies)
+        let market=FinancialPlot.primaryMarket(markets)
         if period=="5m" || period=="1h" {
             let seconds:TimeInterval=period=="5m" ? 300 : 3600
-            return bars.filter {$0.date>=last.date.addingTimeInterval(-seconds)}
+            return bars.filter {$0.date>=end.date.addingTimeInterval(-seconds)}
         }
-        guard let market=anchor(last,currencies:currencies) else { return [] }
         let calendar=ExchangeCalendar.calendar(market)
         if period=="5d" {
             let days=Set(bars.map {calendar.startOfDay(for:$0.date)}).sorted()
             let allowed=Set(days.suffix(5))
             return bars.filter {allowed.contains(calendar.startOfDay(for:$0.date))}
         }
-        let openMinute=market == .cny ? 555 : market == .hkd ? 540 : 570
-        let open=ExchangeCalendar.at(last.date,minute:openMinute,currency:market)
-        return bars.filter {$0.date>=open && calendar.isDate($0.date,inSameDayAs:last.date)}
+        return bars.filter {calendar.isDate($0.date,inSameDayAs:end.date)}
     }
 
     /// Keep historical minutes after the first local sample as well. A local

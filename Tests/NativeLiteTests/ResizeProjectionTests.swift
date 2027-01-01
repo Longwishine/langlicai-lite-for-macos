@@ -13,10 +13,11 @@ final class ResizeProjectionTests:XCTestCase {
         XCTAssertEqual(ResizeProjection.scale(from:.zero,to:CGSize(width:100,height:100)),
                        CGSize(width:1,height:1))
     }
-    func testIntradayAxisDensityTracksAvailablePlotWidth() {
-        XCTAssertEqual(FinancialAxisDensity.intradayTickCount(width:320),3)
-        XCTAssertEqual(FinancialAxisDensity.intradayTickCount(width:619),3)
-        XCTAssertEqual(FinancialAxisDensity.intradayTickCount(width:620),5)
-        XCTAssertEqual(FinancialAxisDensity.intradayTickCount(width:900),7)
+    func testMiddleAxisLabelRequiresRoomBetweenEndpoints() {
+        XCTAssertFalse(FinancialAxisDensity.middleTickFits(plotWidth:95,firstLabelWidth:20))
+        XCTAssertTrue(FinancialAxisDensity.middleTickFits(plotWidth:96,firstLabelWidth:20))
+        let width=FinancialAxisDensity.labelWidth("09/30 09:30")
+        XCTAssertGreaterThan(width,0)
+        XCTAssertTrue(FinancialAxisDensity.middleTickFits(plotWidth:900,firstLabelWidth:width))
     }
 }

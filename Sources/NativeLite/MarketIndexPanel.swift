@@ -349,8 +349,13 @@ struct MarketIndexPanel:View, Equatable {
                 }
             } else {
                 if paired {
-                    LazyVGrid(columns:[GridItem(.flexible(),spacing:10),GridItem(.flexible(),spacing:10)],spacing:10) {
-                        ForEach(rows) { card($0,saved:saved) }
+                    LazyVStack(spacing:10) {
+                        ForEach(MarketIndexRows.starts(count:rows.count,wide:true),id:\.self) { n in
+                            EqualHeightColumns(spacing:10) {
+                                card(rows[n],saved:saved)
+                                if n+1<rows.count { card(rows[n+1],saved:saved) } else { Color.clear }
+                            }
+                        }
                     }.padding(10)
                 } else {
                     VStack(spacing:10) { ForEach(rows) { card($0,saved:saved) } }.padding(10)
@@ -432,7 +437,7 @@ struct MarketIndexPanel:View, Equatable {
             Text("分时走势").font(.system(size:10.5)).foregroundStyle(Ink.muted).padding(.top,10)
             IndexSparkline(index:i,revision:fetched).equatable().frame(height:52).padding(.top,3)
         }.padding(.horizontal,paired ? 13 : 15).padding(.vertical,paired ? 13 : 14)
-            .frame(maxWidth:.infinity,alignment:.leading)
+            .frame(maxWidth:.infinity,maxHeight:paired ? .infinity : nil,alignment:.topLeading)
             .background(Ink.cardLow,in:RoundedRectangle(cornerRadius:16))
             .overlay(RoundedRectangle(cornerRadius:16).strokeBorder(Ink.stroke,lineWidth:1))
             .contentShape(Rectangle()).onTapGesture { open(i) }

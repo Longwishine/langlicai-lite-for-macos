@@ -235,9 +235,8 @@ struct FinancialPlot {
             if last.timeIntervalSince(first)<span { right=first.addingTimeInterval(span) }
             else { left=last.addingTimeInterval(-span) }
         } else if range == .day, !values.isEmpty, !stock {
-            let market=PortfolioMinuteWindows.anchor(values.last!,currencies:Array(markets)) ?? Self.primaryMarket(markets)
-            let openingMinute=markets.count>1 ? (market == .cny ? 555 : market == .hkd ? 540 : 570) : 570
-            let open=ExchangeCalendar.at(last,minute:openingMinute,currency:market)
+            let market=Self.primaryMarket(markets)
+            let open=ExchangeCalendar.at(last,minute:570,currency:market)
             if ExchangeCalendar.tradingDay(last,market) {
                 if open<=last { left=open }
                 right=max(last,ExchangeCalendar.close(last,market))
@@ -385,8 +384,11 @@ struct FinancialPlot {
                 if let bar=last[i] { total+=bar.close*factors[i]; covered+=1 }
             }
             let complete=covered==maps.count
+            // Android's portfolio history uses the primary exchange's regular
+            // session as its time axis for mixed markets. Still update carried
+            // prices above outside that session so they are available when it opens.
             if covered>0 && (complete || allowPartial) && total.isFinite && total>0 &&
-                (activeMarkets || markets.count==1 || regular(t,primary)) {
+                (markets.count==1 || regular(t,primary)) {
                 // A minute bucket may contain observations with seconds. Publish
                 // no earlier than the latest constituent observation in it.
                 let observedTime=last.compactMap {$0?.date}.max() ?? t
