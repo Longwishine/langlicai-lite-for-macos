@@ -297,3 +297,5 @@ KOTLINC=/path/to/kotlinc KOTLIN_STDLIB=/path/to/kotlin-stdlib.jar \
 ## 0.10.102 紧凑分时时间轴
 
 分时按交易所分钟坐标绘制，午休合并为接缝，超过五分钟的缺口断线。昨收参考线仅在报价与曲线属于同一交易日时显示，图形按参考价扩展纵轴。时间轴与交易日检查有专项测试。
+
+`scripts/test-intraday-minute-parity.sh` 从 Android 源码提取 `IntradayAxis`，用 264 组跨时区、夏令时和午休时刻对照交易分钟。运行时传入 Android 仓库路径，并配置 `KOTLINC` 与 `KOTLIN_STDLIB`。该对照覆盖时间坐标，图形栅格仍需实机检查。
