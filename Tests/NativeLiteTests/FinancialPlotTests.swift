@@ -2,6 +2,13 @@ import XCTest
 @testable import NativeLite
 
 final class FinancialPlotTests:XCTestCase {
+    func testIndexPreviousCloseRequiresPositiveFiniteSourceValue() {
+        XCTAssertEqual(IndexSeries.previousClose("123.45"),123.45)
+        XCTAssertEqual(IndexSeries.previousClose(NSNumber(value:100)),100)
+        XCTAssertNil(IndexSeries.previousClose(nil))
+        XCTAssertNil(IndexSeries.previousClose("NaN"))
+        XCTAssertNil(IndexSeries.previousClose(-1))
+    }
     func testGlobalIndexUsesExchangeZoneAndCompressedSessionSpacing() throws {
         let zone=try XCTUnwrap(IndexSeries.displayZone("gzN225"))
         var calendar=Calendar(identifier:.gregorian); calendar.timeZone=zone

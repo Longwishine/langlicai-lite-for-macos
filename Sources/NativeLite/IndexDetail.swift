@@ -1,6 +1,16 @@
 import SwiftUI
 
+struct IndexSeriesResult:Sendable {
+    var bars:[TrendBar]=[]
+    var previous:Double?=nil
+    var zone:TimeZone?=nil
+}
+
 enum IndexSeries {
+    static func previousClose(_ raw:Any?) -> Double? {
+        let value=(raw as? NSNumber)?.doubleValue ?? (raw as? String).flatMap(Double.init)
+        return value.flatMap {$0.isFinite && $0>0 ? $0 : nil}
+    }
     /// Exchange zones for global indices. Tencent indices use their currency calendar.
     private static let zones=["gzN225":"Asia/Tokyo","gzKS11":"Asia/Seoul","gzTWII":"Asia/Taipei",
             "gzENSEX":"Asia/Kolkata","gzFTSTI":"Asia/Singapore","ftFBMKLCI":"Asia/Kuala_Lumpur",
@@ -28,6 +38,9 @@ enum IndexSeries {
         return nil
     }
     static func fetch(_ id: String, period: String) async -> [TrendBar] {
+        await fetchResult(id,period:period).bars
+    }
+    static func fetchResult(_ id:String,period:String) async -> IndexSeriesResult {
         let minute=["today","five"].contains(period)
         if let code=tencent(id) {
             if minute {
@@ -35,12 +48,12 @@ enum IndexSeries {
                 guard let data=try? await MarketService.request("https://proxy.finance.qq.com/ifzqgtimg/appstock/app/\(path)/query?code=\(code)"),
                       let root=try? JSONSerialization.jsonObject(with:data) as? [String:Any],
                       let all=root["data"] as? [String:Any], let stock=all[code] as? [String:Any],
-                      let days=stock["data"] as? [[String:Any]] else { return [] }
+                      let days=stock["data"] as? [[String:Any]] else { return IndexSeriesResult() }
                 let f=DateFormatter(); f.locale=Locale(identifier:"en_US_POSIX")
                 f.timeZone=TimeZone(identifier:code.hasPrefix("us.") ? "America/New_York" : "Asia/Shanghai")
                 f.dateFormat="yyyyMMdd HHmm"
                 let latest=days.sorted { ($0["date"] as? String ?? "") > ($1["date"] as? String ?? "") }
-                return latest.prefix(period == "five" ? 5 : 1).flatMap { day -> [TrendBar] in
+                let bars=latest.prefix(period == "five" ? 5 : 1).flatMap { day -> [TrendBar] in
                     guard let date=day["date"] as? String, let rows=day["data"] as? [String] else { return [] }
                     return rows.compactMap { row in
                         let parts=row.split(separator:" ")
@@ -48,21 +61,23 @@ enum IndexSeries {
                         return TrendBar(date:time,open:price,high:price,low:price,close:price)
                     }
                 }.sorted {$0.date<$1.date}
+                return IndexSeriesResult(bars:bars,previous:previousClose(latest.first?["prec"]))
             }
             guard let data=try? await MarketService.request("https://web.ifzq.gtimg.cn/appstock/app/kline/kline?param=\(code),\(period),,,120"),
                   let root=try? JSONSerialization.jsonObject(with:data) as? [String:Any],
                   let all=root["data"] as? [String:Any], let stock=all[code] as? [String:Any],
-                  let rows=stock[period] as? [[Any]] else { return [] }
+                  let rows=stock[period] as? [[Any]] else { return IndexSeriesResult() }
             let f=DateFormatter(); f.locale=Locale(identifier:"en_US_POSIX")
             f.timeZone=TimeZone(identifier:code.hasPrefix("us.") ? "America/New_York" : "Asia/Shanghai"); f.dateFormat="yyyy-MM-dd"
-            return rows.compactMap { row in
+            let bars=rows.compactMap { row -> TrendBar? in
                 guard row.count>=5, let date=f.date(from:String(describing:row[0])),
                       let o=Double(String(describing:row[1])), let c=Double(String(describing:row[2])),
                       let h=Double(String(describing:row[3])), let l=Double(String(describing:row[4])), min(o,c,h,l)>0 else { return nil }
                 return TrendBar(date:date,open:o,high:h,low:l,close:c)
             }.sorted {$0.date<$1.date}
+            return IndexSeriesResult(bars:bars)
         }
-        guard let key=yahoo[id] else { return [] }
+        guard let key=yahoo[id] else { return IndexSeriesResult() }
         let spec=["today":"5d&interval=1m","five":"5d&interval=1m","day":"1y&interval=1d","week":"5y&interval=1wk","month":"10y&interval=1mo"][period]
         guard let spec, let encoded=key.addingPercentEncoding(withAllowedCharacters:.alphanumerics),
               let data=try? await MarketService.request("https://query1.finance.yahoo.com/v8/finance/chart/\(encoded)?range=\(spec)"),
@@ -70,7 +85,7 @@ enum IndexSeries {
               let result=(chart["result"] as? [[String:Any]])?.first, let meta=result["meta"] as? [String:Any],
               meta["symbol"] as? String == key, meta["instrumentType"] as? String == "INDEX",
               let times=result["timestamp"] as? [Double], let ind=result["indicators"] as? [String:Any],
-              let quote=(ind["quote"] as? [[String:Any]])?.first, let closes=quote["close"] as? [Any] else { return [] }
+              let quote=(ind["quote"] as? [[String:Any]])?.first, let closes=quote["close"] as? [Any] else { return IndexSeriesResult() }
         let bars: [TrendBar]=times.enumerated().compactMap { i,t in
             guard i<closes.count, let c=closes[i] as? Double, c>0, t<=Date().timeIntervalSince1970 else { return nil }
             func value(_ field:String) -> Double {
@@ -81,9 +96,9 @@ enum IndexSeries {
         if period == "today", let last=bars.last {
             var cal=Calendar(identifier:.gregorian)
             cal.timeZone=TimeZone(identifier:meta["exchangeTimezoneName"] as? String ?? "UTC") ?? .gmt
-            return bars.filter {cal.isDate($0.date,inSameDayAs:last.date)}
+            return IndexSeriesResult(bars:bars.filter {cal.isDate($0.date,inSameDayAs:last.date)},zone:cal.timeZone)
         }
-        return bars
+        return IndexSeriesResult(bars:bars,zone:(meta["exchangeTimezoneName"] as? String).flatMap(TimeZone.init(identifier:)))
     }
 }
 
@@ -94,6 +109,7 @@ struct IndexDetail: View {
     @State private var period="today"
     @State private var bars: [TrendBar]=[]
     @State private var selected:TrendBar?
+    @State private var sourceZone:TimeZone?
     @State private var loading=false
     private let periods=["today","five","day","week","month"]
     private var range:FinancialRange {
@@ -106,7 +122,7 @@ struct IndexDetail: View {
         }
     }
     private func caption(_ bar:TrendBar) -> String {
-        let zone=IndexSeries.displayZone(index.id) ?? ExchangeCalendar.calendar(IndexSeries.chartMarket(index.id)).timeZone
+        let zone=sourceZone ?? IndexSeries.displayZone(index.id) ?? ExchangeCalendar.calendar(IndexSeries.chartMarket(index.id)).timeZone
         let stamp=FinancialDateLabels.shared.string(bar.date,zone:zone,pattern:range.candle ? "yyyy-MM-dd" : "MM-dd HH:mm")
         if selected != nil && range.candle {
             return "\(stamp)  开\(StockPriceFormat.number(bar.open))  高\(StockPriceFormat.number(bar.high))  低\(StockPriceFormat.number(bar.low))  收\(StockPriceFormat.number(bar.close))"
@@ -139,7 +155,7 @@ struct IndexDetail: View {
                         .lineLimit(1).minimumScaleFactor(0.75)
                 }
                 FinancialChart(bars:bars,range:range,markets:[IndexSeries.chartMarket(index.id)],
-                    stock:true,indexZone:IndexSeries.displayZone(index.id),selected:$selected)
+                    stock:true,indexZone:sourceZone ?? IndexSeries.displayZone(index.id),selected:$selected)
                     .frame(height:135)
             }
             Text(IndexSeries.tencent(index.id) != nil ? "腾讯行情 · 可能延迟" : "Yahoo Finance · 可能延迟")
@@ -147,9 +163,9 @@ struct IndexDetail: View {
         }.padding(22).frame(maxWidth:.infinity,alignment:.leading)
         }.frame(maxWidth:.infinity,maxHeight:.infinity)
         .task(id:period) {
-            loading=true; bars=[]; selected=nil
-            let result=await IndexSeries.fetch(index.id,period:period)
-            if !Task.isCancelled { bars=result; loading=false }
+            loading=true; bars=[]; selected=nil; sourceZone=nil
+            let result=await IndexSeries.fetchResult(index.id,period:period)
+            if !Task.isCancelled { bars=result.bars; sourceZone=result.zone; loading=false }
         }
     }
 }

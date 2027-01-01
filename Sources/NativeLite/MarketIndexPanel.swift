@@ -66,8 +66,8 @@ private struct IndexTradingPulse:View {
 
 private actor IndexTrendCache {
     static let shared=IndexTrendCache()
-    private var cache:[String:([TrendBar],Date)]=[:]
-    private var tasks:[String:Task<[TrendBar],Never>]=[:]
+    private var cache:[String:(IndexSeriesResult,Date)]=[:]
+    private var tasks:[String:Task<IndexSeriesResult,Never>]=[:]
     private var active=0
     private var waiting:[CheckedContinuation<Void,Never>]=[]
     private func acquire() async {
@@ -77,21 +77,21 @@ private actor IndexTrendCache {
     private func release() {
         if waiting.isEmpty { active-=1 } else { waiting.removeFirst().resume() }
     }
-    private func fetch(_ id:String) async -> [TrendBar] {
+    private func fetch(_ id:String) async -> IndexSeriesResult {
         await acquire()
-        let result=await IndexSeries.fetch(id,period:"today")
+        let result=await IndexSeries.fetchResult(id,period:"today")
         release()
         return result
     }
     func snapshot(_ ids:[String]) -> [String:[TrendBar]] {
         var result:[String:[TrendBar]]=[:]
         for id in ids {
-            if let (bars,date)=cache[id], Date().timeIntervalSince(date)<120 { result[id]=bars }
+            if let (series,date)=cache[id], Date().timeIntervalSince(date)<120 { result[id]=series.bars }
         }
         return result
     }
-    func bars(_ id:String) async -> [TrendBar] {
-        if let (bars,date)=cache[id], Date().timeIntervalSince(date)<120 { return bars }
+    func series(_ id:String) async -> IndexSeriesResult {
+        if let (series,date)=cache[id], Date().timeIntervalSince(date)<120 { return series }
         if let task=tasks[id] { return await task.value }
         let task=Task { await self.fetch(id) }
         tasks[id]=task
@@ -105,6 +105,7 @@ private struct IndexSparkline:View, Equatable {
     let index:MarketIndex
     var revision:Date? = nil
     @State private var bars:[TrendBar]=[]
+    @State private var previous:Double?
     static func == (lhs:Self,rhs:Self) -> Bool {
         lhs.index.id==rhs.index.id && lhs.index.change==rhs.index.change && lhs.revision==rhs.revision
     }
@@ -115,17 +116,26 @@ private struct IndexSparkline:View, Equatable {
     var body:some View {
         Canvas { context,size in
             let values=bars.map(\.close)
-            let low=values.min() ?? 0, high=values.max() ?? 0
-            if values.count<2 || high==low {
+            let low=min(values.min() ?? 0,previous ?? .greatestFiniteMagnitude)
+            let high=max(values.max() ?? 0,previous ?? 0)
+            if values.count<2 {
                 var guide=Path()
                 guide.move(to:CGPoint(x:2,y:size.height/2)); guide.addLine(to:CGPoint(x:size.width-2,y:size.height/2))
                 context.stroke(guide,with:.color(Ink.muted.opacity(0.35)),style:StrokeStyle(lineWidth:1,dash:[2.5,2.5]))
             }
-            if values.count>1 && high>low {
+            if values.count>1 {
+                let span=high>low ? high-low : max(1,low*0.002)
+                func y(_ v:Double) -> CGFloat { 4+CGFloat((high-v)/span)*max(1,size.height-8) }
+                if let previous {
+                    var guide=Path()
+                    guide.move(to:CGPoint(x:2,y:y(previous)))
+                    guide.addLine(to:CGPoint(x:size.width-2.6,y:y(previous)))
+                    context.stroke(guide,with:.color(Ink.muted.opacity(0.4)),style:StrokeStyle(lineWidth:0.85,dash:[2.5,2.5]))
+                }
                 var line=Path(), end=CGPoint.zero
                 for (i,v) in values.enumerated() {
                     end=CGPoint(x:2+CGFloat(i)/CGFloat(values.count-1)*max(1,size.width-4.6),
-                        y:4+CGFloat((high-v)/(high-low))*max(1,size.height-8))
+                        y:y(v))
                     if i==0 { line.move(to:end) } else { line.addLine(to:end) }
                 }
                 var area=line
@@ -136,8 +146,8 @@ private struct IndexSparkline:View, Equatable {
             }
         }
             .task(id:index.id+"|"+String(revision?.timeIntervalSince1970 ?? 0)) {
-                let result=await IndexTrendCache.shared.bars(index.id)
-                if !Task.isCancelled { bars=result }
+                let result=await IndexTrendCache.shared.series(index.id)
+                if !Task.isCancelled { bars=result.bars; previous=result.previous }
             }
             .accessibilityHidden(true)
     }
