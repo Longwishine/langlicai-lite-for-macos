@@ -339,3 +339,5 @@ KOTLINC=/path/to/kotlinc KOTLIN_STDLIB=/path/to/kotlin-stdlib.jar \
 ## 0.10.112 组合价格轴
 
 按实际字体测量价格标签宽度，依安卓图表规则保留边距并限制窄屏价格轴占比。长金额在受限时横向压缩。补充轴宽回归测试。
+
+组合日、周、月 K 的对齐输入可通过 `scripts/test-holdings-candle-parity.sh /path/to/android-repository` 验证。脚本直接提取安卓加权函数，以三种持仓权重和现金生成 180 根参考蜡烛，逐根比较时间与开高低收。缺失周期的继承规则在原生版使用此前收盘价，另有独立测试覆盖。
