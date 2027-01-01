@@ -1,5 +1,40 @@
 import Foundation
 
+private struct ExchangeDay:Hashable {
+    let currency:Currency
+    let year:Int
+    let month:Int
+    let day:Int
+    init(_ date:Date,_ currency:Currency) {
+        let parts=ExchangeCalendar.calendar(currency).dateComponents([.year,.month,.day],from:date)
+        self.currency=currency; year=parts.year ?? 0; month=parts.month ?? 0; day=parts.day ?? 0
+    }
+}
+
+/// Exchange holidays and closing times are constant for a civil date.
+private final class ExchangeDayCache: @unchecked Sendable {
+    static let shared=ExchangeDayCache()
+    private let lock=NSLock()
+    private var trading:[ExchangeDay:Bool]=[:]
+    private var closes:[ExchangeDay:Date]=[:]
+    func tradingDay(_ key:ExchangeDay) -> Bool? {
+        lock.lock(); defer { lock.unlock() }; return trading[key]
+    }
+    func close(_ key:ExchangeDay) -> Date? {
+        lock.lock(); defer { lock.unlock() }; return closes[key]
+    }
+    func store(_ value:Bool,for key:ExchangeDay) {
+        lock.lock(); defer { lock.unlock() }
+        if trading.count>=4096 { trading.removeAll(keepingCapacity:true) }
+        trading[key]=value
+    }
+    func store(_ value:Date,for key:ExchangeDay) {
+        lock.lock(); defer { lock.unlock() }
+        if closes.count>=4096 { closes.removeAll(keepingCapacity:true) }
+        closes[key]=value
+    }
+}
+
 enum ExchangeCalendar {
     static let a_2026: Set<String> = ["2026-01-01","2026-01-02","2026-02-16","2026-02-17","2026-02-18","2026-02-19","2026-02-20","2026-02-23","2026-04-06","2026-05-01","2026-05-04","2026-05-05","2026-06-19","2026-09-25","2026-10-01","2026-10-02","2026-10-05","2026-10-06","2026-10-07"]
     static let a_2027: Set<String> = ["2027-01-01","2027-02-05","2027-02-08","2027-02-09","2027-02-10","2027-02-11","2027-02-12","2027-04-05","2027-05-03","2027-05-04","2027-05-05","2027-06-09","2027-09-15","2027-10-01","2027-10-04","2027-10-05","2027-10-06","2027-10-07"]
@@ -14,8 +49,8 @@ extension ExchangeCalendar {
         return c
     }
     static func dayKey(_ date: Date, _ currency: Currency) -> String {
-        let f = DateFormatter(); f.calendar = calendar(currency); f.timeZone = f.calendar.timeZone
-        f.locale = Locale(identifier:"en_US_POSIX"); f.dateFormat = "yyyy-MM-dd"; return f.string(from:date)
+        let day=ExchangeDay(date,currency)
+        return String(format:"%04d-%02d-%02d",day.year,day.month,day.day)
     }
     static func date(_ year: Int, _ month: Int, _ day: Int, _ c: Calendar) -> Date {
         c.date(from:DateComponents(year:year,month:month,day:day))!
@@ -36,6 +71,13 @@ extension ExchangeCalendar {
         return date(y,(h+l-7*m+114)/31,(h+l-7*m+114)%31+1,c)
     }
     static func tradingDay(_ d: Date, _ currency: Currency) -> Bool {
+        let key=ExchangeDay(d,currency)
+        if let value=ExchangeDayCache.shared.tradingDay(key) { return value }
+        let value=computeTradingDay(d,currency)
+        ExchangeDayCache.shared.store(value,for:key)
+        return value
+    }
+    static func computeTradingDay(_ d: Date, _ currency: Currency) -> Bool {
         let c=calendar(currency), w=c.component(.weekday,from:d), y=c.component(.year,from:d)
         if w == 1 || w == 7 { return false }
         let key=dayKey(d,currency)
@@ -69,6 +111,13 @@ extension ExchangeCalendar {
         calendar(currency).date(bySettingHour:minute/60,minute:minute%60,second:0,of:day)!
     }
     static func close(_ day: Date, _ currency: Currency) -> Date {
+        let key=ExchangeDay(day,currency)
+        if let value=ExchangeDayCache.shared.close(key) { return value }
+        let value=computeClose(day,currency)
+        ExchangeDayCache.shared.store(value,for:key)
+        return value
+    }
+    static func computeClose(_ day: Date, _ currency: Currency) -> Date {
         let c=calendar(currency), y=c.component(.year,from:day)
         let key=dayKey(day,currency)
         if currency == .cny { return at(day,minute:900,currency:currency) }

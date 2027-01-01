@@ -319,3 +319,7 @@ KOTLINC=/path/to/kotlinc KOTLIN_STDLIB=/path/to/kotlin-stdlib.jar \
 ## 0.10.107 原生圆角应用图标
 
 采用 Android 项目内 `docs/design/langlicai-icon-pack-v1.zip` 的 `macos/AppIcon-Dark.icns`，保留 Apple 824/1024 圆角留白及各尺寸图稿。打包直接复制 `.icns` 并校验字节一致。原始图标包 SHA-256 为 `43be3c17e8ca370277e17d3938c20c82e0b18a415e80af339ab259c996dc2d9c`。
+
+## 0.10.108 交易日历缓存
+
+运行中采样发现分钟行情解析重复计算美股节假日。按交易所民用日期缓存开市判断与收盘时间，缓存有容量上限。跨日期、时区及半日市有回归测试。

@@ -21,6 +21,8 @@ struct WelcomePanel:View {
         let chart:Bool
     }
     private let releases:[(String,[Highlight])]=[
+        ("0.10.108",[
+            .init(title:"交易日历性能",detail:"复用交易所每日开市判断与收盘时间，减少分时解析和行情刷新开销。",chart:true)]),
         ("0.10.107",[
             .init(title:"原生圆角应用图标",detail:"打包采用项目图标包中的 macOS 深色圆角多尺寸图标。",chart:false)]),
         ("0.10.106",[
