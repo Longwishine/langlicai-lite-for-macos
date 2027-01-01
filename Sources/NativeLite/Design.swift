@@ -103,10 +103,11 @@ final class BadgeCache {
 struct StockBadge: View {
     let symbol: String
     var size: CGFloat = 44
+    var androidArtwork=false
     var body: some View {
         ZStack {
             Circle().fill(Ink.pill)
-            if let image = BadgeCache.shared.image(symbol) {
+            if let image = BadgeCache.shared.image(symbol,heatmap:androidArtwork) {
                 Image(nsImage:image).resizable().interpolation(.high).scaledToFill()
             } else {
                 Text(symbol).font(.system(size:size*0.19,weight:.bold)).foregroundStyle(Ink.text).minimumScaleFactor(0.5)

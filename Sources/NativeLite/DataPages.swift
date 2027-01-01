@@ -897,9 +897,11 @@ struct LedgerPage: View {
                 LazyVStack(spacing:0) {
                     ForEach(visibleEntries) { e in
                         Button { if let manageEntry { manageEntry(e) } else { pending=e } } label: {
-                            HStack(spacing:10) {
+                            HStack(spacing:0) {
                                 if !e.symbol.isEmpty {
-                                    if BadgeCache.shared.image(e.symbol) != nil { StockBadge(symbol:e.symbol,size:33.75) }
+                                    if BadgeCache.shared.image(e.symbol,heatmap:true) != nil {
+                                        StockBadge(symbol:e.symbol,size:33.75,androidArtwork:true)
+                                    }
                                     else {
                                         Text(String(e.symbol.prefix(3))).font(.system(size:9.4,weight:.bold))
                                             .foregroundStyle(.black).frame(width:33.75,height:33.75)
@@ -911,8 +913,8 @@ struct LedgerPage: View {
                                     Text(e.kind.title).font(.system(size:10.3,weight:.bold)).foregroundStyle(kindColor(e))
                                         .frame(width:34,height:34).background(kindBackground(e),in:RoundedRectangle(cornerRadius:9.4))
                                 }
-                                VStack(alignment:.leading,spacing:4) {
-                                    HStack(spacing:5) {
+                                VStack(alignment:.leading,spacing:2.8) {
+                                    HStack(spacing:5.6) {
                                         Text(e.symbol.isEmpty ? e.kind.title : e.symbol+(e.name.isEmpty || e.name==e.symbol ? "" : "  "+e.name))
                                             .font(.system(size:13.6,weight:.bold)).lineLimit(1).truncationMode(.tail)
                                         if !e.symbol.isEmpty {
@@ -927,11 +929,11 @@ struct LedgerPage: View {
                                                 .background(Ink.pill,in:RoundedRectangle(cornerRadius:5.6))
                                         }
                                     }
-                                    Text(LedgerPresentation.timestamp(e.date)+(e.note.isEmpty ? "" : " · "+e.note))
+                                    Text(LedgerPresentation.timestamp(e.date)+(e.note.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty ? "" : " · "+e.note))
                                         .font(.system(size:10.8)).foregroundStyle(Ink.muted).lineLimit(1)
-                                }
+                                }.padding(.leading,9.375).padding(.trailing,7.5)
                                 Spacer(minLength:0)
-                                VStack(alignment:.trailing,spacing:4) {
+                                VStack(alignment:.trailing,spacing:2.8) {
                                     Text((e.kind == .deposit ? "+" : e.kind == .withdrawal ? "−" : "")+e.currency.rawValue+" "+EntryInput.displayTotal(e.amount)).font(.system(size:13.6,weight:.bold)).monospacedDigit().fixedSize()
                                     if e.kind.isTrade {
                                         Text(EntryInput.displayTotal(e.shares)+" 股 · "+EntryInput.displayTotal(e.price)).font(.system(size:10.8)).foregroundStyle(Ink.muted).fixedSize()

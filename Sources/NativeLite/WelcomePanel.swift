@@ -21,6 +21,8 @@ struct WelcomePanel:View {
         let chart:Bool
     }
     private let releases:[(String,[Highlight])]=[
+        ("0.10.118",[
+            .init(title:"流水徽标与间距",detail:"流水行优先显示安卓渲染徽标，并校准标题、日期与金额间距。",chart:false)]),
         ("0.10.117",[
             .init(title:"热力图行情文字",detail:"按行情快照预先格式化涨跌幅，减少缩放时的重复工作。",chart:false)]),
         ("0.10.116",[

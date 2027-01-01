@@ -80,4 +80,11 @@ final class BadgeCatalogTests:XCTestCase {
         XCTAssertNotNil(images.image("NET"))
         XCTAssertFalse(images.hasImage("UNKNOWN-NONEXISTENT"))
     }
+    func testLedgerCanUseAndroidRenderedSecurityArtwork() throws {
+        for symbol in ["AAPL","NVDA","QQQ","CIBR","CRWD","300188"] {
+            let url=try XCTUnwrap(HeatmapBadgeArtwork.url(for:symbol),symbol)
+            XCTAssertNotNil(NSImage(contentsOf:url),symbol)
+            XCTAssertNotNil(BadgeCache.shared.image(symbol,heatmap:true),symbol)
+        }
+    }
 }
