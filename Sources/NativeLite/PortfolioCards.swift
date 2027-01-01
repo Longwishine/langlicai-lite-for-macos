@@ -364,7 +364,7 @@ struct MiniTrend: View {
     private func draw(in context:inout GraphicsContext, size:CGSize) {
         let points=projection.points
         guard points.count>1 else { return }
-        let lo=points.map(\.price).min() ?? 0, hi=points.map(\.price).max() ?? 0
+        let lo=projection.minimum ?? 0, hi=projection.maximum ?? 0
         let baseline=self.baseline
         let lower=min(lo,baseline ?? lo)
         let upper=max(hi,baseline ?? hi)

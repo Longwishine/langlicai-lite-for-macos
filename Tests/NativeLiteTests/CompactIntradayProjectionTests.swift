@@ -31,4 +31,13 @@ final class CompactIntradayProjectionTests:XCTestCase {
         XCTAssertEqual(plot.points[1].fraction,0.1,accuracy:0.0001)
         XCTAssertEqual(plot.points.map(\.startsSegment),[true,false,true])
     }
+    func testIndexProjectionIncludesReferenceAndHandlesFlatPrices() {
+        let t=date(10,0,market:.usd)
+        let plot=IndexSparklineProjection(bars:[bar(t,100),bar(t.addingTimeInterval(60),102)],previous:90)
+        XCTAssertEqual(plot.values[0],2.0/12,accuracy:0.0001)
+        XCTAssertEqual(plot.previous,1)
+        let flat=IndexSparklineProjection(bars:[bar(t),bar(t.addingTimeInterval(60))])
+        XCTAssertEqual(flat.values,[0,0])
+        XCTAssertNil(flat.previous)
+    }
 }

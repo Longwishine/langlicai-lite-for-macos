@@ -9,6 +9,8 @@ struct CompactIntradayProjection: Equatable {
     }
     let points:[Point]
     let lastDate:Date?
+    let minimum:Double?
+    let maximum:Double?
 
     static func tradingMinute(_ date:Date,currency:Currency) -> Int {
         let c=ExchangeCalendar.calendar(currency)
@@ -30,6 +32,7 @@ struct CompactIntradayProjection: Equatable {
             output.append(Point(fraction:Double(minutes[i]-first)/Double(span),price:sorted[i].close,startsSegment:starts))
         }
         points=output; lastDate=sorted.last?.date
+        minimum=output.map(\.price).min(); maximum=output.map(\.price).max()
     }
     func previousClose(_ value:Double?,quoteDate:Date?,currency:Currency) -> Double? {
         guard let value, value.isFinite, value>0, let quoteDate, let lastDate,

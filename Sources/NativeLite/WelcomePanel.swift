@@ -21,6 +21,8 @@ struct WelcomePanel:View {
         let chart:Bool
     }
     private let releases:[(String,[Highlight])]=[
+        ("0.10.106",[
+            .init(title:"分时缩放性能",detail:"缓存紧凑图价格范围和指数归一化数据，缩放时减少重复扫描。",chart:true)]),
         ("0.10.105",[
             .init(title:"指数分时参考价",detail:"紧凑指数图显示来源提供的昨收线，全球指数详情采用行情源时区。",chart:true)]),
         ("0.10.104",[

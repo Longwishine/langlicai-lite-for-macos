@@ -101,11 +101,25 @@ private actor IndexTrendCache {
     }
 }
 
+/// Normalize once per response so resizing does not rescan every index series.
+struct IndexSparklineProjection:Equatable {
+    let values:[Double]
+    let previous:Double?
+    init(bars:[TrendBar]=[],previous:Double?=nil) {
+        let prices=bars.map(\.close).filter {$0.isFinite && $0>0}
+        let reference=IndexSeries.previousClose(previous)
+        let low=min(prices.min() ?? 0,reference ?? .greatestFiniteMagnitude)
+        let high=max(prices.max() ?? 0,reference ?? 0)
+        let span=high>low ? high-low : max(1,low*0.002)
+        values=prices.map {(high-$0)/span}
+        self.previous=reference.map {(high-$0)/span}
+    }
+}
+
 private struct IndexSparkline:View, Equatable {
     let index:MarketIndex
     var revision:Date? = nil
-    @State private var bars:[TrendBar]=[]
-    @State private var previous:Double?
+    @State private var projection=IndexSparklineProjection()
     static func == (lhs:Self,rhs:Self) -> Bool {
         lhs.index.id==rhs.index.id && lhs.index.change==rhs.index.change && lhs.revision==rhs.revision
     }
@@ -115,18 +129,15 @@ private struct IndexSparkline:View, Equatable {
     }
     var body:some View {
         Canvas { context,size in
-            let values=bars.map(\.close)
-            let low=min(values.min() ?? 0,previous ?? .greatestFiniteMagnitude)
-            let high=max(values.max() ?? 0,previous ?? 0)
+            let values=projection.values
+            func y(_ fraction:Double) -> CGFloat { 4+CGFloat(fraction)*max(1,size.height-8) }
             if values.count<2 {
                 var guide=Path()
                 guide.move(to:CGPoint(x:2,y:size.height/2)); guide.addLine(to:CGPoint(x:size.width-2,y:size.height/2))
                 context.stroke(guide,with:.color(Ink.muted.opacity(0.35)),style:StrokeStyle(lineWidth:1,dash:[2.5,2.5]))
             }
             if values.count>1 {
-                let span=high>low ? high-low : max(1,low*0.002)
-                func y(_ v:Double) -> CGFloat { 4+CGFloat((high-v)/span)*max(1,size.height-8) }
-                if let previous {
+                if let previous=projection.previous {
                     var guide=Path()
                     guide.move(to:CGPoint(x:2,y:y(previous)))
                     guide.addLine(to:CGPoint(x:size.width-2.6,y:y(previous)))
@@ -147,7 +158,7 @@ private struct IndexSparkline:View, Equatable {
         }
             .task(id:index.id+"|"+String(revision?.timeIntervalSince1970 ?? 0)) {
                 let result=await IndexTrendCache.shared.series(index.id)
-                if !Task.isCancelled { bars=result.bars; previous=result.previous }
+                if !Task.isCancelled { projection=IndexSparklineProjection(bars:result.bars,previous:result.previous) }
             }
             .accessibilityHidden(true)
     }
