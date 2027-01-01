@@ -31,12 +31,13 @@ struct PortfolioFinancialChart:View {
     let range:FinancialRange
     let markets:Set<Currency>
     let rate:Double
+    let currency:Currency
     let cost:Double?
     let baseline:Double?
     @State private var selected:TrendBar?
     var body:some View {
         FinancialChart(bars:bars,range:range,markets:markets,rate:rate,cost:cost,
-                       baseline:baseline,selected:$selected)
+                       baseline:baseline,tooltipCurrency:currency,selected:$selected)
     }
 }
 
@@ -129,6 +130,7 @@ struct FinancialChart:View {
     var baseline:Double?=nil
     var stock:Bool=false
     var indexZone:TimeZone?=nil
+    var tooltipCurrency:Currency?=nil
     @Binding var selected:TrendBar?
     @Environment(\.colorScheme) private var scheme
     @State private var cached:CachedFinancialPlot?
@@ -152,7 +154,7 @@ struct FinancialChart:View {
                     cost:cost,baseline:sessionBaseline,scheme:scheme)
                     .equatable()
                 FinancialCursorLayer(plot:plot,layout:layout,size:geo.size,selected:selected,
-                    range:range,stock:stock,baseline:sessionBaseline,scheme:scheme)
+                    range:range,stock:stock,baseline:sessionBaseline,currency:tooltipCurrency,scheme:scheme)
                     .allowsHitTesting(false)
             }
             .contentShape(Rectangle())
@@ -336,6 +338,7 @@ private struct FinancialCursorLayer:View {
     let range:FinancialRange
     let stock:Bool
     let baseline:Double?
+    let currency:Currency?
     let scheme:ColorScheme
     var body:some View {
         ZStack(alignment:.topLeading) {
@@ -361,7 +364,7 @@ private struct FinancialCursorLayer:View {
                     }
                 }
                 if !stock {
-                    let content=FinancialTooltipContent(bar:bar,plot:plot,range:range)
+                    let content=FinancialTooltipContent(bar:bar,plot:plot,range:range,currency:currency)
                     let placement=FinancialTooltipPlacement(plotRect:layout.rect,cursor:point,
                         candle:range.candle,hasNote:content.note != nil)
                     FinancialTooltipView(content:content,columns:placement.columns,scheme:scheme)
@@ -382,14 +385,14 @@ struct FinancialTooltipContent {
     let value:String
     let details:[(String,String)]
     let note:String?
-    init(bar:TrendBar,plot:FinancialPlot,range:FinancialRange) {
+    init(bar:TrendBar,plot:FinancialPlot,range:FinancialRange,currency:Currency?=nil) {
         let pattern=range == .monthly ? "yyyy-MM" :
             range == .weekly || range == .daily ? "yyyy-MM-dd" :
             range.candle ? "yyyy-MM-dd HH:mm" : "MM/dd HH:mm"
         let stamp=plot.label(bar.date,pattern:pattern)
         date=range == .weekly ? "周起 "+stamp : stamp
         title=range.candle ? "收盘估值" : "组合估值"
-        value=FinancialPlot.number(bar.close)
+        value=(currency?.mark ?? "")+FinancialPlot.number(bar.close)
         details=range.candle ? [("开",FinancialPlot.number(bar.open)),("高",FinancialPlot.number(bar.high)),
                                 ("低",FinancialPlot.number(bar.low))] : []
         if bar.source?.contains("部分估值")==true { note="部分持仓估值" }

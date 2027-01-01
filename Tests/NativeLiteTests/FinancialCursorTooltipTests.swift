@@ -75,6 +75,8 @@ final class FinancialCursorTooltipTests:XCTestCase {
         XCTAssertEqual(line.title,"组合估值")
         XCTAssertTrue(line.details.isEmpty)
         XCTAssertEqual(line.note,"部分持仓估值")
+        XCTAssertEqual(FinancialTooltipContent(bar:bar,plot:plot,range:.day,currency:.cny).value,
+                       Currency.cny.mark+FinancialPlot.number(105))
         XCTAssertTrue(FinancialTooltipContent(bar:bar,plot:plot,range:.weekly).date.hasPrefix("周起 "))
     }
 }

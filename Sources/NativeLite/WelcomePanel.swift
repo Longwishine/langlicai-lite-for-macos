@@ -21,6 +21,8 @@ struct WelcomePanel:View {
         let chart:Bool
     }
     private let releases:[(String,[Highlight])]=[
+        ("0.10.111",[
+            .init(title:"组合图提示金额",detail:"组合分时和 K 线提示金额显示当前币种符号。",chart:true)]),
         ("0.10.110",[
             .init(title:"报价状态复用",detail:"列表与组合复用同一报价快照，减少逐行交易时段计算。",chart:true)]),
         ("0.10.109",[

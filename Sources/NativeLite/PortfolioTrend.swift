@@ -554,7 +554,7 @@ struct PortfolioTrend: View {
             let rate=conversionRate
             if !visible.isEmpty && rate>0 {
                 PortfolioFinancialChart(bars:visible,range:FinancialRange(range),
-                    markets:Set(store.state.holdings.map(\.currency)),rate:rate,
+                    markets:Set(store.state.holdings.map(\.currency)),rate:rate,currency:store.currency,
                     cost:partial == nil ? chartCost : nil,baseline:partial == nil ? previousClose : nil)
                     .id(range)
                     .frame(minHeight:chartHeight,maxHeight:fillHeight ? .infinity : chartHeight).padding(.top,6.6)
