@@ -17,6 +17,19 @@ private struct CachedFinancialPlot {
     let plot:FinancialPlot
 }
 
+/// SwiftUI can send an active hover when a chart is inserted under a
+/// stationary pointer. Wait for actual movement before showing a cursor.
+final class FinancialHoverGate {
+    private var origin:CGPoint?
+    func moved(to point:CGPoint) -> Bool {
+        guard let origin else { self.origin=point; return false }
+        guard hypot(point.x-origin.x,point.y-origin.y)>=1 else { return false }
+        self.origin=point
+        return true
+    }
+    func reset() { origin=nil }
+}
+
 enum FinancialAxisDensity {
     static let fontSize:CGFloat=10.5*TokenMotion.displayScale
     private static let widths:NSCache<NSString,NSNumber>={
@@ -151,6 +164,7 @@ struct FinancialChart:View {
     @Environment(\.colorScheme) private var scheme
     @State private var cached:CachedFinancialPlot?
     @State private var cursor=FinancialCursorState()
+    @State private var hoverGate=FinancialHoverGate()
 
     private var sessionBaseline:Double? {
         guard range == .day, let baseline, baseline.isFinite, baseline>0 else { return nil }
@@ -177,8 +191,11 @@ struct FinancialChart:View {
             .onContinuousHover { phase in
                 switch phase {
                 case .active(let point):
-                    if !cursor.isPinned && !cursor.dragging { select(point,layout:layout,plot:plot) }
+                    if hoverGate.moved(to:point) && !cursor.isPinned && !cursor.dragging {
+                        select(point,layout:layout,plot:plot)
+                    }
                 case .ended:
+                    hoverGate.reset()
                     if !cursor.isPinned && !cursor.dragging { selected=nil }
                 }
             }

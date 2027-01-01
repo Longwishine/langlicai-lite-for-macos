@@ -21,6 +21,8 @@ struct WelcomePanel:View {
         let chart:Bool
     }
     private let releases:[(String,[Highlight])]=[
+        ("0.10.138",[
+            .init(title:"图表悬停状态",detail:"切换 K 线周期后，鼠标移动时才显示图表提示。",chart:true)]),
         ("0.10.137",[
             .init(title:"底栏阴影降载",detail:"底栏使用固定轮廓绘制阴影，缩放时暂停阴影与模糊。",chart:false)]),
         ("0.10.136",[
