@@ -21,6 +21,8 @@ struct WelcomePanel:View {
         let chart:Bool
     }
     private let releases:[(String,[Highlight])]=[
+        ("0.10.131",[
+            .init(title:"汇率缺失处理",detail:"估值、热力图和已实现收益仅校验所需币种汇率，缺失时保留未知状态。",chart:false)]),
         ("0.10.130",[
             .init(title:"天气卡布局验证",detail:"使用固定行情时间的隔离样本验证单列天气布局。",chart:false)]),
         ("0.10.129",[

@@ -171,11 +171,6 @@ struct FX: Codable {
     var cny: Decimal
     var hkd: Decimal
     var sourceTime: Date
-    func convert(_ value: Decimal, from: Currency, to: Currency) -> Decimal {
-        if from == to { return value }
-        let usd = from == .cny ? value / cny : from == .hkd ? value / hkd : value
-        return to == .cny ? usd * cny : to == .hkd ? usd * hkd : usd
-    }
 }
 struct Valuation {
     var cash: Decimal = 0
@@ -194,7 +189,7 @@ struct Valuation {
         v.hasData = !state.cash.isEmpty || !state.holdings.isEmpty
         func convert(_ x: Decimal, _ from: Currency) -> Decimal? {
             if x == 0 || from == currency { return x }
-            return fx?.convert(x, from: from, to: currency)
+            return fx?.safeConvert(x, from: from, to: currency)
         }
         for (c, value) in state.cash {
             if let x = convert(value, c) { v.cash += x } else { v.complete = false }

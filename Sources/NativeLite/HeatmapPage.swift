@@ -425,7 +425,7 @@ struct HeatmapPage: View {
     func weight(_ s:CatalogStock) -> Double {
         if scope=="持仓", let p=holdingsIndex[s.id], let q=quotes[s.id] {
             let value=p.shares*q.price
-            let usd=p.currency == .usd ? value : store.data.fx?.convert(value,from:p.currency,to:.usd)
+            let usd=p.currency == .usd ? value : store.data.fx?.safeConvert(value,from:p.currency,to:.usd)
             return max(0,usd.map {NSDecimalNumber(decimal:$0).doubleValue} ?? 0)
         }
         return max(0,(area=="成交额" ? quotes[s.id]?.turnover : quotes[s.id]?.capitalization) ?? 0)

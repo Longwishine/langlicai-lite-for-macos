@@ -290,7 +290,7 @@ struct HoldingsWeather: View {
                 Spacer()
                 if let score {
                     Text(String(format:"%+.2f%%",score.average)).font(.system(size:13,weight:.bold))
-                        .foregroundStyle(score.average >= 0 ? Ink.up : Ink.down)
+                        .foregroundStyle(score.average > 0 ? Ink.up : score.average < 0 ? Ink.down : Ink.text)
                 }
             }
             if wide || distribution != nil {

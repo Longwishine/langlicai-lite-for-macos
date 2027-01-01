@@ -37,6 +37,19 @@ final class LiveTrendSamplingTests:XCTestCase {
         old["00700"]=quote("00700",80,time(.hkd,2026,5,29,16,0))
         XCTAssertNil(LiveTrendSampling.sample(state:state,quotes:old,fx:fx,now:now))
     }
+    func testSamplingRequiresOnlyRatesActuallyUsed() {
+        let now=time(.cny,2026,6,1,10,0)
+        var state=LedgerState()
+        state.positions["600519"]=Position(symbol:"600519",name:"测试",currency:.cny,shares:1,cost:600)
+        let quotes=["600519":quote("600519",700,now)]
+        XCTAssertEqual(LiveTrendSampling.sample(state:state,quotes:quotes,
+            fx:FX(cny:7,hkd:0,sourceTime:now),now:now)?.usd,100)
+        XCTAssertNil(LiveTrendSampling.sample(state:state,quotes:quotes,
+            fx:FX(cny:0,hkd:8,sourceTime:now),now:now))
+        let invalid=Valuation.calculate(state,quotes:quotes,fx:FX(cny:0,hkd:8,sourceTime:now),currency:.usd)
+        XCTAssertFalse(invalid.complete)
+        XCTAssertNil(invalid.total)
+    }
     func testLunchAndHoliday() {
         XCTAssertFalse(LiveTrendSampling.regular(time(.cny,2026,6,1,12,0),.cny))
         XCTAssertTrue(LiveTrendSampling.regular(time(.cny,2026,6,1,13,0),.cny))

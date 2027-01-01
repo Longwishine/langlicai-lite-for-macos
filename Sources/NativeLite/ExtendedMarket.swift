@@ -194,7 +194,7 @@ enum SessionPerformance {
         let active=entries.filter {!$0.voided && $0.date<=now}
         let state=(try? LedgerState.replay(active)) ?? LedgerState()
         var result=SessionResult()
-        func convert(_ v:Decimal,_ c:Currency) -> Decimal? { v==0 || c==currency ? v : fx?.convert(v,from:c,to:currency) }
+        func convert(_ v:Decimal,_ c:Currency) -> Decimal? { v==0 || c==currency ? v : fx?.safeConvert(v,from:c,to:currency) }
         var starts:[Currency:Date]=[:]
         for c in Set(active.map(\.currency)) {
             if let start=weekendStart ?? defaultStart(now,c,advanced:advanced) { starts[c]=start }

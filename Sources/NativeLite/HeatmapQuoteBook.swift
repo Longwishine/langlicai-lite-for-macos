@@ -309,7 +309,7 @@ private final class HeatmapSelectionClock {
             let amount=position.shares*quote.price
             let usd:Decimal?
             if position.currency == .usd { usd=amount }
-            else if let fx=state.fx, fx.cny>0, fx.hkd>0 { usd=fx.convert(amount,from:position.currency,to:.usd) }
+            else if let fx=state.fx { usd=fx.safeConvert(amount,from:position.currency,to:.usd) }
             else { usd=nil }
             value=usd.map {NSDecimalNumber(decimal:$0).doubleValue}
         } else if state.scope=="持仓" { value=nil }

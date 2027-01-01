@@ -19,7 +19,7 @@ enum RealizedAnalysis {
             return RealizedGroup(symbol:first.symbol,name:name,currency:first.currency,sales:items)
         }
         func converted(_ g:RealizedGroup) -> Decimal? {
-            g.currency==currency ? g.pnl : fx?.convert(g.pnl,from:g.currency,to:currency)
+            g.currency==currency ? g.pnl : fx?.safeConvert(g.pnl,from:g.currency,to:currency)
         }
         let complete=values.allSatisfy {converted($0) != nil}
         return values.sorted {
@@ -30,7 +30,7 @@ enum RealizedAnalysis {
         }
     }
     static func sorted(_ sales:[Sale],fx:FX?,currency:Currency) -> [Sale] {
-        func converted(_ s:Sale) -> Decimal? { s.currency==currency ? s.pnl : fx?.convert(s.pnl,from:s.currency,to:currency) }
+        func converted(_ s:Sale) -> Decimal? { s.currency==currency ? s.pnl : fx?.safeConvert(s.pnl,from:s.currency,to:currency) }
         let complete=sales.allSatisfy {converted($0) != nil}
         return sales.sorted {
             if complete, let a=converted($0), let b=converted($1), a != b { return a>b }
@@ -50,7 +50,7 @@ struct RealizedCard:View {
     private var sales:[Sale] { Array(store.state.sales.reversed()) }
     private var groups:[RealizedGroup] { RealizedAnalysis.groups(sales,fx:store.data.fx,currency:store.currency) }
     private func convert(_ value:Decimal,_ currency:Currency) -> Decimal? {
-        currency==store.currency ? value : store.data.fx?.convert(value,from:currency,to:store.currency)
+        currency==store.currency ? value : store.data.fx?.safeConvert(value,from:currency,to:store.currency)
     }
     var body:some View {
         let values:[(Decimal,Currency)] = group=="按标的" ? groups.map {($0.pnl,$0.currency)} : sales.map {($0.pnl,$0.currency)}

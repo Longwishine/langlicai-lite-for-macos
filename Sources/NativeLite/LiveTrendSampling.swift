@@ -66,12 +66,12 @@ enum LiveTrendSampling {
         } else if !markets.contains(where:{regular(now,$0)}) { return nil }
         let currencies=markets.union(state.cash.filter {$0.value != 0}.keys)
         if currencies.contains(where:{$0 != .usd}) {
-            guard let fx, fx.cny>0, fx.hkd>0,
+            guard let fx,
                   (0...604800).contains(now.timeIntervalSince(fx.sourceTime)) else { return nil }
         }
         func usd(_ value:Decimal,_ currency:Currency) -> Decimal? {
             if value==0 || currency == .usd { return value }
-            return fx?.convert(value,from:currency,to:.usd)
+            return fx?.safeConvert(value,from:currency,to:.usd)
         }
         var total:Decimal=0
         for (currency,value) in state.cash {

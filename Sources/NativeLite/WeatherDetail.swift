@@ -49,9 +49,11 @@ struct WeatherDetail: View {
                     }.clipShape(Capsule())
                 }.frame(height:6)
                 HStack {
-                    tile(holdings ? "市值加权" : "等权平均",String(format:"%+.2f%%",score.average),score.average >= 0 ? Ink.up : Ink.down)
+                    tile(holdings ? "市值加权" : "等权平均",String(format:"%+.2f%%",score.average),
+                         score.average > 0 ? Ink.up : score.average < 0 ? Ink.down : Ink.text)
                     let worst=valid.map(\.0).min() ?? 0
-                    tile(holdings ? "最弱样本" : "最弱指数",String(format:"%+.2f%%",worst),worst >= 0 ? Ink.up : Ink.down)
+                    tile(holdings ? "最弱样本" : "最弱指数",String(format:"%+.2f%%",worst),
+                         worst > 0 ? Ink.up : worst < 0 ? Ink.down : Ink.text)
                 }
                 HStack {
                     tile("上涨 / 总数","\(positive) / \(valid.count)",Ink.text)
