@@ -21,6 +21,10 @@ struct WelcomePanel:View {
         let chart:Bool
     }
     private let releases:[(String,[Highlight])]=[
+        ("0.10.104",[
+            .init(title:"指数详情排版",detail:"周期选择铺满详情面板，报价与涨跌幅并排显示。",chart:true)]),
+        ("0.10.103",[
+            .init(title:"指数详情图表",detail:"指数分时和 K 线支持光标查看，全球指数按交易所时区标注。",chart:true)]),
         ("0.10.102",[
             .init(title:"紧凑分时交易时间轴",detail:"分时按交易分钟排布，缺失区间断线，昨收参考线校验交易日。",chart:true)]),
         ("0.10.101",[

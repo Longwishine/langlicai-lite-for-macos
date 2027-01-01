@@ -218,7 +218,7 @@ struct NewsPage: View, Equatable {
                 if store.autoRefresh && channel != "收藏" { await reload(channel) }
             }
         }
-        .windowSheet(item:$selectedIndex,width:500,height:590) { IndexDetail(index:$0) }
+        .windowSheet(item:$selectedIndex,width:500,height:410) { IndexDetail(index:$0) }
         .windowSheet(isPresented:Binding(get:{selectedSymbol != nil},set:{if !$0 { selectedSymbol=nil }}),width:500,height:640) {
             if let symbol=selectedSymbol { SymbolDetail(symbol:symbol).environmentObject(store) }
         }

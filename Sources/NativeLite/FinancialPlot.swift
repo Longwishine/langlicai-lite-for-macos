@@ -178,7 +178,7 @@ struct FinancialPlot {
         return Array(result.suffix(portfolioCandleLimit))
     }
 
-    init(bars input:[TrendBar], range:FinancialRange, markets:Set<Currency>, rate:Double=1, stock:Bool=false, fillCalendarGaps:Bool=false) {
+    init(bars input:[TrendBar], range:FinancialRange, markets:Set<Currency>, rate:Double=1, stock:Bool=false, fillCalendarGaps:Bool=false, indexZone:TimeZone?=nil) {
         self.range=range; self.markets=markets; self.stock=stock
         let valid=input.filter {
             $0.date.timeIntervalSince1970.isFinite && [$0.open,$0.high,$0.low,$0.close].allSatisfy { $0.isFinite && $0>0 } &&
@@ -245,17 +245,18 @@ struct FinancialPlot {
         start=left; end=right
         var compressed:[Date:Double]=[:]
         if (range == .fiveDays || (stock && range == .day)), values.count>1 {
-            let c=ExchangeCalendar.calendar(Self.primaryMarket(markets))
+            var c=ExchangeCalendar.calendar(Self.primaryMarket(markets))
+            if let indexZone { c.timeZone=indexZone }
             var positions=[Double](repeating:0,count:values.count)
             if stock {
                 let market=Self.primaryMarket(markets)
-                let stride:Double=market == .usd ? 390 : market == .hkd ? 330 : 240
+                let stride:Double=indexZone != nil ? 540 : market == .usd ? 390 : market == .hkd ? 330 : 240
                 var offset=0.0
                 for i in values.indices {
                     if i>0 && !c.isDate(values[i-1].date,inSameDayAs:values[i].date) { offset+=stride+12 }
                     let minute=c.component(.hour,from:values[i].date)*60+c.component(.minute,from:values[i].date)
-                    let lunch=market == .cny ? 690 : market == .hkd ? 720 : 1440
-                    let pause=market == .cny ? 90 : market == .hkd ? 60 : 0
+                    let lunch=indexZone != nil ? 1440 : market == .cny ? 690 : market == .hkd ? 720 : 1440
+                    let pause=indexZone != nil ? 0 : market == .cny ? 90 : market == .hkd ? 60 : 0
                     positions[i]=offset+Double(minute-min(pause,max(0,minute-lunch)))
                 }
                 let first=positions.first ?? 0, span=max(1,(positions.last ?? 0)-first)
@@ -280,11 +281,13 @@ struct FinancialPlot {
                 compressed[$0.date] ?? (span>0 ? min(1,max(0,$0.date.timeIntervalSince(left)/span)) : 0.5)
             }
         }
-        let market=Self.primaryMarket(markets), calendar=ExchangeCalendar.calendar(market)
+        let market=Self.primaryMarket(markets)
+        var calendar=ExchangeCalendar.calendar(market)
+        if let indexZone { calendar.timeZone=indexZone }
         func tradingMinute(_ date:Date) -> Int {
             let minute=calendar.component(.hour,from:date)*60+calendar.component(.minute,from:date)
-            let lunch=market == .cny ? 690 : market == .hkd ? 720 : 1440
-            let pause=market == .cny ? 90 : market == .hkd ? 60 : 0
+            let lunch=indexZone != nil ? 1440 : market == .cny ? 690 : market == .hkd ? 720 : 1440
+            let pause=indexZone != nil ? 0 : market == .cny ? 90 : market == .hkd ? 60 : 0
             return minute-min(pause,max(0,minute-lunch))
         }
         var breaks=[Bool](repeating:false,count:values.count)

@@ -2,6 +2,22 @@ import XCTest
 @testable import NativeLite
 
 final class FinancialPlotTests:XCTestCase {
+    func testGlobalIndexUsesExchangeZoneAndCompressedSessionSpacing() throws {
+        let zone=try XCTUnwrap(IndexSeries.displayZone("gzN225"))
+        var calendar=Calendar(identifier:.gregorian); calendar.timeZone=zone
+        func stamp(_ day:Int,_ hour:Int) -> Date {
+            calendar.date(from:DateComponents(year:2026,month:6,day:day,hour:hour))!
+        }
+        let rows=[stamp(2,9),stamp(2,10),stamp(3,9),stamp(3,10)].map {bar($0,100,101)}
+        let plot=FinancialPlot(bars:rows,range:.fiveDays,markets:[.usd],stock:true,indexZone:zone)
+        XCTAssertEqual(plot.fraction(0),0,accuracy:0.000001)
+        XCTAssertEqual(plot.fraction(1),60.0/612,accuracy:0.000001)
+        XCTAssertEqual(plot.fraction(2),552.0/612,accuracy:0.000001)
+        XCTAssertEqual(plot.fraction(3),1,accuracy:0.000001)
+        XCTAssertTrue(plot.startsSegment(2))
+        XCTAssertNil(IndexSeries.displayZone("s_usINX"))
+        XCTAssertEqual(IndexSeries.chartMarket("hkHSI"),.hkd)
+    }
     private func day(_ year:Int,_ month:Int,_ day:Int,_ hour:Int=0,_ minute:Int=0,_ currency:Currency = .usd) -> Date {
         let c=ExchangeCalendar.calendar(currency)
         return c.date(from:DateComponents(year:year,month:month,day:day,hour:hour,minute:minute))!

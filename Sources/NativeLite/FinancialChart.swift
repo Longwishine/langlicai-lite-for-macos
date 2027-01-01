@@ -7,8 +7,9 @@ private struct FinancialPlotInput:Equatable {
     let markets:Set<Currency>
     let rate:Double
     let stock:Bool
+    let indexZone:TimeZone?
     func make() -> FinancialPlot {
-        FinancialPlot(bars:bars,range:range,markets:markets,rate:rate,stock:stock)
+        FinancialPlot(bars:bars,range:range,markets:markets,rate:rate,stock:stock,indexZone:indexZone)
     }
 }
 private struct CachedFinancialPlot {
@@ -127,6 +128,7 @@ struct FinancialChart:View {
     var cost:Double?=nil
     var baseline:Double?=nil
     var stock:Bool=false
+    var indexZone:TimeZone?=nil
     @Binding var selected:TrendBar?
     @Environment(\.colorScheme) private var scheme
     @State private var cached:CachedFinancialPlot?
@@ -141,7 +143,7 @@ struct FinancialChart:View {
         if selected?.date != plot.bars[i].date { selected=plot.bars[i] }
     }
     var body:some View {
-        let input=FinancialPlotInput(bars:bars,range:range,markets:markets,rate:rate,stock:stock)
+        let input=FinancialPlotInput(bars:bars,range:range,markets:markets,rate:rate,stock:stock,indexZone:indexZone)
         let plot=cached?.input == input ? cached!.plot : input.make()
         GeometryReader { geo in
             let layout=FinancialLayout(size:geo.size,plot:plot,stock:stock,baseline:sessionBaseline)
@@ -202,6 +204,10 @@ private struct FinancialStaticLayer:View, Equatable {
     private var range:FinancialRange { input.range }
     private var stock:Bool { input.stock }
     private var sessionBaseline:Double? { baseline }
+    private func label(_ date:Date,pattern:String) -> String {
+        if let zone=input.indexZone { return FinancialDateLabels.shared.string(date,zone:zone,pattern:pattern) }
+        return plot.label(date,pattern:pattern)
+    }
 
     static func == (lhs:Self,rhs:Self) -> Bool {
         lhs.input==rhs.input && lhs.size==rhs.size && lhs.cost==rhs.cost &&
@@ -243,9 +249,9 @@ private struct FinancialStaticLayer:View, Equatable {
         if stock && range.candle {
             if let first=plot.bars.first, let last=plot.bars.last {
                 let pattern=range.minuteKey==nil ? "yyyy-MM-dd" : "MM-dd HH:mm"
-                text(plot.label(first.date,pattern:pattern),at:CGPoint(x:0,y:size.height-2),anchor:.bottomLeading,size:9.4)
+                text(label(first.date,pattern:pattern),at:CGPoint(x:0,y:size.height-2),anchor:.bottomLeading,size:9.4)
                 if plot.bars.count>1 {
-                    text(plot.label(last.date,pattern:pattern),at:CGPoint(x:size.width,y:size.height-2),anchor:.bottomTrailing,size:9.4)
+                    text(label(last.date,pattern:pattern),at:CGPoint(x:size.width,y:size.height-2),anchor:.bottomTrailing,size:9.4)
                 }
             }
         } else if !stock {

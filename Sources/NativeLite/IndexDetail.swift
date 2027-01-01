@@ -1,7 +1,21 @@
 import SwiftUI
-import Charts
 
 enum IndexSeries {
+    /// Exchange zones for global indices. Tencent indices use their currency calendar.
+    private static let zones=["gzN225":"Asia/Tokyo","gzKS11":"Asia/Seoul","gzTWII":"Asia/Taipei",
+            "gzENSEX":"Asia/Kolkata","gzFTSTI":"Asia/Singapore","ftFBMKLCI":"Asia/Kuala_Lumpur",
+            "ukUKX":"Europe/London","ftDAX30":"Europe/Berlin","gzFCHI":"Europe/Paris",
+            "ftE3X":"Europe/Paris","ftFTSEMIB":"Europe/Rome","gzIBEX":"Europe/Madrid",
+            "gzAEX":"Europe/Amsterdam","gzPSI20":"Europe/Lisbon","gzGSPTSE":"America/Toronto",
+            "gzMXX":"America/Mexico_City","gzS51":"Australia/Sydney"]
+    static func displayZone(_ id:String) -> TimeZone? {
+        zones[id].flatMap(TimeZone.init(identifier:))
+    }
+    static func chartMarket(_ id:String) -> Currency {
+        if id.hasPrefix("sh") || id.hasPrefix("sz") { return .cny }
+        if id.hasPrefix("hk") { return .hkd }
+        return .usd
+    }
     static let yahoo: [String:String] = [
         "gzN225":"^N225","gzGSPTSE":"^GSPTSE","gzMXX":"^MXX","ukUKX":"^FTSE","ftDAX30":"^GDAXI",
         "gzFCHI":"^FCHI","ftE3X":"E3X.FGI","ftFTSEMIB":"FTSEMIB.MI","gzIBEX":"^IBEX",
@@ -79,43 +93,61 @@ struct IndexDetail: View {
     let index: MarketIndex
     @State private var period="today"
     @State private var bars: [TrendBar]=[]
+    @State private var selected:TrendBar?
     @State private var loading=false
     private let periods=["today","five","day","week","month"]
+    private var range:FinancialRange {
+        switch period {
+        case "five": return .fiveDays
+        case "day": return .daily
+        case "week": return .weekly
+        case "month": return .monthly
+        default: return .day
+        }
+    }
+    private func caption(_ bar:TrendBar) -> String {
+        let zone=IndexSeries.displayZone(index.id) ?? ExchangeCalendar.calendar(IndexSeries.chartMarket(index.id)).timeZone
+        let stamp=FinancialDateLabels.shared.string(bar.date,zone:zone,pattern:range.candle ? "yyyy-MM-dd" : "MM-dd HH:mm")
+        if selected != nil && range.candle {
+            return "\(stamp)  开\(StockPriceFormat.number(bar.open))  高\(StockPriceFormat.number(bar.high))  低\(StockPriceFormat.number(bar.low))  收\(StockPriceFormat.number(bar.close))"
+        }
+        return stamp+"    "+StockPriceFormat.number(bar.close)
+    }
     var body: some View {
         ScrollView {
-        VStack(alignment:.leading,spacing:16) {
+        VStack(alignment:.leading,spacing:12) {
             HStack {
                 Text(index.name).font(.title2.bold())
                 Spacer()
                 CopyImageButton { IndexShareArtwork(index:index,bars:bars,period:period,dark:scheme == .dark) }
                 AndroidCloseButton { dismiss() }
             }
-            Text(index.value).font(.system(size:32,weight:.bold))
-            Text(index.change + "%").foregroundStyle((Double(index.change) ?? 0)>=0 ? Ink.up : Ink.down)
-            SegmentBar(options:periods,selection:$period,label:{["today":"全天","five":"5日","day":"日K","week":"周K","month":"月K"][$0] ?? $0})
+            HStack(alignment:.firstTextBaseline,spacing:10) {
+                Text(IndexPresentation.value(index.value)).font(.system(size:26,weight:.bold))
+                Text(IndexPresentation.change(index.change)).font(.system(size:16,weight:.semibold))
+                    .foregroundStyle((Double(index.change) ?? 0)>=0 ? Ink.up : Ink.down)
+            }
+            SegmentBar(options:periods,selection:$period,label:{["today":"全天","five":"5日","day":"日K","week":"周K","month":"月K"][$0] ?? $0},expanded:true)
             if bars.isEmpty {
                 ZStack {
                     RoundedRectangle(cornerRadius:14).fill(Ink.pill)
                     if loading { ProgressView() } else { Text("暂无该指数走势").foregroundStyle(Ink.muted) }
-                }.frame(height:230)
+                }.frame(height:135)
             } else {
-                Chart(bars) { b in
-                    if ["day","week","month"].contains(period) {
-                        RuleMark(x:.value("日期",b.date),yStart:.value("最低",b.low),yEnd:.value("最高",b.high))
-                            .foregroundStyle(b.close>=b.open ? Ink.up : Ink.down)
-                        BarMark(x:.value("日期",b.date),yStart:.value("开",min(b.open,b.close)),yEnd:.value("收",max(b.open,b.close)))
-                            .foregroundStyle(b.close>=b.open ? Ink.up : Ink.down)
-                    } else {
-                        LineMark(x:.value("时间",b.date),y:.value("指数",b.close)).foregroundStyle(Ink.up)
-                    }
-                }.chartYScale(domain:.automatic(includesZero:false)).frame(height:230)
+                if let bar=selected ?? bars.last {
+                    Text(caption(bar)).font(.system(size:10.5)).foregroundStyle(Ink.muted)
+                        .lineLimit(1).minimumScaleFactor(0.75)
+                }
+                FinancialChart(bars:bars,range:range,markets:[IndexSeries.chartMarket(index.id)],
+                    stock:true,indexZone:IndexSeries.displayZone(index.id),selected:$selected)
+                    .frame(height:135)
             }
             Text(IndexSeries.tencent(index.id) != nil ? "腾讯行情 · 可能延迟" : "Yahoo Finance · 可能延迟")
                 .font(.caption).foregroundStyle(Ink.muted)
         }.padding(22).frame(maxWidth:.infinity,alignment:.leading)
         }.frame(maxWidth:.infinity,maxHeight:.infinity)
         .task(id:period) {
-            loading=true; bars=[]
+            loading=true; bars=[]; selected=nil
             let result=await IndexSeries.fetch(index.id,period:period)
             if !Task.isCancelled { bars=result; loading=false }
         }

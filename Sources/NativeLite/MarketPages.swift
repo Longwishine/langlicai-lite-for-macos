@@ -93,7 +93,7 @@ struct MarketPage: View {
                     if !store.autoRefresh { break }
                 }
             }
-            .windowSheet(item:$selectedIndex,width:500,height:590) { IndexDetail(index:$0) }
+            .windowSheet(item:$selectedIndex,width:500,height:410) { IndexDetail(index:$0) }
             .windowSheet(isPresented:Binding(get:{weatherScope != nil},set:{if !$0 { weatherScope=nil }}),width:460,height:580) {
                 let local=weatherScope == "市场天气"
                 let items=local ? localWeather : globalWeather
