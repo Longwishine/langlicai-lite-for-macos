@@ -455,7 +455,11 @@ struct LiteRoot: View {
             return
         }
         lastNewsRetap = .distantPast
-        withAnimation(.spring(response:0.3,dampingFraction:0.82)) {
+        // The dock animates its retained layer independently. Animating the
+        // entire page insertion can composite every chart and row at once.
+        var transaction=Transaction(animation:nil)
+        transaction.disablesAnimations=true
+        withTransaction(transaction) {
             page=item
             if item == .data { dataSection="数据" }
         }

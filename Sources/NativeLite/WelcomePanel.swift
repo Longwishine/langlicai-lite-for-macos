@@ -21,6 +21,14 @@ struct WelcomePanel:View {
         let chart:Bool
     }
     private let releases:[(String,[Highlight])]=[
+        ("0.10.135",[
+            .init(title:"导航重复点按",detail:"恢复市场消息标签的重复点按操作。",chart:false)]),
+        ("0.10.134",[
+            .init(title:"底栏点击过渡",detail:"点击标签时光泽胶囊沿弹簧曲线移动，拖动时继续跟随指针。",chart:false)]),
+        ("0.10.133",[
+            .init(title:"底栏光泽层修正",detail:"调整系统材质与选中光泽的叠放，保留拖动和缩放时的轻量更新。",chart:false)]),
+        ("0.10.132",[
+            .init(title:"底栏玻璃动效",detail:"使用单层系统材质与独立光泽图层，优化拖动和窗口缩放时的底栏更新。",chart:false)]),
         ("0.10.131",[
             .init(title:"汇率缺失处理",detail:"估值、热力图和已实现收益仅校验所需币种汇率，缺失时保留未知状态。",chart:false)]),
         ("0.10.130",[

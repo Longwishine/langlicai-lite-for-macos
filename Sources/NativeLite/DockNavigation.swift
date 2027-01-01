@@ -1,5 +1,6 @@
 import SwiftUI
 import AppKit
+import QuartzCore
 
 enum DockNavigationLayout {
     static func slot(width:CGFloat,count:Int) -> CGFloat {
@@ -9,6 +10,278 @@ enum DockNavigationLayout {
         4+slot(width:width,count:count)*(CGFloat(index)+0.5)
     }
     static func lensWidth(slot:CGFloat) -> CGFloat { max(20,slot-8) }
+    static func clampedX(_ x:CGFloat,width:CGFloat,count:Int) -> CGFloat {
+        let s=slot(width:width,count:count)
+        return min(4+s*(CGFloat(max(1,count))-0.5),max(4+s*0.5,x))
+    }
+    static func index(at x:CGFloat,width:CGFloat,count:Int) -> Int {
+        min(max(0,count-1),max(0,Int((x-4)/slot(width:width,count:count))))
+    }
+}
+
+// One backdrop surface and a small retained Core Animation layer tree.
+// Pointer motion stays in AppKit, outside SwiftUI's view invalidation path.
+final class DockGlassView:NSView {
+    private final class Decoration:NSView {
+        override func hitTest(_ point:NSPoint) -> NSView? { nil }
+    }
+    private let material=NSVisualEffectView()
+    private let decoration=Decoration()
+    private let lens=CALayer()
+    private let sheen=CAGradientLayer()
+    private let rim=CAGradientLayer()
+    private let rimMask=CAShapeLayer()
+    private var selected=0
+    private var count=LitePage.allCases.count
+    private var dark=false
+    private var transparent=false
+    private var configured=false
+    private var reduced=false
+    private var resizing=false
+    private var trackingX:CGFloat?
+    private var lastSize=CGSize.zero
+    private var lensSize=CGSize.zero
+
+    override init(frame:NSRect) {
+        super.init(frame:frame)
+        wantsLayer=true
+        layer?.cornerRadius=29
+        layer?.masksToBounds=true
+        material.material = .hudWindow
+        material.blendingMode = .withinWindow
+        material.state = .active
+        material.wantsLayer=true
+        addSubview(material)
+        // AppKit owns the backing layers of subviews. A separate view keeps
+        // the decoration above the visual-effect surface during layer updates.
+        decoration.wantsLayer=true
+        addSubview(decoration)
+        decoration.layer?.addSublayer(lens)
+        lens.cornerRadius=25
+        lens.masksToBounds=false
+        lens.addSublayer(sheen)
+        sheen.cornerRadius=25
+        sheen.startPoint=CGPoint(x:0.12,y:1)
+        sheen.endPoint=CGPoint(x:0.82,y:0)
+        lens.addSublayer(rim)
+        rim.startPoint=CGPoint(x:0.15,y:1)
+        rim.endPoint=CGPoint(x:0.8,y:0)
+        rimMask.fillColor=NSColor.clear.cgColor
+        rimMask.strokeColor=NSColor.white.cgColor
+        rimMask.lineWidth=1
+        rim.mask=rimMask
+    }
+    required init?(coder:NSCoder) { fatalError() }
+    override func hitTest(_ point:NSPoint) -> NSView? { nil }
+
+    func configure(page:Int,dark:Bool,transparent:Bool,reduced:Bool,resizing:Bool) {
+        let changed=selected != page
+        let paletteChanged = !configured || self.dark != dark || self.transparent != transparent || self.resizing != resizing
+        selected=page
+        self.dark=dark
+        self.transparent=transparent
+        self.reduced=reduced
+        self.resizing=resizing
+        configured=true
+        if paletteChanged {
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            material.isHidden=transparent || resizing
+            decoration.layer?.backgroundColor=NSColor(white:dark ? 0.10 : 0.96,alpha:transparent || resizing ? 0.96 : 0.28).cgColor
+            let top=NSColor(white:1,alpha:dark ? 0.32 : 0.92)
+            let middle=NSColor(white:dark ? 0.28 : 0.88,alpha:dark ? 0.88 : 0.95)
+            let bottom=NSColor(white:dark ? 0.16 : 0.95,alpha:0.96)
+            sheen.colors=[top.cgColor,middle.cgColor,bottom.cgColor]
+            sheen.locations=[0,0.52,1]
+            rim.colors=[NSColor(white:1,alpha:dark ? 0.65 : 1).cgColor,
+                        NSColor(white:1,alpha:0.12).cgColor,
+                        NSColor(white:1,alpha:dark ? 0.22 : 0.76).cgColor]
+            rim.locations=[0,0.55,1]
+            lens.shadowColor=NSColor.black.cgColor
+            lens.shadowOpacity=dark ? 0.35 : 0.18
+            lens.shadowRadius=3
+            lens.shadowOffset=CGSize(width:0,height:-2)
+            CATransaction.commit()
+        }
+        if changed && trackingX == nil { place(x:targetX,pressed:false,velocity:0,animated:!reduced) }
+    }
+    private var targetX:CGFloat {
+        DockNavigationLayout.center(index:selected,width:bounds.width,count:count)
+    }
+    override func layout() {
+        super.layout()
+        guard bounds.size != lastSize else { return }
+        lastSize=bounds.size
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        material.frame=bounds
+        decoration.frame=bounds
+        CATransaction.commit()
+        if let x=trackingX {
+            trackingX=DockNavigationLayout.clampedX(x,width:bounds.width,count:count)
+            place(x:trackingX ?? targetX,pressed:true,velocity:0,animated:false)
+        } else {
+            place(x:targetX,pressed:false,velocity:0,animated:false)
+        }
+    }
+    private func place(x:CGFloat,pressed:Bool,velocity:CGFloat,animated:Bool) {
+        let slot=DockNavigationLayout.slot(width:bounds.width,count:count)
+        let width=DockNavigationLayout.lensWidth(slot:slot)
+        let speed=reduced ? 0 : min(1,abs(velocity)/920)
+        let size=CGSize(width:width,height:50)
+        let center=CGPoint(x:x,y:bounds.midY)
+        let deform=pressed && !reduced
+        let scale=CATransform3DMakeScale(deform ? 1.10+speed*0.10 : 1,
+                                        deform ? 1.08-speed*0.05 : 1,1)
+        // Presentation-layer reads are only needed when interrupting a spring.
+        // Drag events can arrive at high frequency without querying the renderer.
+        let presentation=animated && !reduced ? lens.presentation() : nil
+        let oldPosition=animated ? (presentation?.position ?? lens.position) : .zero
+        let oldTransform=animated ? (presentation?.transform ?? lens.transform) : CATransform3DIdentity
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        if lensSize != size {
+            lensSize=size
+            lens.bounds=CGRect(origin:.zero,size:size)
+            sheen.frame=lens.bounds
+            rim.frame=lens.bounds
+            rimMask.frame=lens.bounds
+            rimMask.path=CGPath(roundedRect:lens.bounds.insetBy(dx:0.5,dy:0.5),cornerWidth:24.5,cornerHeight:24.5,transform:nil)
+        }
+        lens.position=center
+        lens.transform=scale
+        CATransaction.commit()
+        if !animated || reduced {
+            lens.removeAnimation(forKey:"position")
+            lens.removeAnimation(forKey:"transform")
+            return
+        }
+        let move=CASpringAnimation(keyPath:"position")
+        move.fromValue=NSValue(point:oldPosition)
+        move.toValue=NSValue(point:center)
+        move.mass=1; move.stiffness=330; move.damping=26
+        move.duration=move.settlingDuration
+        lens.add(move,forKey:"position")
+        let squash=CASpringAnimation(keyPath:"transform")
+        squash.fromValue=NSValue(caTransform3D:oldTransform)
+        squash.toValue=NSValue(caTransform3D:scale)
+        squash.mass=1; squash.stiffness=360; squash.damping=23
+        squash.duration=squash.settlingDuration
+        lens.add(squash,forKey:"transform")
+    }
+    func track(x:CGFloat,velocity:CGFloat) {
+        let clamped=DockNavigationLayout.clampedX(x,width:bounds.width,count:count)
+        trackingX=clamped
+        place(x:clamped,pressed:true,velocity:velocity,animated:false)
+    }
+    func beginPress() {
+        place(x:targetX,pressed:true,velocity:0,animated:!reduced)
+    }
+    func finish(page:Int) {
+        trackingX=nil
+        selected=page
+        place(x:targetX,pressed:false,velocity:0,animated:!reduced)
+    }
+}
+
+private final class DockBridge:ObservableObject {
+    weak var glass:DockGlassView?
+}
+
+private struct DockGlassSurface:NSViewRepresentable {
+    let bridge:DockBridge
+    let page:Int
+    let dark:Bool
+    let transparent:Bool
+    let reduced:Bool
+    let resizing:Bool
+    func makeNSView(context:Context) -> DockGlassView {
+        let view=DockGlassView(frame:.zero)
+        bridge.glass=view
+        return view
+    }
+    func updateNSView(_ view:DockGlassView,context:Context) {
+        view.configure(page:page,dark:dark,transparent:transparent,reduced:reduced,resizing:resizing)
+    }
+}
+
+private struct DockPointerCapture:NSViewRepresentable {
+    let bridge:DockBridge
+    let selected:Int
+    let hover:(Int?)->Void
+    let select:(Int)->Void
+    func makeNSView(context:Context) -> Reader {
+        Reader(bridge:bridge,selected:selected,hover:hover,select:select)
+    }
+    func updateNSView(_ view:Reader,context:Context) {
+        view.selected=selected
+        view.hover=hover
+        view.select=select
+    }
+    final class Reader:NSView {
+        let bridge:DockBridge
+        var selected:Int
+        var hover:(Int?)->Void
+        var select:(Int)->Void
+        private var down:CGPoint?
+        private var last:CGPoint?
+        private var lastTime:TimeInterval=0
+        private var hovered:Int?
+        private var dragging=false
+        private let count=LitePage.allCases.count
+        init(bridge:DockBridge,selected:Int,hover:@escaping (Int?)->Void,select:@escaping (Int)->Void) {
+            self.bridge=bridge
+            self.selected=selected
+            self.hover=hover
+            self.select=select
+            super.init(frame:.zero)
+        }
+        required init?(coder:NSCoder) { fatalError() }
+        override var acceptsFirstResponder:Bool { true }
+        override func mouseDown(with event:NSEvent) {
+            let p=convert(event.locationInWindow,from:nil)
+            down=p; last=p; lastTime=event.timestamp
+            dragging=false
+            glass?.beginPress()
+        }
+        override func mouseDragged(with event:NSEvent) {
+            guard down != nil else { return }
+            let p=convert(event.locationInWindow,from:nil)
+            if let down, !dragging {
+                guard hypot(p.x-down.x,p.y-down.y) >= 5 else { return }
+                dragging=true
+            }
+            let dt=max(0.001,event.timestamp-lastTime)
+            let velocity=(p.x-(last?.x ?? p.x))/CGFloat(dt)
+            last=p; lastTime=event.timestamp
+            glass?.track(x:p.x,velocity:velocity)
+            let index=DockNavigationLayout.index(at:p.x,width:bounds.width,count:count)
+            if hovered != index {
+                hovered=index
+                hover(index)
+                NSHapticFeedbackManager.defaultPerformer.perform(.alignment,performanceTime:.now)
+            }
+        }
+        override func mouseUp(with event:NSEvent) {
+            guard down != nil else { return }
+            let p=convert(event.locationInWindow,from:nil)
+            let inside=p.y >= -30 && p.y <= bounds.height+30 && p.x >= -30 && p.x <= bounds.width+30
+            let index=inside ? DockNavigationLayout.index(at:p.x,width:bounds.width,count:count) : selected
+            glass?.finish(page:index)
+            down=nil; last=nil; hovered=nil; dragging=false
+            hover(nil)
+            if inside { select(index) }
+        }
+        private var glass:DockGlassView? { bridge.glass }
+        override func viewWillMove(toWindow newWindow:NSWindow?) {
+            if newWindow == nil && down != nil {
+                glass?.finish(page:selected)
+                down=nil
+                hover(nil)
+            }
+            super.viewWillMove(toWindow:newWindow)
+        }
+    }
 }
 
 private struct DockGlyph:View,Equatable {
@@ -21,89 +294,37 @@ struct DockNavigation:View {
     let page:LitePage
     let select:(LitePage)->Void
     @Environment(\.colorScheme) private var scheme
-    @State private var dragX:CGFloat?
-    @State private var hover:Int?
-    @State private var stretch:CGFloat=0
-    @State private var pressed=false
-    @State private var moved=false
-    @State private var release:Task<Void,Never>?
-    @State private var liveResizing=false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @State private var hover:Int?
+    @StateObject private var bridge=DockBridge()
+    @State private var liveResizing=false
     private let pages=LitePage.allCases
     var body:some View {
-        GeometryReader { geo in
-            let slot=DockNavigationLayout.slot(width:geo.size.width,count:pages.count)
-            let index=hover ?? page.rawValue
-            let center=dragX ?? DockNavigationLayout.center(index:page.rawValue,width:geo.size.width,count:pages.count)
-            let lensWidth=DockNavigationLayout.lensWidth(slot:slot)
-            ZStack(alignment:.topLeading) {
-                // A fixed glass tint avoids sampling the changing page backdrop
-                // for every live-resize frame.
-                Capsule().fill(LinearGradient(colors:[Ink.adaptive(0x303136,0xf7f8fa),
-                                                      Ink.adaptive(0x242529,0xe7eaf0)],
-                                               startPoint:.topLeading,endPoint:.bottomTrailing))
-                Capsule().fill(RadialGradient(colors:[.white.opacity(scheme == .dark ? 0.48 : 0.85),Ink.primaryTile,Ink.pill],
-                                              center:.topLeading,startRadius:1,endRadius:52))
-                    .overlay(Capsule().strokeBorder(.white.opacity(scheme == .dark ? 0.32 : 0.65),lineWidth:1))
-                    .shadow(color:.black.opacity(liveResizing ? 0 : 0.2),radius:liveResizing ? 0 : 4,y:2)
-                    .frame(width:lensWidth,height:50)
-                    .scaleEffect(x:1+(pressed ? 0.10 : 0)+stretch*0.13,
-                                 y:1+(pressed ? 0.12 : 0)-stretch*0.05)
-                    .animation(reduceMotion ? nil : .spring(response:0.25,dampingFraction:0.75),value:pressed)
-                    .position(x:center,y:29)
-                    .animation(reduceMotion || liveResizing ? nil : .interpolatingSpring(stiffness:340,damping:28),value:page)
-                HStack(spacing:0) {
-                    ForEach(pages,id:\.rawValue) { item in
-                        Button { select(item) } label: {
-                            DockGlyph(page:item,active:index==item.rawValue).equatable()
-                                .scaleEffect(index==item.rawValue ? (pressed ? 1.13 : 1.05) : 1)
-                                .offset(y:pressed && index==item.rawValue ? -1.2 : 0)
-                                .animation(reduceMotion ? nil : .spring(response:0.25,dampingFraction:0.78),value:pressed)
-                                .frame(maxWidth:.infinity,maxHeight:.infinity)
-                                .contentShape(Rectangle())
-                        }.buttonStyle(.plain).accessibilityLabel(item.title).help(item.title)
-                    }
-                }.padding(.horizontal,4)
-            }
-            .transaction { transaction in
-                if liveResizing { transaction.animation=nil; transaction.disablesAnimations=true }
-            }
-            .overlay(Capsule().strokeBorder(Ink.stroke,lineWidth:1).allowsHitTesting(false))
-            .contentShape(Capsule())
-            .simultaneousGesture(DragGesture(minimumDistance:0,coordinateSpace:.local)
-                .onChanged { value in
-                    if !pressed || release != nil {
-                        release?.cancel(); release=nil; pressed=true
-                    }
-                    if hypot(value.translation.width,value.translation.height)>=5 { moved=true }
-                    guard moved else { return }
-                    let x=min(4+slot*(CGFloat(pages.count)-0.5),max(4+slot*0.5,value.location.x))
-                    let next=min(pages.count-1,max(0,Int((x-4)/slot)))
-                    if hover != next {
-                        NSHapticFeedbackManager.defaultPerformer.perform(.alignment,performanceTime:.now)
-                        hover=next
-                    }
-                    dragX=x
-                    stretch=min(1,abs(value.velocity.width)/920)
+        ZStack {
+            DockGlassSurface(bridge:bridge,page:page.rawValue,dark:scheme == .dark,transparent:reduceTransparency,reduced:reduceMotion,resizing:liveResizing)
+                .allowsHitTesting(false)
+            HStack(spacing:0) {
+                ForEach(pages,id:\.rawValue) { item in
+                    Button { select(item) } label: {
+                        DockGlyph(page:item,active:(hover ?? page.rawValue)==item.rawValue).equatable()
+                            .scaleEffect(hover==item.rawValue && !reduceMotion ? 1.10 : 1)
+                            .frame(maxWidth:.infinity,maxHeight:.infinity)
+                            .contentShape(Rectangle())
+                    }.buttonStyle(.plain).accessibilityLabel(item.title).help(item.title)
                 }
-                .onEnded { value in
-                    let target=hover
-                    let inside=value.location.y >= -30 && value.location.y <= 92
-                    withAnimation(reduceMotion ? nil : .spring(response:0.30,dampingFraction:0.78)) {
-                        dragX=nil; hover=nil; stretch=0; moved=false
-                        if inside, let target, pages.indices.contains(target) { select(pages[target]) }
-                    }
-                    release?.cancel()
-                    release=Task { @MainActor in
-                        try? await Task.sleep(for:.milliseconds(140))
-                        guard !Task.isCancelled else { return }
-                        pressed=false; release=nil
-                    }
-                })
+            }.padding(.horizontal,4)
+            DockPointerCapture(bridge:bridge,selected:page.rawValue,hover:{ value in
+                if hover != value { hover=value }
+            },select:{ index in
+                // Retaps are delivered as well, so the news tab can handle
+                // its double-tap reset through the same navigation action.
+                if pages.indices.contains(index) { select(pages[index]) }
+            }).accessibilityHidden(true)
         }
         .frame(height:58)
         .background { LiveResizeObserver { liveResizing=$0 }.allowsHitTesting(false) }
         .shadow(color:.black.opacity(liveResizing ? 0 : 0.22),radius:liveResizing ? 0 : 12,y:5)
-        .onDisappear { release?.cancel(); release=nil; pressed=false; moved=false }
+        .onDisappear { hover=nil }
     }
 }

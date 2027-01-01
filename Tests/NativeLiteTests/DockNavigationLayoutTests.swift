@@ -1,4 +1,5 @@
 import XCTest
+import AppKit
 @testable import NativeLite
 
 final class DockNavigationLayoutTests:XCTestCase {
@@ -17,5 +18,41 @@ final class DockNavigationLayoutTests:XCTestCase {
     func testSmallWidthsRemainFinite() {
         XCTAssertEqual(DockNavigationLayout.slot(width:0,count:0),1)
         XCTAssertEqual(DockNavigationLayout.lensWidth(slot:1),20)
+    }
+    func testPointerClampsAndSelectsEveryTab() {
+        let count=LitePage.allCases.count
+        for width:CGFloat in [320,341,720,1100] {
+            XCTAssertEqual(DockNavigationLayout.index(at:-100,width:width,count:count),0)
+            XCTAssertEqual(DockNavigationLayout.index(at:width+100,width:width,count:count),count-1)
+            for index in 0..<count {
+                let center=DockNavigationLayout.center(index:index,width:width,count:count)
+                XCTAssertEqual(DockNavigationLayout.index(at:center,width:width,count:count),index)
+            }
+            XCTAssertEqual(DockNavigationLayout.clampedX(-100,width:width,count:count),
+                           DockNavigationLayout.center(index:0,width:width,count:count))
+        }
+    }
+    func testRetainedGlassTrackingAndResize() async {
+        await MainActor.run {
+            let glass=DockGlassView(frame:NSRect(x:0,y:0,width:341,height:58))
+            glass.configure(page:0,dark:true,transparent:false,reduced:true,resizing:false)
+            glass.layout()
+            XCTAssertEqual(glass.subviews.filter { $0 is NSVisualEffectView }.count,1)
+            let material=glass.subviews.compactMap { $0 as? NSVisualEffectView }.first
+            glass.configure(page:0,dark:true,transparent:false,reduced:true,resizing:true)
+            XCTAssertEqual(material?.isHidden,true)
+            glass.setFrameSize(NSSize(width:720,height:58))
+            glass.layout()
+            glass.configure(page:0,dark:false,transparent:false,reduced:true,resizing:false)
+            XCTAssertEqual(material?.isHidden,false)
+            let start=ProcessInfo.processInfo.systemUptime
+            for i in 0..<10_000 {
+                glass.track(x:CGFloat(i % 720),velocity:400)
+            }
+            let elapsed=ProcessInfo.processInfo.systemUptime-start
+            glass.finish(page:3)
+            print("Dock retained layer tracking: 10000 updates in \(elapsed) seconds")
+            XCTAssertTrue(elapsed.isFinite)
+        }
     }
 }
