@@ -1,6 +1,14 @@
 import Foundation
 import CoreText
 
+/// Keep continuously varying sizes within a subpixel raster grid.
+enum HeatmapTextRaster {
+    static func size(_ size:CGFloat) -> CGFloat {
+        guard size.isFinite, size>0, size<=CGFloat.greatestFiniteMagnitude/16 else { return 0 }
+        return max(1.0/16,(size*16).rounded()/16)
+    }
+}
+
 /// Android HeatmapTileLayout.Spec, in screen-space units after tile insetting.
 /// Header labels are handled separately by the caller.
 struct HeatmapTileLabelSpec:Equatable {
@@ -59,8 +67,9 @@ struct HeatmapTileLabelSpec:Equatable {
 struct HeatmapTileTextMetrics {
     func measure(_ text:String,size:Float) -> Float {
         guard size>0, size.isFinite, !text.isEmpty else { return 0 }
-        return HeatmapTileTextMeasurementCache.shared.value(text:text,size:size) {
-            measureUncached(text,size:size)
+        let raster=Float(HeatmapTextRaster.size(CGFloat(size)))
+        return HeatmapTileTextMeasurementCache.shared.value(text:text,size:raster) {
+            measureUncached(text,size:raster)
         }
     }
 

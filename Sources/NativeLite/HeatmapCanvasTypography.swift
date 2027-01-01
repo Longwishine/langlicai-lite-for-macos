@@ -46,9 +46,10 @@ enum HeatmapCanvasTypography {
         }
     }
     private static let fontCache:NSCache<NSNumber,Fonts> = {
-        let cache=NSCache<NSNumber,Fonts>(); cache.countLimit=256; return cache
+        let cache=NSCache<NSNumber,Fonts>(); cache.countLimit=512; return cache
     }()
     private static func fonts(_ size:CGFloat) -> Fonts {
+        let size=HeatmapTextRaster.size(size)
         let key=NSNumber(value:Double(size).bitPattern)
         if let value=fontCache.object(forKey:key) { return value }
         let value=Fonts(size:size)
@@ -102,6 +103,7 @@ enum HeatmapCanvasTypography {
         return cache
     }()
     private static func line(_ text:String,size:CGFloat) -> Line {
+        let size=HeatmapTextRaster.size(size)
         let key="\(Double(size).bitPattern)|\(text)" as NSString
         if let line=lines.object(forKey:key) { return line }
         let line=Line(text,size:size)
@@ -109,11 +111,11 @@ enum HeatmapCanvasTypography {
         return line
     }
     static func measure(_ text:String,size:CGFloat) -> CGFloat {
-        guard !text.isEmpty, size>0 else { return 0 }
+        guard !text.isEmpty, size.isFinite, size>0 else { return 0 }
         return line(text,size:size).width
     }
     static func draw(_ text:String,size:CGFloat,centerX:CGFloat,baseline:CGFloat,in context:inout GraphicsContext) {
-        guard !text.isEmpty, size>0 else { return }
+        guard !text.isEmpty, size.isFinite, size>0 else { return }
         let line=line(text,size:size)
         context.withCGContext { cg in
             cg.saveGState()

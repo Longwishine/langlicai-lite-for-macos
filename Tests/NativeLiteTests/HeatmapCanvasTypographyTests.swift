@@ -3,6 +3,18 @@ import CoreText
 @testable import NativeLite
 
 final class HeatmapCanvasTypographyTests:XCTestCase {
+    func testSubpixelSizesReuseTheSameFontAndMeasurement() {
+        XCTAssertEqual(HeatmapTextRaster.size(12.001),12)
+        XCTAssertEqual(HeatmapTextRaster.size(12.02),12)
+        XCTAssertEqual(HeatmapTextRaster.size(12.04),12.0625)
+        XCTAssertEqual(HeatmapTextRaster.size(.nan),0)
+        let metrics=HeatmapTileTextMetrics()
+        XCTAssertEqual(metrics.measure("英伟达",size:12.001),metrics.measure("英伟达",size:12.02))
+        XCTAssertEqual(HeatmapCanvasTypography.measure("NVDA",size:12.001),
+                       HeatmapCanvasTypography.measure("NVDA",size:12.02))
+        let sizes=(0..<1000).map {HeatmapTextRaster.size(8+CGFloat($0)*0.001)}
+        XCTAssertLessThanOrEqual(Set(sizes).count,17)
+    }
     func testAndroidFontAndWeightAreAvailable() {
         let font=HeatmapCanvasTypography.latinFont(15)
         let name=CTFontCopyPostScriptName(font) as String
