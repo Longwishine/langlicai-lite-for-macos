@@ -1,7 +1,20 @@
 import XCTest
+import AppKit
 @testable import NativeLite
 
 final class MarketLayoutTests:XCTestCase {
+    func testTradingPulseUsesRetainedAnimationAndStops() async {
+        await MainActor.run {
+            let dot=IndexPulseDot(frame:NSRect(x:0,y:0,width:4.3,height:4.3))
+            dot.setPulsing(true)
+            XCTAssertNotNil(dot.layer?.animation(forKey:"tradingPulse"))
+            dot.setPulsing(true)
+            XCTAssertEqual(dot.layer?.animationKeys()?.count,1)
+            dot.setPulsing(false)
+            XCTAssertNil(dot.layer?.animation(forKey:"tradingPulse"))
+            XCTAssertEqual(dot.layer?.opacity,0.9)
+        }
+    }
     func testWorldMapUsesAvailableDesktopWidth() {
         XCTAssertEqual(MarketMapLayout.height(wide:false),150*0.9375)
         XCTAssertEqual(MarketMapLayout.height(wide:true),210*0.9375)

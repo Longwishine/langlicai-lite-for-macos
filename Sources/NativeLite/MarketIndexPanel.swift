@@ -1,4 +1,6 @@
 import SwiftUI
+import AppKit
+import QuartzCore
 
 enum IndexPresentation {
     static let priority=["s_usINX","s_usIXIC","s_usDJI","gzN225","sh000001","sh000300","hkHSI","hkHSTECH","sz399001","sh000688","sh000905","sz399006","ukUKX","ftDAX30","gzFCHI","gzTWII","gzENSEX","gzKS11","gzS51","ftE3X","gzGSPTSE","gzFTSTI","ftFTSEMIB","gzAEX","gzIBEX","gzMXX","ftFBMKLCI","gzPSI20"]
@@ -51,16 +53,63 @@ enum IndexPresentation {
     }
 }
 
+final class IndexPulseDot:NSView {
+    private var pulsing=false
+    override init(frame:NSRect) {
+        super.init(frame:frame)
+        wantsLayer=true
+        layer?.backgroundColor=NSColor.white.cgColor
+        layer?.cornerRadius=2.15
+    }
+    required init?(coder:NSCoder) { fatalError() }
+    func setPulsing(_ enabled:Bool) {
+        guard pulsing != enabled else { return }
+        pulsing=enabled
+        guard let layer else { return }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        layer.opacity=0.9
+        CATransaction.commit()
+        if enabled {
+            let pulse=CABasicAnimation(keyPath:"opacity")
+            pulse.fromValue=0.43; pulse.toValue=0.89
+            pulse.duration=0.9; pulse.autoreverses=true; pulse.repeatCount = .infinity
+            pulse.timingFunction=CAMediaTimingFunction(name:.easeInEaseOut)
+            layer.add(pulse,forKey:"tradingPulse")
+        } else {
+            layer.removeAnimation(forKey:"tradingPulse")
+        }
+    }
+}
+
+private struct IndexPulseSurface:NSViewRepresentable {
+    let pulsing:Bool
+    func makeNSView(context:Context) -> IndexPulseDot {
+        let dot=IndexPulseDot(frame:.zero)
+        dot.setPulsing(pulsing)
+        return dot
+    }
+    func updateNSView(_ view:IndexPulseDot,context:Context) { view.setPulsing(pulsing) }
+    static func dismantleNSView(_ view:IndexPulseDot,coordinator:()) { view.setPulsing(false) }
+}
+
 private struct IndexTradingPulse:View {
     let expires:Date
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.scenePhase) private var scenePhase
+    @State private var fresh=true
     var body:some View {
-        TimelineView(.periodic(from:.now,by:0.1)) { timeline in
-            let time=timeline.date.timeIntervalSince1970
-            let alpha=reduceMotion ? 0.9 : 0.43 + (1-cos(time*2 * .pi/1.8))*0.23
-            Circle().fill(Color.white.opacity(time<=expires.timeIntervalSince1970 ? alpha : 0))
-                .frame(width:4.3,height:4.3).frame(width:8,height:8)
-        }.accessibilityHidden(true)
+        let valid=fresh && expires > .now
+        IndexPulseSurface(pulsing:valid && !reduceMotion && scenePhase == .active)
+            .frame(width:4.3,height:4.3).opacity(valid ? 1 : 0).frame(width:8,height:8)
+            .task(id:expires) {
+                let remaining=expires.timeIntervalSinceNow
+                fresh=remaining>0
+                guard remaining>0 else { return }
+                do { try await Task.sleep(for:.seconds(remaining)) } catch { return }
+                if !Task.isCancelled { fresh=false }
+            }
+            .accessibilityHidden(true)
     }
 }
 
