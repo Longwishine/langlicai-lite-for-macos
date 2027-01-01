@@ -29,7 +29,9 @@ struct TrendArtwork:View {
     private var hasBaseline:Bool { baseline.map {$0.isFinite && $0>0} ?? false }
     private var last:Double { plot.bars.last?.close ?? 0 }
     private var relative:Double { first != 0 ? (last-first)/abs(first)*100 : 0 }
-    private var tint:Color { relative>0 ? shareGain : relative<0 ? shareLoss : fg }
+    private var tint:Color { relative>0 ? shareGain : relative<0 ? shareLoss : neutral }
+    private var neutral:Color { dark ? Color(red:180/255,green:184/255,blue:192/255) : Color(red:92/255,green:98/255,blue:110/255) }
+    private var faint:Color { dark ? Color(red:72/255,green:76/255,blue:84/255) : Color(red:130/255,green:138/255,blue:150/255) }
     private var fg:Color { dark ? Color(red:0.965,green:0.969,blue:0.976) : Color(red:0.08,green:0.09,blue:0.11) }
     private var muted:Color { dark ? Color(red:0.54,green:0.56,blue:0.60) : Color(red:0.39,green:0.42,blue:0.48) }
     private var shareGain:Color { dark ? Color(red:78/255,green:212/255,blue:138/255) : Color(red:17/255,green:138/255,blue:80/255) }
@@ -104,8 +106,12 @@ struct TrendArtwork:View {
                     period == .minutes5 ? "HH:mm:ss" : period == .fiveDays ? "MM/dd" : "HH:mm"
                 let a=period.candle ? plot.label(firstBar.date,pattern:pattern) : stamp(firstBar.date,pattern)
                 let b=period.candle ? plot.label(lastBar.date,pattern:pattern) : stamp(lastBar.date,pattern)
-                row(Text(a+(a==b ? "" : "                 "+b)).font(.system(size:11)).foregroundStyle(muted),
-                    y:837,height:20)
+                Text(a).font(.system(size:11)).foregroundStyle(faint)
+                    .frame(width:100,height:20,alignment:.leading).position(x:86,y:837)
+                if a != b {
+                    Text(b).font(.system(size:11)).foregroundStyle(faint)
+                        .frame(width:100,height:20,alignment:.leading).position(x:186,y:837)
+                }
             }
             Rectangle().fill(fg.opacity(0.18)).frame(width:468,height:0.75).position(x:270,y:866)
             HStack(spacing:5) {
@@ -191,8 +197,9 @@ struct TrendArtworkPlot:View {
             let down=dark ? Color(red:244/255,green:102/255,blue:98/255) : Color(red:206/255,green:58/255,blue:53/255)
             if candles {
                 let width=min(9,max(2.5,size.width/CGFloat(max(1,plot.slots.count))*0.58))
+                let neutral=dark ? Color(red:180/255,green:184/255,blue:192/255) : Color(red:92/255,green:98/255,blue:110/255)
                 for (i,b) in plot.bars.enumerated() {
-                    let color=b.close > b.open ? up : b.close < b.open ? down : Color.gray
+                    let color=b.close > b.open ? up : b.close < b.open ? down : neutral
                     var wick=Path();wick.move(to:CGPoint(x:x(i),y:y(b.high)));wick.addLine(to:CGPoint(x:x(i),y:y(b.low)))
                     context.stroke(wick,with:.color(color),lineWidth:1.2)
                     let top=min(y(b.open),y(b.close)), bottom=max(y(b.open),y(b.close))
@@ -200,8 +207,12 @@ struct TrendArtworkPlot:View {
                     context.fill(Path(roundedRect:body,cornerRadius:1.5),with:.color(color))
                 }
             } else {
-                var path=Path(), firstX:CGFloat=0, lastX:CGFloat=0
+                var path=Path(), firstX:CGFloat=0, lastX:CGFloat=0, lastPoint=CGPoint.zero, count=0
                 func finish() {
+                    if count==1 {
+                        context.fill(Path(ellipseIn:CGRect(x:lastPoint.x-2.25,y:lastPoint.y-2.25,width:4.5,height:4.5)),with:.color(tint))
+                        return
+                    }
                     var fill=path
                     fill.addLine(to:CGPoint(x:lastX,y:size.height));fill.addLine(to:CGPoint(x:firstX,y:size.height));fill.closeSubpath()
                     context.fill(fill,with:.linearGradient(Gradient(colors:[tint.opacity(dark ? 0.28 : 0.18),tint.opacity(0)]),
@@ -212,9 +223,9 @@ struct TrendArtworkPlot:View {
                     let p=CGPoint(x:x(i),y:y(b.close))
                     if plot.startsSegment(i) {
                         if i>0 { finish() }
-                        path=Path();path.move(to:p);firstX=p.x
-                    } else { path.addLine(to:p) }
-                    lastX=p.x
+                        path=Path();path.move(to:p);firstX=p.x;count=1
+                    } else { path.addLine(to:p);count+=1 }
+                    lastX=p.x;lastPoint=p
                 }
                 finish()
                 if let b=plot.bars.last {

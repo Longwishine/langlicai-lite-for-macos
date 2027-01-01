@@ -52,6 +52,22 @@ final class TrendArtworkTests:XCTestCase {
         XCTAssertEqual(image.width,1080)
         XCTAssertEqual(image.height,1920)
     }
+    @MainActor func testIsolatedObservationIsVisibleInShareChart() throws {
+        let calendar=ExchangeCalendar.calendar(.usd)
+        let start=try XCTUnwrap(calendar.date(from:DateComponents(year:2026,month:6,day:1,hour:10)))
+        let bars=[0,1,30,60,61].map { minute -> TrendBar in
+            TrendBar(date:start.addingTimeInterval(Double(minute)*60),open:100,high:100,low:100,close:100)
+        }
+        let plot=FinancialPlot(bars:bars,range:.day,markets:[.usd])
+        XCTAssertTrue(plot.startsSegment(2))
+        let renderer=ImageRenderer(content:TrendArtworkPlot(plot:plot,candles:false,tint:.green,showAmounts:true)
+            .frame(width:390,height:100).background(Color.black))
+        renderer.scale=1
+        let bitmap=NSBitmapImageRep(cgImage:try XCTUnwrap(renderer.cgImage))
+        let x=Int(plot.fraction(2)*390)
+        let color=try XCTUnwrap(bitmap.colorAt(x:x,y:50)?.usingColorSpace(.deviceRGB))
+        XCTAssertGreaterThan(color.greenComponent,color.redComponent+0.2)
+    }
     @MainActor func testAllTrendArtworkExports() throws {
         let now=Date(timeIntervalSince1970:1_798_668_000)
         for range in ["5分钟","1小时","全天","5日","日K","周K","月K"] {

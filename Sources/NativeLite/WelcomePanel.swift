@@ -21,6 +21,8 @@ struct WelcomePanel:View {
         let chart:Bool
     }
     private let releases:[(String,[Highlight])]=[
+        ("0.10.113",[
+            .init(title:"分时与分享图细节",detail:"保留分时孤立数据点，校准分享图日期标签和持平颜色。",chart:true)]),
         ("0.10.112",[
             .init(title:"组合图价格轴",detail:"按价格标签实际宽度分配图表空间，窄窗口自动压缩长金额。",chart:true)]),
         ("0.10.111",[

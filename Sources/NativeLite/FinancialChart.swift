@@ -323,8 +323,13 @@ private struct FinancialStaticLayer:View, Equatable {
             }
         } else {
             let color=tone((plot.bars.last?.close ?? 0)-(sessionBaseline ?? plot.bars.first?.open ?? 0))
-            var segment=Path(), firstX:CGFloat=0, lastX:CGFloat=0
+            var segment=Path(), firstX:CGFloat=0, lastX:CGFloat=0, lastPoint=CGPoint.zero, count=0
             func finish() {
+                if count==1 {
+                    let radius:CGFloat=stock ? 1.9 : 1.9*TokenMotion.displayScale
+                    context.fill(Path(ellipseIn:CGRect(x:lastPoint.x-radius,y:lastPoint.y-radius,width:radius*2,height:radius*2)),with:.color(color))
+                    return
+                }
                 var fill=segment
                 fill.addLine(to:CGPoint(x:lastX,y:r.maxY))
                 fill.addLine(to:CGPoint(x:firstX,y:r.maxY)); fill.closeSubpath()
@@ -336,9 +341,9 @@ private struct FinancialStaticLayer:View, Equatable {
                 let p=CGPoint(x:x(i),y:y(b.close))
                 if plot.startsSegment(i) {
                     if i>0 { finish() }
-                    segment=Path(); segment.move(to:p); firstX=p.x
-                } else { segment.addLine(to:p) }
-                lastX=p.x
+                    segment=Path(); segment.move(to:p); firstX=p.x;count=1
+                } else { segment.addLine(to:p);count+=1 }
+                lastX=p.x;lastPoint=p
             }
             finish()
             if let b=plot.bars.last {
