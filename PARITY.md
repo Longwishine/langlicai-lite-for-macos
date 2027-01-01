@@ -44,3 +44,5 @@ OneDrive 离线集成测试使用隔离的 Graph 传输，验证分页、外部�
 ## 持仓天气跨端验证
 
 运行 `bash scripts/test-weather-parity.sh /path/to/android-repository` 可使用 Android 的 WeatherScoring.java 计算 512 组确定性样本，并与 Swift 的温度、天气、涨跌数量、加权平均、最弱样本、分化及最大仓位比较。包含空样本、无效权重和非有限数。此验证覆盖计算口径，视觉仍需同尺寸对照。
+
+0.10.131 复核时再次运行 Android 组合加权 K 线、分时投影和时段收益对照脚本，均通过。汇率缺失与单币种有效汇率的 Swift 回归测试通过。
