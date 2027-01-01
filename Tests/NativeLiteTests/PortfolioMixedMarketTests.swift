@@ -2,6 +2,18 @@ import XCTest
 @testable import NativeLite
 
 final class PortfolioMixedMarketTests:XCTestCase {
+    func testLiveTailRequiresCompleteCoverageAndNeverMovesBackwards() {
+        let t=Date(timeIntervalSince1970:1_780_000_000)
+        var bar=TrendBar(date:t,open:100,high:100,low:100,close:100)
+        let sample=AssetSample(date:t.addingTimeInterval(5),usd:110,origin:"regularLive")
+        let appended=PortfolioMinuteWindows.appendingLive([bar],sample:sample,positions:2)
+        XCTAssertEqual(appended.count,2)
+        XCTAssertEqual(appended.last?.close,110)
+        XCTAssertEqual(PortfolioMinuteWindows.appendingLive(appended,sample:AssetSample(date:t,usd:90),positions:2),appended)
+        bar.valuationInputs=[TrendValuationInput(positionIndex:0,currency:.usd,observedAt:t,source:nil,carried:false)]
+        XCTAssertEqual(PortfolioMinuteWindows.appendingLive([bar],sample:sample,positions:2),[bar])
+        XCTAssertEqual(PortfolioMinuteWindows.appendingLive([],sample:sample,positions:2),[])
+    }
     func testDayChangeUsesSessionProfitAndFallsBackToPreviousClose() throws {
         var live=Valuation()
         live.day=12; live.opening=200

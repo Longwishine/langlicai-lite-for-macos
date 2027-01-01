@@ -402,11 +402,11 @@ struct PortfolioTrend: View {
     private var plotBars:[TrendBar] {
         guard !store.preview, !["日K","周K","月K"].contains(range) else { return bars }
         let currencies=store.state.holdings.map(\.currency)
-        guard let latest=store.liveTrendSamples.last(where:{$0.origin=="regularLive"}) else { return bars }
-        let end=max(latest.date,bars.last?.date ?? latest.date)
         let period=["5分钟":"5m","1小时":"1h","全天":"1d","5日":"5d"][range] ?? "1d"
         let lookback:TimeInterval=period=="5m" ? 300 : period=="1h" ? 3600 : 21*86400
         let bucket:TimeInterval=period=="5m" ? 5 : 60
+        let latest=store.liveTrendSamples.last(where:{$0.origin=="regularLive"})
+        let end=max(latest?.date ?? .distantPast,bars.last?.date ?? .distantPast)
         let samples=LiveTrendSampling.visibleSamples(store.liveTrendSamples,since:end.addingTimeInterval(-lookback),bucket:bucket)
         let local=samples.filter { sample in
             currencies.contains { LiveTrendSampling.regular(sample.date,$0) }
@@ -414,7 +414,12 @@ struct PortfolioTrend: View {
             let value=NSDecimalNumber(decimal:sample.usd).doubleValue
             return TrendBar(date:sample.date,open:value,high:value,low:value,close:value,source:"本地采样")
         }
-        return PortfolioMinuteWindows.merge(history:bars,local:local,period:period,currencies:currencies)
+        let merged=PortfolioMinuteWindows.merge(history:bars,local:local,period:period,currencies:currencies)
+        if range=="全天", regularSpotFullDay,
+           let sample=LiveTrendSampling.sample(state:store.state,quotes:store.data.quotes,fx:store.data.fx,now:Date()) {
+            return PortfolioMinuteWindows.appendingLive(merged,sample:sample,positions:currencies.count)
+        }
+        return merged
     }
     private var conversionRate:Double {
         store.currency == .usd ? 1 : NSDecimalNumber(decimal:store.currency == .cny ? store.data.fx?.cny ?? 0 : store.data.fx?.hkd ?? 0).doubleValue

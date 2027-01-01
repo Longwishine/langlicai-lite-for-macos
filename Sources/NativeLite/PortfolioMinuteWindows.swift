@@ -14,6 +14,18 @@ enum PortfolioTrendDayChange {
 /// Window policy for portfolio valuations. A point represents a complete valuation
 /// at an observed time. Closed-market inputs retain their earlier observation time.
 enum PortfolioMinuteWindows {
+    /// Append a complete live valuation without replacing a newer observation
+    /// or joining it to a history segment with different constituent coverage.
+    static func appendingLive(_ history:[TrendBar],sample:AssetSample,positions:Int) -> [TrendBar] {
+        guard let last=history.last, positions>0,
+              PortfolioCoverage.indices(last,expected:positions)==Set(0..<positions),
+              sample.date>=last.date else { return history }
+        let value=NSDecimalNumber(decimal:sample.usd).doubleValue
+        guard value.isFinite, value>0 else { return history }
+        let point=TrendBar(date:sample.date,open:value,high:value,low:value,close:value,source:"本地采样")
+        if sample.date==last.date { return Array(history.dropLast())+[point] }
+        return history+[point]
+    }
     /// Calendar windows use the primary market's time zone. Short windows
     /// end at the latest observed valuation.
     static func window(_ bars:[TrendBar],period:String,currencies:[Currency]) -> [TrendBar] {

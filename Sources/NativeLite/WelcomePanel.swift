@@ -21,6 +21,8 @@ struct WelcomePanel:View {
         let chart:Bool
     }
     private let releases:[(String,[Highlight])]=[
+        ("0.10.128",[
+            .init(title:"组合全天实时尾点",detail:"有效盘中报价更新组合曲线尾点，保留历史覆盖范围。",chart:true)]),
         ("0.10.127",[
             .init(title:"组合全天变化口径",detail:"盘中变化使用计入交易和资金流的收益计算，其他时段保留昨收参考。",chart:true)]),
         ("0.10.126",[
