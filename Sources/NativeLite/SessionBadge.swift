@@ -2,6 +2,20 @@ import SwiftUI
 
 enum SessionBadgeKind:String {
     case pre="盘前", post="盘后", night="夜盘", weekend="周末", closed="休市", regular="盘中"
+    /// Market clock used by the heatmap's smart-session control.
+    static func marketClock(now:Date) -> Self {
+        if ExchangeCalendar.weekendWindow(now) != nil {
+            let day=ExchangeCalendar.calendar(.usd).component(.weekday,from:now)
+            return day==1 || day==7 ? .weekend : .closed
+        }
+        switch ExchangeCalendar.phase(now) {
+        case .pre: return .pre
+        case .post: return .post
+        case .night: return .night
+        case .regular: return .regular
+        case .closed: return .closed
+        }
+    }
     static func overview(entries:[Entry],advanced:Bool,now:Date) -> Self? {
         guard advanced else { return nil }
         if WeekendMarket.windowStart(entries:entries,now:now) != nil {

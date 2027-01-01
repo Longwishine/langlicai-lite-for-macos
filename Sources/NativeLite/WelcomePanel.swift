@@ -21,6 +21,8 @@ struct WelcomePanel:View {
         let chart:Bool
     }
     private let releases:[(String,[Highlight])]=[
+        ("0.10.140",[
+            .init(title:"热力图宽屏筛选",detail:"范围、周期和报价时段按比例铺满筛选栏，智能时段显示当前市场图标。",chart:false)]),
         ("0.10.139",[
             .init(title:"热力图灰色占位",detail:"切换时段时保留矩形布局，未获取的行情以灰色显示。",chart:false)]),
         ("0.10.138",[

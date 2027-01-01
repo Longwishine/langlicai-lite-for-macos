@@ -184,6 +184,15 @@ enum HeatmapPalette {
                      blue:Double(min(255,(hex&255)+6))/255)
     }
 }
+
+/// Android's filter row distributes its remaining width among three controls.
+enum HeatmapToolbarLayout {
+    static func segmentWidth(_ width:CGFloat,index:Int) -> CGFloat {
+        let weights:[CGFloat]=[1.25,0.95,1.2]
+        guard weights.indices.contains(index) else { return 0 }
+        return max(0,width-1)*weights[index]/3.4
+    }
+}
 enum HeatmapQuoteMerge {
     static func regular(_ incoming:[String:Quote], into existing:[String:Quote], smart:Bool) -> [String:Quote] {
         var merged=existing
@@ -500,20 +509,7 @@ struct HeatmapPage: View {
     }
     private func shareSessionLabel(now:Date) -> String {
         guard supportsSmart && smart else { return "盘中" }
-        let session:String
-        if ExchangeCalendar.weekendWindow(now) != nil {
-            let day=ExchangeCalendar.calendar(.usd).component(.weekday,from:now)
-            session=(day==1 || day==7) ? "周末" : "休市"
-        } else {
-            switch ExchangeCalendar.phase(now) {
-            case .pre: session="盘前"
-            case .post: session="盘后"
-            case .night: session="夜盘"
-            case .regular: session="盘中"
-            case .closed: session="休市"
-            }
-        }
-        return "智能时段 · 当前生效："+session
+        return "智能时段 · 当前生效："+SessionBadgeKind.marketClock(now:now).rawValue
     }
     private func prepareDisplayMode() {
         guard book.beginDisplayMode(displayModeKey,smart:supportsSmart && smart,preview:store.preview) else { return }
@@ -627,20 +623,19 @@ struct HeatmapPage: View {
         VStack(alignment:.leading,spacing:8) {
             HStack(spacing:5) {
               GeometryReader { geo in
-                let width=max(0,geo.size.width-1)
                 HStack(spacing:0) {
                     Button {
                         periodMenu=false
                         let next=((scopes.firstIndex(of:scope) ?? 0)+1)%scopes.count
                         scope=scopes[next]; route=[]
                     } label:{
-                        filterText(scope,icon:"arrow.clockwise").frame(width:width*1.25/3.4,height:41)
+                        filterText(scope,icon:"arrow.clockwise").frame(width:HeatmapToolbarLayout.segmentWidth(geo.size.width,index:0),height:41)
                             .contentShape(Rectangle())
                     }.help("显示范围，点击轮换").accessibilityLabel("显示范围 · " + scope)
                     Rectangle().fill(Ink.stroke).frame(width:0.5,height:18)
                     Button { periodMenu.toggle() } label:{
                         filterText(period=="年初至今" ? "今年" : period,icon:"chevron.down")
-                            .frame(width:width*0.95/3.4,height:41).contentShape(Rectangle())
+                            .frame(width:HeatmapToolbarLayout.segmentWidth(geo.size.width,index:1),height:41).contentShape(Rectangle())
                     }.help("涨跌幅周期").accessibilityLabel("涨跌幅周期 · " + period)
                     Rectangle().fill(Ink.stroke).frame(width:0.5,height:18)
                     Button {
@@ -649,13 +644,18 @@ struct HeatmapPage: View {
                             if smart && !smartExplained { smartExplained=true; explainSmart=true }
                         }
                     } label:{
-                        filterText(supportsSmart && smart ? "智能" : "盘中",icon:"arrow.clockwise")
-                            .frame(width:width*1.2/3.4,height:41).contentShape(Rectangle())
+                        Group {
+                            if supportsSmart && smart {
+                                TimelineView(.everyMinute) { context in
+                                    filterText("智能",icon:"arrow.clockwise",badge:.marketClock(now:context.date))
+                                }
+                            } else { filterText("盘中",icon:"arrow.clockwise") }
+                        }.frame(width:HeatmapToolbarLayout.segmentWidth(geo.size.width,index:2),height:41)
+                            .contentShape(Rectangle())
                     }.disabled(!supportsSmart).help("报价时段").accessibilityLabel("报价时段")
                 }.frame(maxHeight:.infinity)
-              }.frame(width:min(370,max(0,availableWidth-22-(scope=="持仓" ? 44 : 88))),height:41)
+              }.frame(maxWidth:.infinity).frame(height:41)
                 .background(Ink.pill,in:RoundedRectangle(cornerRadius:15))
-              if availableWidth-22-(scope=="持仓" ? 44 : 88)>370 { Spacer(minLength:0) }
               if scope != "持仓" {
               Button { periodMenu=false; panel = .settings } label:{
                   Image(systemName:"slider.horizontal.3").font(.system(size:20)).frame(width:39,height:41)
@@ -685,11 +685,14 @@ struct HeatmapPage: View {
             }
         }
     }
-    private func filterText(_ title:String,icon:String) -> some View {
+    private func filterText(_ title:String,icon:String,badge:SessionBadgeKind?=nil) -> some View {
         HStack(spacing:0) {
             Text(title).font(.system(size:12,weight:.bold)).lineLimit(1).minimumScaleFactor(0.7)
                 .frame(maxWidth:.infinity)
-            Image(systemName:icon).font(.system(size:10,weight:.medium)).foregroundStyle(Ink.muted).frame(width:20)
+            Group {
+                if let badge { SessionBadge(kind:badge,bare:true,tinted:true,iconSize:12) }
+                else { Image(systemName:icon).font(.system(size:10,weight:.medium)).foregroundStyle(Ink.muted) }
+            }.frame(width:20)
         }.padding(.trailing,4).frame(maxHeight:.infinity).contentShape(Rectangle())
     }
     var mapFooter:some View {
