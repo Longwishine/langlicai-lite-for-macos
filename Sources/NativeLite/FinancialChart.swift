@@ -421,8 +421,9 @@ struct FinancialTooltipContent {
         date=range == .weekly ? "周起 "+stamp : stamp
         title=range.candle ? "收盘估值" : "组合估值"
         value=(currency?.mark ?? "")+FinancialPlot.number(bar.close)
-        details=range.candle ? [("开",FinancialPlot.number(bar.open)),("高",FinancialPlot.number(bar.high)),
-                                ("低",FinancialPlot.number(bar.low))] : []
+        let prefix=currency?.mark ?? ""
+        details=range.candle ? [("开",prefix+FinancialPlot.number(bar.open)),("高",prefix+FinancialPlot.number(bar.high)),
+                                ("低",prefix+FinancialPlot.number(bar.low))] : []
         if bar.source?.contains("部分估值")==true { note="部分持仓估值" }
         else if bar.valuationInputs?.contains(where:{$0.carried})==true { note="含沿用报价" }
         else { note=nil }

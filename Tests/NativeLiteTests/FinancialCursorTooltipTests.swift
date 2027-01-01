@@ -77,6 +77,10 @@ final class FinancialCursorTooltipTests:XCTestCase {
         XCTAssertEqual(line.note,"部分持仓估值")
         XCTAssertEqual(FinancialTooltipContent(bar:bar,plot:plot,range:.day,currency:.cny).value,
                        Currency.cny.mark+FinancialPlot.number(105))
+        let cny=FinancialTooltipContent(bar:bar,plot:plot,range:.daily,currency:.cny)
+        XCTAssertEqual(cny.details.map {$0.1},[100,110,90].map {Currency.cny.mark+FinancialPlot.number(Double($0))})
+        let hkd=FinancialTooltipContent(bar:bar,plot:plot,range:.daily,currency:.hkd)
+        XCTAssertTrue(hkd.details.allSatisfy {$0.1.hasPrefix(Currency.hkd.mark)})
         XCTAssertTrue(FinancialTooltipContent(bar:bar,plot:plot,range:.weekly).date.hasPrefix("周起 "))
     }
 }

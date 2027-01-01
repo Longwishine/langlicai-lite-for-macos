@@ -21,6 +21,8 @@ struct WelcomePanel:View {
         let chart:Bool
     }
     private let releases:[(String,[Highlight])]=[
+        ("0.10.125",[
+            .init(title:"组合 K 线金额",detail:"光标中的开盘、最高和最低估值显示当前币种符号。",chart:true)]),
         ("0.10.124",[
             .init(title:"全球指数分时轴",detail:"按实际当地交易分钟跨度分配多日分时间距。",chart:true)]),
         ("0.10.123",[
