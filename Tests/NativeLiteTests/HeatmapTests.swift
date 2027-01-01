@@ -53,8 +53,8 @@ final class HeatmapTests:XCTestCase {
         let screen=HeatmapViewport.screenRect(tile,zoom:3,pan:CGSize(width:-15,height:-35))
         XCTAssertEqual(screen,CGRect(x:15,y:25,width:240,height:120))
         let inset=HeatmapViewport.inset(screen)
-        XCTAssertEqual(inset.minX-screen.minX,0.55,accuracy:0.0001)
-        XCTAssertEqual(screen.maxY-inset.maxY,0.55,accuracy:0.0001)
+        XCTAssertEqual(inset.minX-screen.minX,0.55*HeatmapTileStack.pointsPerDP,accuracy:0.0001)
+        XCTAssertEqual(screen.maxY-inset.maxY,0.55*HeatmapTileStack.pointsPerDP,accuracy:0.0001)
         let small=CGRect(x:0,y:0,width:2,height:3)
         XCTAssertEqual(HeatmapViewport.inset(small).width,1.68,accuracy:0.0001)
     }

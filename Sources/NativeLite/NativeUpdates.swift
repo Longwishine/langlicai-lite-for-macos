@@ -206,7 +206,7 @@ struct UpdatePage:View {
     var body:some View {
         ScrollView {
         VStack(alignment:.leading,spacing:16) {
-            HStack { Text("应用更新").font(.title2.bold()); Spacer(); Button("关闭") { dismiss() }.disabled(busy) }
+            HStack { Text("应用更新").font(.title2.bold()); Spacer(); AndroidCloseButton { dismiss() }.disabled(busy) }
             Text("当前版本 " + NativeUpdateService.installed.description).foregroundStyle(Ink.muted)
             if let release, let version=release.version {
                 Text("原生版 " + version.description).font(.headline)

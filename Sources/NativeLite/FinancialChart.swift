@@ -15,6 +15,12 @@ private struct CachedFinancialPlot {
     let plot:FinancialPlot
 }
 
+enum FinancialAxisDensity {
+    static func intradayTickCount(width:CGFloat) -> Int {
+        width >= 900 ? 7 : width >= 620 ? 5 : 3
+    }
+}
+
 struct PortfolioFinancialChart:View {
     let bars:[TrendBar]
     let range:FinancialRange
@@ -37,7 +43,7 @@ private struct FinancialLayout {
     init(size:CGSize, plot:FinancialPlot, stock:Bool, baseline:Double?) {
         self.stock=stock
         if stock {
-            let lo=plot.bars.map(\.low).min() ?? 0, hi=plot.bars.map(\.high).max() ?? 0
+            let lo=plot.priceLow, hi=plot.priceHigh
             let validBase=baseline.flatMap {$0.isFinite && $0>0 ? $0 : nil}
             lower=plot.range.candle ? lo : min(lo,validBase ?? lo)
             upper=plot.range.candle ? hi : max(hi,validBase ?? hi)
@@ -46,8 +52,7 @@ private struct FinancialLayout {
                         height:max(1,size.height-(plot.range.candle ? 29 : 8)))
         } else {
             lower=plot.lower; upper=plot.upper
-            let labels=(0...2).map { Self.number(plot.upper-(plot.upper-plot.lower)*Double($0)/2) }
-            let axis=min(size.width*0.38,CGFloat(labels.map(\.count).max() ?? 8)*5.1+4)
+            let axis=min(size.width*0.38,CGFloat(plot.axisLabelCharacterCount)*5.1+4)
             rect=CGRect(x:4.7,y:11,width:max(1,size.width-axis-9.7),height:max(1,size.height-37))
         }
     }
@@ -112,9 +117,6 @@ struct FinancialChart:View {
         guard range == .day, let baseline, baseline.isFinite, baseline>0 else { return nil }
         return baseline
     }
-    private func tone(_ value:Double) -> Color {
-        value>0 ? Ink.up : value<0 ? Ink.down : Ink.text
-    }
     private func select(_ point:CGPoint,layout:FinancialLayout,plot:FinancialPlot) {
         guard layout.rect.contains(point), let i=plot.nearest(layout.fraction(point.x)) else { return }
         if selected?.date != plot.bars[i].date { selected=plot.bars[i] }
@@ -124,9 +126,13 @@ struct FinancialChart:View {
         let plot=cached?.input == input ? cached!.plot : input.make()
         GeometryReader { geo in
             let layout=FinancialLayout(size:geo.size,plot:plot,stock:stock,baseline:sessionBaseline)
-            Canvas { context,size in
-                guard !plot.bars.isEmpty else { return }
-                draw(context:context,size:size,plot:plot,layout:layout)
+            ZStack {
+                FinancialStaticLayer(input:input,plot:plot,layout:layout,size:geo.size,
+                    cost:cost,baseline:sessionBaseline,scheme:scheme)
+                    .equatable()
+                FinancialCursorLayer(plot:plot,layout:layout,size:geo.size,selected:selected,
+                    range:range,stock:stock,scheme:scheme)
+                    .allowsHitTesting(false)
             }
             .contentShape(Rectangle())
             .onContinuousHover { phase in
@@ -163,6 +169,34 @@ struct FinancialChart:View {
             }
         }
     }
+}
+/// The static layer ignores cursor changes. Its Canvas is rebuilt only when
+/// chart data, geometry, appearance or reference lines change.
+private struct FinancialStaticLayer:View, Equatable {
+    let input:FinancialPlotInput
+    let plot:FinancialPlot
+    let layout:FinancialLayout
+    let size:CGSize
+    let cost:Double?
+    let baseline:Double?
+    let scheme:ColorScheme
+    private var range:FinancialRange { input.range }
+    private var stock:Bool { input.stock }
+    private var sessionBaseline:Double? { baseline }
+
+    static func == (lhs:Self,rhs:Self) -> Bool {
+        lhs.input==rhs.input && lhs.size==rhs.size && lhs.cost==rhs.cost &&
+            lhs.baseline==rhs.baseline && lhs.scheme==rhs.scheme
+    }
+    var body:some View {
+        Canvas { context,_ in
+            guard !plot.bars.isEmpty else { return }
+            draw(context:context,size:size,plot:plot,layout:layout)
+        }
+    }
+    private func tone(_ value:Double) -> Color {
+        value>0 ? Ink.up : value<0 ? Ink.down : Ink.text
+    }
     private func draw(context:GraphicsContext,size:CGSize,plot:FinancialPlot,layout:FinancialLayout) {
         let r=layout.rect
         func line(_ a:CGPoint,_ b:CGPoint,_ color:Color,width:CGFloat=1,dash:[CGFloat]=[]) {
@@ -194,6 +228,23 @@ struct FinancialChart:View {
                 if plot.bars.count>1 {
                     text(plot.label(last.date,pattern:pattern),at:CGPoint(x:size.width,y:size.height-2),anchor:.bottomTrailing,size:9.4)
                 }
+            }
+        } else if !stock && !range.candle && r.width >= 620 {
+            let count=FinancialAxisDensity.intradayTickCount(width:r.width)
+            let pattern=range == .minutes5 ? "HH:mm:ss" : range == .fiveDays ? "MM/dd HH:mm" : "HH:mm"
+            var drawn=Set<String>()
+            for i in 0..<count {
+                let fraction=Double(i)/Double(count-1)
+                let date:Date
+                if range == .fiveDays, let index=plot.nearest(fraction) {
+                    date=plot.bars[index].date
+                } else {
+                    date=plot.start.addingTimeInterval(plot.end.timeIntervalSince(plot.start)*fraction)
+                }
+                let label=plot.label(date,pattern:pattern)
+                guard drawn.insert(label).inserted else { continue }
+                let anchor:UnitPoint=i==0 ? .bottomLeading : i==count-1 ? .bottomTrailing : .bottom
+                text(label,at:CGPoint(x:layout.x(fraction),y:size.height-6),anchor:anchor,size:9.8)
             }
         } else if !stock {
             let dates:[Date]
@@ -232,8 +283,7 @@ struct FinancialChart:View {
             line(CGPoint(x:r.minX,y:y(baseline)),CGPoint(x:r.maxX,y:y(baseline)),Ink.muted,width:0.8,dash:[4,4])
         }
         if range.candle {
-            let step=r.width/CGFloat(max(1,plot.slots.count))
-            let width=stock ? min(11.25,max(1,step*0.70)) : min(11.3,max(0.5,step*0.64))
+            let width=plot.candleBodyWidth(plotWidth:r.width)
             for (i,b) in plot.bars.enumerated() {
                 let color=tone(b.close-b.open), xx=x(i)
                 line(CGPoint(x:xx,y:y(b.high)),CGPoint(x:xx,y:y(b.low)),color,width:stock ? 0.7 : 0.9)
@@ -268,25 +318,136 @@ struct FinancialChart:View {
                 context.fill(Path(ellipseIn:CGRect(x:p.x-radius,y:p.y-radius,width:radius*2,height:radius*2)),with:.color(color))
             }
         }
-        if let selected, let i=plot.nearest(to:selected.date) {
-            let b=plot.bars[i], xx=x(i), yy=y(b.close)
-            line(CGPoint(x:xx,y:r.minY),CGPoint(x:xx,y:r.maxY),Ink.muted,width:0.8)
-            if stock && range.candle { line(CGPoint(x:r.minX,y:yy),CGPoint(x:r.maxX,y:yy),Ink.muted,width:0.8) }
-            if !stock {
-                let date=plot.label(b.date,pattern:range.candle ? "yyyy-MM-dd" : "MM/dd HH:mm")
-                let value=range.candle ? "\(date)  收 \(FinancialLayout.number(b.close))" : "\(date)  \(FinancialLayout.number(b.close))"
-                let carried=b.valuationInputs?.filter(\.carried).map(\.observedAt).min()
-                let detail=range.candle ? "开 \(FinancialLayout.number(b.open))  高 \(FinancialLayout.number(b.high))  低 \(FinancialLayout.number(b.low))" :
-                    carried.map {"继承来源最早 "+plot.label($0,pattern:"MM/dd HH:mm")}
-                let labelWidth=min(size.width-8,max(110,CGFloat(max(value.count,detail?.count ?? 0))*5.8+18))
-                let labelHeight:CGFloat=detail == nil ? 24 : 39
-                let lx=min(max(4,xx-labelWidth/2),max(4,size.width-labelWidth-4))
-                let ly=yy>r.midY ? r.minY : r.maxY-labelHeight
-                let box=CGRect(x:lx,y:ly,width:labelWidth,height:labelHeight)
-                context.fill(Path(roundedRect:box,cornerRadius:7),with:.color(Ink.text))
-                text(value,at:CGPoint(x:lx+9,y:ly+6),anchor:.topLeading,color:scheme == .dark ? .black : .white,size:10.3)
-                if let detail { text(detail,at:CGPoint(x:lx+9,y:ly+22),anchor:.topLeading,color:scheme == .dark ? .black : .white,size:9.8) }
+    }
+}
+
+/// Cursor-only rendering keeps hover and drag from rebuilding price paths
+/// or formatting axis ticks.
+private struct FinancialCursorLayer:View {
+    let plot:FinancialPlot
+    let layout:FinancialLayout
+    let size:CGSize
+    let selected:TrendBar?
+    let range:FinancialRange
+    let stock:Bool
+    let scheme:ColorScheme
+    var body:some View {
+        ZStack(alignment:.topLeading) {
+            if let selected, let i=plot.nearest(to:selected.date) {
+                let bar=plot.bars[i]
+                let point=CGPoint(x:layout.x(plot.fraction(i)),y:layout.y(bar.close))
+                Canvas { context,_ in
+                    func line(_ a:CGPoint,_ b:CGPoint) {
+                        var p=Path(); p.move(to:a); p.addLine(to:b)
+                        context.stroke(p,with:.color(Ink.muted),style:StrokeStyle(lineWidth:0.8,lineCap:.round))
+                    }
+                    line(CGPoint(x:point.x,y:layout.rect.minY),CGPoint(x:point.x,y:layout.rect.maxY))
+                    if stock && range.candle {
+                        line(CGPoint(x:layout.rect.minX,y:point.y),CGPoint(x:layout.rect.maxX,y:point.y))
+                    }
+                    context.fill(Path(ellipseIn:CGRect(x:point.x-3,y:point.y-3,width:6,height:6)),with:.color(Ink.muted))
+                }
+                if !stock {
+                    let content=FinancialTooltipContent(bar:bar,plot:plot,range:range)
+                    let placement=FinancialTooltipPlacement(plotRect:layout.rect,cursor:point,
+                        candle:range.candle,hasNote:content.note != nil)
+                    FinancialTooltipView(content:content,columns:placement.columns,scheme:scheme)
+                        .frame(width:placement.rect.width,height:placement.rect.height,alignment:.topLeading)
+                        .position(x:placement.rect.midX,y:placement.rect.midY)
+                }
             }
         }
+        .frame(width:size.width,height:size.height,alignment:.topLeading)
+    }
+}
+
+/// The portfolio value is a total in the chart's display currency. Keep the
+/// label explicit and leave currency selection to the surrounding chart.
+struct FinancialTooltipContent {
+    let date:String
+    let title:String
+    let value:String
+    let details:[(String,String)]
+    let note:String?
+    init(bar:TrendBar,plot:FinancialPlot,range:FinancialRange) {
+        let pattern=range == .monthly ? "yyyy-MM" :
+            range == .weekly || range == .daily ? "yyyy-MM-dd" :
+            range.candle ? "yyyy-MM-dd HH:mm" : "MM/dd HH:mm"
+        let stamp=plot.label(bar.date,pattern:pattern)
+        date=range == .weekly ? "周起 "+stamp : stamp
+        title=range.candle ? "收盘估值" : "组合估值"
+        value=FinancialPlot.number(bar.close)
+        details=range.candle ? [("开",FinancialPlot.number(bar.open)),("高",FinancialPlot.number(bar.high)),
+                                ("低",FinancialPlot.number(bar.low))] : []
+        if bar.source?.contains("部分估值")==true { note="部分持仓估值" }
+        else if bar.valuationInputs?.contains(where:{$0.carried})==true { note="含沿用报价" }
+        else { note=nil }
+    }
+}
+
+/// Constrain the tooltip to the plot and prefer the side away from the cursor.
+struct FinancialTooltipPlacement {
+    let rect:CGRect
+    let columns:Int
+    init(plotRect:CGRect,cursor:CGPoint,candle:Bool,hasNote:Bool) {
+        let inset:CGFloat=4
+        let availableWidth=max(1,plotRect.width-2*inset)
+        let width=min(availableWidth,candle ? 246 : 184)
+        columns=width>=220 ? 3 : width>=145 ? 2 : 1
+        let detailRows=candle ? (3+columns-1)/columns : 0
+        let height=min(max(1,plotRect.height-2*inset),52+CGFloat(detailRows)*29+(hasNote ? 15 : 0))
+        let left=plotRect.minX+inset, right=plotRect.maxX-inset
+        let top=plotRect.minY+inset, bottom=plotRect.maxY-inset
+        let x:CGFloat
+        if cursor.x+8+width<=right { x=cursor.x+8 }
+        else if cursor.x-8-width>=left { x=cursor.x-8-width }
+        else { x=min(max(left,cursor.x-width/2),max(left,right-width)) }
+        let y=cursor.y>plotRect.midY ? top : max(top,bottom-height)
+        rect=CGRect(x:x,y:y,width:width,height:height)
+    }
+}
+
+private struct FinancialTooltipView:View {
+    let content:FinancialTooltipContent
+    let columns:Int
+    let scheme:ColorScheme
+    private var foreground:Color { scheme == .dark ? Color(white:0.94) : Color(white:0.12) }
+    private var surface:Color { scheme == .dark ? Color(red:0.19,green:0.20,blue:0.22) : .white }
+    var body:some View {
+        VStack(alignment:.leading,spacing:3) {
+            Text(content.date).font(.system(size:10,weight:.medium)).opacity(0.78)
+            HStack(alignment:.firstTextBaseline,spacing:5) {
+                Text(content.title).font(.system(size:10,weight:.medium)).opacity(0.85)
+                Spacer(minLength:0)
+                Text(content.value).font(.system(size:15,weight:.semibold).monospacedDigit())
+                    .lineLimit(1).minimumScaleFactor(0.55)
+            }
+            if !content.details.isEmpty {
+                let rows=(content.details.count+columns-1)/columns
+                ForEach(0..<rows,id:\.self) { row in
+                    HStack(alignment:.top,spacing:4) {
+                        ForEach(0..<columns,id:\.self) { col in
+                            let index=row*columns+col
+                            if index<content.details.count {
+                                VStack(alignment:.leading,spacing:0) {
+                                    Text(content.details[index].0).font(.system(size:9)).opacity(0.75)
+                                    Text(content.details[index].1).font(.system(size:10,weight:.medium).monospacedDigit())
+                                        .lineLimit(1).minimumScaleFactor(0.5)
+                                }.frame(maxWidth:.infinity,alignment:.leading)
+                            } else { Color.clear.frame(maxWidth:.infinity) }
+                        }
+                    }
+                }
+            }
+            if let note=content.note { Text(note).font(.system(size:9)).opacity(0.78) }
+        }
+        .foregroundStyle(foreground)
+        .padding(.horizontal,9).padding(.vertical,7)
+        .frame(maxWidth:.infinity,maxHeight:.infinity,alignment:.topLeading)
+        .background(surface,in:RoundedRectangle(cornerRadius:8))
+        .overlay(RoundedRectangle(cornerRadius:8)
+            .strokeBorder(scheme == .dark ? Color.white.opacity(0.16) : Color.black.opacity(0.14),lineWidth:0.8))
+        .shadow(color:.black.opacity(scheme == .dark ? 0.28 : 0.12),radius:4,y:2)
+        .accessibilityElement(children:.combine)
     }
 }

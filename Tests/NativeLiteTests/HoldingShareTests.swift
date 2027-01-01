@@ -3,6 +3,15 @@ import SwiftUI
 @testable import NativeLite
 
 final class HoldingShareTests:XCTestCase {
+    func testAllHoldingsAreIncludedAndMissingNamesResolve() {
+        XCTAssertEqual(HoldingShareLayout.visibleCount(150),150)
+        let p=Position(symbol:"AAPL",name:"",currency:.usd,shares:1,cost:100)
+        let q=Quote(symbol:"AAPL",name:"AAPL",price:110,previousClose:nil,sourceTime:Date(),fetchedAt:Date())
+        let row=HoldingShareAnalysis.rows([p],quotes:["AAPL":q],fx:nil).first
+        XCTAssertNotNil(row?.name)
+        XCTAssertNotEqual(row?.name,"")
+        XCTAssertLessThanOrEqual(HoldingShareLayout.scale(height:10000)*10000,16000)
+    }
     func testCrossCurrencyRankingAndMissingQuotes() {
         let now=Date()
         let positions=[
@@ -19,7 +28,7 @@ final class HoldingShareTests:XCTestCase {
         XCTAssertEqual(rows.map(\.position.symbol),["600519","AAPL","MSFT"])
         XCTAssertEqual(rows.first?.rate,200)
         XCTAssertEqual(HoldingShareAnalysis.summary(rows).missing,1)
-        XCTAssertNil(HoldingShareAnalysis.rows(positions,quotes:quotes,fx:nil).first {$0.position.symbol=="600519"}?.valueUSD)
+        XCTAssertNil(HoldingShareAnalysis.rows(positions,quotes:quotes,fx:nil).first {$0.position.symbol=="600519"}?.value)
     }
     func testIntradayShareUsesPreviousCloseAndTracksMissingBaseline() {
         let now=Date()
@@ -35,6 +44,54 @@ final class HoldingShareTests:XCTestCase {
         XCTAssertNil(incomplete.first?.rate)
         XCTAssertEqual(HoldingShareAnalysis.summary(incomplete).missing,1)
     }
+    func testSameCurrencyDoesNotRequireFX() {
+        let now=Date()
+        let p=Position(symbol:"510300",name:"沪深300ETF",currency:.cny,shares:10,cost:40)
+        let q=Quote(symbol:"510300",name:"沪深300ETF",price:5,previousClose:4,sourceTime:now,fetchedAt:now)
+        let rows=HoldingShareAnalysis.rows([p],quotes:[p.symbol:q],fx:nil,currency:.cny)
+        XCTAssertEqual(rows.first?.value,50)
+        XCTAssertEqual(rows.first?.cost,40)
+        XCTAssertEqual(rows.first?.rate,25)
+        XCTAssertEqual(HoldingShareAnalysis.summary(rows).pnl,10)
+    }
+
+    func testMissingBasisHasNoShareWeight() {
+        let now=Date()
+        let p=Position(symbol:"AAPL",name:"Apple",currency:.usd,shares:2,cost:180)
+        let q=Quote(symbol:"AAPL",name:"Apple",price:110,previousClose:nil,sourceTime:now,fetchedAt:now)
+        let rows=HoldingShareAnalysis.rows([p],quotes:[p.symbol:q],fx:nil,currency:.usd,intraday:true)
+        XCTAssertEqual(rows.first?.value,220)
+        XCTAssertNil(rows.first?.weight)
+        XCTAssertNil(HoldingShareAnalysis.summary(rows).rate)
+        XCTAssertEqual(HoldingShareAnalysis.summary(rows).missing,1)
+    }
+
+    func testSingleHoldingNativeRateDoesNotRequireDisplayFX() {
+        let now=Date()
+        let p=Position(symbol:"AAPL",name:"Apple",currency:.usd,shares:2,cost:180)
+        let q=Quote(symbol:"AAPL",name:"Apple",price:110,previousClose:100,sourceTime:now,fetchedAt:now)
+        let row=HoldingShareAnalysis.rows([p],quotes:[p.symbol:q],fx:nil,currency:.cny).first
+        XCTAssertNotNil(row?.nativeRate)
+        XCTAssertNil(row?.rate)
+        XCTAssertNil(row?.weight)
+    }
+
+    func testSelectedCurrencyRankingAndPartialFX() {
+        let now=Date()
+        let positions=[
+            Position(symbol:"AAPL",name:"Apple",currency:.usd,shares:1,cost:10),
+            Position(symbol:"510300",name:"沪深300ETF",currency:.cny,shares:1,cost:10)
+        ]
+        let quotes=[
+            "AAPL":Quote(symbol:"AAPL",name:"Apple",price:2,previousClose:1,sourceTime:now,fetchedAt:now),
+            "510300":Quote(symbol:"510300",name:"沪深300ETF",price:20,previousClose:10,sourceTime:now,fetchedAt:now)
+        ]
+        let rows=HoldingShareAnalysis.rows(positions,quotes:quotes,fx:FX(cny:7,hkd:0,sourceTime:now),currency:.cny)
+        XCTAssertEqual(rows.map(\.position.symbol),["510300","AAPL"])
+        XCTAssertEqual(rows[1].value,14)
+        XCTAssertEqual(HoldingShareAnalysis.summary(rows).missing,0)
+    }
+
     @MainActor func testArtworkRendersWithoutAmounts() async throws {
         let now=Date(), p=Position(symbol:"AAPL",name:"Apple",currency:.usd,shares:2,cost:200)
         let q=Quote(symbol:"AAPL",name:"Apple",price:120,previousClose:119,sourceTime:now,fetchedAt:now)

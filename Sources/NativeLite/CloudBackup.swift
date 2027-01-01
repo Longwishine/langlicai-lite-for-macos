@@ -327,7 +327,7 @@ struct SnapshotPage: View {
     @State private var busy=false
     var body: some View {
         VStack(alignment:.leading,spacing:14) {
-            HStack { Text("本地全量备份").font(.title2.bold()); Spacer(); Button("关闭") { if windowDismiss.isPresented { windowDismiss() } else { dismiss() } } }
+            HStack { Text("本地全量备份").font(.title2.bold()); Spacer(); AndroidCloseButton { if windowDismiss.isPresented { windowDismiss() } else { dismiss() } } }
             Text("备份包含流水、自选、收藏、行情缓存和走势。请妥善保存备份密码。")
                 .font(.callout).foregroundStyle(Ink.muted)
             if entering {

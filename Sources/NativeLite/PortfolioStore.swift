@@ -34,7 +34,12 @@ struct FeedReport {
 }
 
 @MainActor final class PortfolioStore: ObservableObject {
-    @Published private(set) var data = SavedPortfolio()
+    @Published private(set) var data = SavedPortfolio() {
+        didSet {
+            if oldValue.entries != data.entries { replayValid=false }
+            invalidateValuation()
+        }
+    }
     @Published private(set) var liveTrendSamples:[AssetSample]=[]
     @Published var preview = false
     @Published var currency: Currency = .cny { didSet { UserDefaults.standard.set(currency.rawValue, forKey:"currency") } }
@@ -51,8 +56,8 @@ struct FeedReport {
     @Published var poolMarket = "美股" { didSet { UserDefaults.standard.set(poolMarket, forKey:"poolMarket") } }
     @Published var busy = false
     @Published var status = "尚未获取行情"
-    @Published var extendedQuotes: [String:ExtendedMark] = [:]
-    @Published var weekendQuotes: [String:WeekendQuote] = [:]
+    @Published var extendedQuotes: [String:ExtendedMark] = [:] { didSet { invalidateValuation() } }
+    @Published var weekendQuotes: [String:WeekendQuote] = [:] { didSet { invalidateValuation() } }
     @Published var indices: [MarketIndex] = []
     @Published var indicesFetched:Date?
     private var fetchingIndices=false
@@ -71,7 +76,30 @@ struct FeedReport {
     private var newsRequest:Task<Void,Never>?
     private var lastPublicAttempt:Date?
     private var readable = true
-    var state: LedgerState { (try? LedgerState.replay(data.entries)) ?? LedgerState() }
+    private var replayValid=false
+    private var replayState=LedgerState()
+    private struct ValuationSnapshot {
+        var created:Date
+        var expires:Date
+        var advanced:Bool
+        var preview:Bool
+        var marks:[String:ExtendedMark]
+        var quotes:[String:Quote]
+    }
+    private var cachedSnapshot:ValuationSnapshot?
+    private var cachedValuation:(currency:Currency,value:Valuation)?
+    private func invalidateValuation() {
+        cachedSnapshot=nil
+        cachedValuation=nil
+    }
+    /// Quotes and view updates do not change the ledger. Replay only when entries change.
+    var state:LedgerState {
+        if !replayValid {
+            replayState=(try? LedgerState.replay(data.entries)) ?? LedgerState()
+            replayValid=true
+        }
+        return replayState
+    }
     func valuationMark(_ symbol:String,now:Date) -> ExtendedMark? {
         guard advanced && !preview else { return nil }
         let phase=ExchangeCalendar.phase(now)
@@ -81,13 +109,54 @@ struct FeedReport {
         }
         return nil
     }
-    var valuationMarks: [String:ExtendedMark] {
-        guard advanced && !preview else { return [:] }
-        let now=Date(), symbols=Set(extendedQuotes.keys).union((data.extendedArchive ?? [:]).keys)
-        return Dictionary(uniqueKeysWithValues:symbols.compactMap { symbol in
-            valuationMark(symbol,now:now).map {(symbol,$0)}
-        })
+    /// Share the same price selection across rows and aggregate calculations.
+    /// Session transitions are minute-aligned, while quotes and entries can
+    /// cross a boundary at any instant. Expire at the earliest such instant.
+    private func valuationSnapshot(now:Date) -> ValuationSnapshot {
+        if let cachedSnapshot, cachedSnapshot.advanced==advanced, cachedSnapshot.preview==preview,
+           now>=cachedSnapshot.created, now<cachedSnapshot.expires { return cachedSnapshot }
+        cachedValuation=nil
+        let phase=ExchangeCalendar.phase(now)
+        var marks:[String:ExtendedMark]=[:]
+        if advanced && !preview {
+            let symbols=Set(extendedQuotes.keys).union((data.extendedArchive ?? [:]).keys)
+            for symbol in symbols {
+                if let mark=extendedQuotes[symbol], mark.phase==phase, mark.quote.sourceTime<=now {
+                    marks[symbol]=mark
+                } else if phase == .pre, let archive=data.extendedArchive?[symbol],
+                          let inherited=ExtendedArchive.inherited(archive,now:now) {
+                    marks[symbol]=inherited
+                }
+            }
+        }
+        var quotes=data.quotes
+        for (symbol,mark) in marks { quotes[symbol]=mark.quote }
+        if advanced && !preview && ExchangeCalendar.weekendWindow(now) != nil {
+            for (symbol,regular) in data.quotes where currencyForSymbol(symbol) == .usd {
+                if let mark=WeekendMarket.valuationQuote(regular:regular,live:weekendQuotes[symbol],
+                    archive:data.extendedArchive?[symbol] ?? [:],now:now) { quotes[symbol]=mark }
+            }
+        }
+        var expires=Date(timeIntervalSince1970:(floor(now.timeIntervalSince1970/60)+1)*60)
+        func boundary(_ date:Date) { if date>=now && date<expires { expires=date } }
+        for entry in data.entries { boundary(entry.date) }
+        for quote in data.quotes.values { boundary(quote.sourceTime) }
+        if advanced && !preview {
+            for mark in extendedQuotes.values { boundary(mark.quote.sourceTime) }
+            for archive in (data.extendedArchive ?? [:]).values {
+                for mark in archive.values { boundary(mark.quote.sourceTime) }
+            }
+            for quote in weekendQuotes.values {
+                boundary(quote.time.addingTimeInterval(-5))
+                // At the inclusive endpoint, do not retain the snapshot.
+                boundary(quote.time.addingTimeInterval(60))
+            }
+        }
+        let snapshot=ValuationSnapshot(created:now,expires:expires,advanced:advanced,preview:preview,marks:marks,quotes:quotes)
+        cachedSnapshot=snapshot
+        return snapshot
     }
+    var valuationMarks: [String:ExtendedMark] { valuationSnapshot(now:Date()).marks }
     func displayQuote(_ symbol:String,regularOnly:Bool=false,now:Date=Date()) -> Quote? {
         guard let regular=data.quotes[symbol] else { return nil }
         guard advanced && !preview && !regularOnly else { return regular }
@@ -96,21 +165,13 @@ struct FeedReport {
                 archive:data.extendedArchive?[symbol] ?? [:],now:now) { return weekend }
         return valuationMark(symbol,now:now)?.quote ?? regular
     }
-    var valuationQuotes: [String:Quote] {
-        var q=data.quotes
-        for (symbol,mark) in valuationMarks { q[symbol]=mark.quote }
-        let now=Date()
-        if advanced && !preview && ExchangeCalendar.weekendWindow(now) != nil {
-            for (symbol,regular) in data.quotes where currencyForSymbol(symbol) == .usd {
-                if let mark=WeekendMarket.valuationQuote(regular:regular,live:weekendQuotes[symbol],
-                    archive:data.extendedArchive?[symbol] ?? [:],now:now) { q[symbol]=mark }
-            }
-        }
-        return q
-    }
+    func valuationQuotes(at now:Date) -> [String:Quote] { valuationSnapshot(now:now).quotes }
+    var valuationQuotes: [String:Quote] { valuationQuotes(at:Date()) }
     var valuation: Valuation {
-        var v = Valuation.calculate(state, quotes:valuationQuotes, fx:data.fx, currency:currency)
         let now=Date()
+        let snapshot=valuationSnapshot(now:now)
+        if let cachedValuation, cachedValuation.currency==currency { return cachedValuation.value }
+        var v = Valuation.calculate(state, quotes:snapshot.quotes, fx:data.fx, currency:currency)
         let session = SessionPerformance.calculate(entries:data.entries,quotes:data.quotes,
             extended:advanced && !preview ? extendedQuotes : [:],fx:data.fx,currency:currency,now:now,advanced:advanced)
         let chosen = advanced ? WeekendMarket.performance(entries:data.entries,quotes:data.quotes,weekend:preview ? [:] : weekendQuotes,
@@ -118,6 +179,7 @@ struct FeedReport {
         v.day = chosen.amount; v.opening = chosen.opening
         v.dayComplete = chosen.conversionComplete && chosen.hasMarks
         v.dayUnavailable = chosen.unavailable
+        cachedValuation=(currency,v)
         return v
     }
     init(directory:URL? = nil) {
@@ -141,7 +203,7 @@ struct FeedReport {
     }
     private func commit(_ next: SavedPortfolio) throws {
         guard readable || preview else { throw NSError(domain:"NativeLite",code:1,userInfo:[NSLocalizedDescriptionKey:"原账本无法读取，已阻止覆盖。"]) }
-        _ = try LedgerState.replay(next.entries)
+        let nextState = next.entries != data.entries ? try LedgerState.replay(next.entries) : nil
         if !preview {
             try FileManager.default.createDirectory(at:url.deletingLastPathComponent(),withIntermediateDirectories:true)
             try JSONEncoder().encode(next).write(to:url,options:.atomic)
@@ -151,11 +213,17 @@ struct FeedReport {
             liveTrendSamples=next.samples
         }
         data = next
+        if let nextState { replayState=nextState; replayValid=true }
     }
     func recordLiveTrend(now:Date=Date()) {
-        guard !preview, autoRefresh, readable,
-              let state=try? LedgerState.replay(data.entries.filter {!$0.voided && $0.date<=now}),
-              let sample=LiveTrendSampling.sample(state:state,quotes:lastRegularBatch,fx:data.fx,now:now),
+        guard !preview, autoRefresh, readable else { return }
+        let ledger:LedgerState
+        if data.entries.contains(where:{!$0.voided && $0.date>now}) {
+            guard let active=try? LedgerState.replay(data.entries.filter {!$0.voided && $0.date<=now}) else { return }
+            ledger=active
+        } else { ledger=state }
+        guard
+              let sample=LiveTrendSampling.sample(state:ledger,quotes:lastRegularBatch,fx:data.fx,now:now),
               liveTrendSamples.last.map({floor($0.date.timeIntervalSince1970/5)<floor(sample.date.timeIntervalSince1970/5)}) ?? true else { return }
         liveTrendSamples.append(sample)
         if liveTrendSamples.count>100000 { liveTrendSamples.removeFirst(liveTrendSamples.count-100000) }
@@ -351,6 +419,12 @@ struct FeedReport {
     private func report(_ key:String,count:Int,expected:Int? = nil,failed:Bool = false) {
         feedReports[key]=FeedReport(checked:Date(),count:count,expected:expected,failed:failed)
     }
+    /// Fetch timestamps alone do not change the displayed market information.
+    private func sameQuoteContent(_ a:Quote,_ b:Quote) -> Bool {
+        a.symbol==b.symbol && a.name==b.name && a.price==b.price && a.previousClose==b.previousClose &&
+        a.sourceTime==b.sourceTime && a.capitalization==b.capitalization && a.fiveDay==b.fiveDay &&
+        a.tenDay==b.tenDay && a.year==b.year && a.vendor==b.vendor && a.turnover==b.turnover && a.fiveMinute==b.fiveMinute
+    }
     func acceptRegularQuotes(_ quotes:[String:Quote]) {
         guard !preview else { return }
         lastRegularBatch=[:]
@@ -359,7 +433,7 @@ struct FeedReport {
             let old=next.quotes[symbol]
             guard quote.sourceTime >= (old?.sourceTime ?? .distantPast) else { continue }
             lastRegularBatch[symbol]=quote
-            if old == nil || quote.sourceTime != old?.sourceTime || quote.price != old?.price {
+            if old.map({ !sameQuoteContent($0,quote) }) ?? true {
                 next.quotes[symbol]=quote
                 changed=true
             }
@@ -438,9 +512,11 @@ struct FeedReport {
         guard !preview else { return }
         var next = data
         var records = next.watchRecords ?? [:]
+        let selectedQuotes=valuationQuotes
+        let holdings=Dictionary(uniqueKeysWithValues:state.holdings.map {($0.symbol,$0)})
         for symbol in next.watchlist {
-            let held = state.holdings.first { $0.symbol == symbol }
-            let q = valuationQuotes[symbol] ?? next.quotes[symbol]
+            let held = holdings[symbol]
+            let q = selectedQuotes[symbol]
             var record = records[symbol] ?? WatchRecord(name:held?.name ?? q?.name ?? symbol,addedAt:Date(),addedPrice:nil,priceSource:nil)
             if let held, held.average > 0 {
                 record.addedPrice=held.average; record.priceSource=nil

@@ -97,14 +97,16 @@ enum MarketService {
         if found.isEmpty && failures>0 { throw URLError(.cannotLoadFromNetwork) }
         return found
     }
-    static func historyCode(_ symbol: String) async -> String? {
+    static func historyCode(_ symbol:String,quoteHint:Quote?=nil) async -> String? {
         guard let basic=code(symbol) else { return nil }
         guard currencyForSymbol(symbol) == .usd else { return basic }
-        if let q=try? await quotes([symbol]), let vendor=q[symbol]?.vendor,
-           ["\(symbol).OQ","\(symbol).N","\(symbol).AM"].contains(vendor) {
+        func verified(_ quote:Quote?) -> String? {
+            guard let quote, quote.symbol==symbol, let vendor=quote.vendor,
+                  ["\(symbol).OQ","\(symbol).N","\(symbol).AM"].contains(vendor) else { return nil }
             return "us"+vendor
         }
-        return nil
+        if let code=verified(quoteHint) { return code }
+        return verified((try? await quotes([symbol]))?[symbol])
     }
     static func fx() async throws -> FX {
         let raw = gbText(try await request("https://qt.gtimg.cn/q=whUSDCNY,whUSDHKD"))

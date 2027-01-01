@@ -2,10 +2,8 @@ import SwiftUI
 
 enum IndexPresentation {
     static let priority=["s_usINX","s_usIXIC","s_usDJI","gzN225","sh000001","sh000300","hkHSI","hkHSTECH","sz399001","sh000688","sh000905","sz399006","ukUKX","ftDAX30","gzFCHI","gzTWII","gzENSEX","gzKS11","gzS51","ftE3X","gzGSPTSE","gzFTSTI","ftFTSEMIB","gzAEX","gzIBEX","gzMXX","ftFBMKLCI","gzPSI20"]
-    static func flag(_ id:String) -> String {
-        let map=["s_usINX":"US","s_usIXIC":"US","s_usDJI":"US","sh000001":"CN","sh000300":"CN","sz399001":"CN","sh000688":"CN","sh000905":"CN","sz399006":"CN","hkHSI":"HK","hkHSTECH":"HK","gzTWII":"TW","gzN225":"JP","gzKS11":"KR","gzENSEX":"IN","gzFTSTI":"SG","gzPSI20":"SG","ftFBMKLCI":"MY","ukUKX":"GB","ftDAX30":"DE","gzFCHI":"FR","ftFTSEMIB":"IT","gzAEX":"NL","gzIBEX":"ES","ftE3X":"EU","gzGSPTSE":"CA","gzMXX":"MX","gzS51":"AU"]
-        return map[id] ?? ""
-    }
+    private static let flags:[String:String]=["s_usINX":"US","s_usIXIC":"US","s_usDJI":"US","sh000001":"CN","sh000300":"CN","sz399001":"CN","sh000688":"CN","sh000905":"CN","sz399006":"CN","hkHSI":"HK","hkHSTECH":"HK","gzTWII":"TW","gzN225":"JP","gzKS11":"KR","gzENSEX":"IN","gzFTSTI":"SG","gzPSI20":"SG","ftFBMKLCI":"MY","ukUKX":"GB","ftDAX30":"DE","gzFCHI":"FR","ftFTSEMIB":"IT","gzAEX":"NL","gzIBEX":"ES","ftE3X":"EU","gzGSPTSE":"CA","gzMXX":"MX","gzS51":"AU"]
+    static func flag(_ id:String) -> String { flags[id] ?? "" }
     static func location(_ id:String) -> String {
         if id.hasPrefix("sh") { return "上海" }
         if id.hasPrefix("sz") { return "深圳" }
@@ -19,12 +17,16 @@ enum IndexPresentation {
         return ["america":"美洲","asia":"亚洲","europe":"欧洲","other":"澳洲"][i.region] ?? "其他"
     }
     static let groups=["美国","中国","美洲","亚洲","欧洲","澳洲","其他"]
-    static func value(_ raw:String) -> String {
-        guard let n=Decimal(string:raw), n.isFinite else { return raw }
+    private static let formatter:NumberFormatter = {
         let f=NumberFormatter(); f.locale=Locale(identifier:"en_US_POSIX")
         f.numberStyle = .decimal; f.usesGroupingSeparator=true; f.groupingSeparator=","; f.groupingSize=3
         f.minimumFractionDigits=2; f.maximumFractionDigits=2
-        return f.string(from:NSDecimalNumber(decimal:n)) ?? raw
+        return f
+    }()
+    static let priorityRanks=Dictionary(uniqueKeysWithValues:priority.enumerated().map {($0.element,$0.offset)})
+    static func value(_ raw:String) -> String {
+        guard let n=Decimal(string:raw), n.isFinite else { return raw }
+        return formatter.string(from:NSDecimalNumber(decimal:n)) ?? raw
     }
     static func change(_ raw:String) -> String {
         guard let n=Double(raw), n.isFinite else { return "—" }
@@ -79,10 +81,13 @@ private actor IndexTrendCache {
     }
 }
 
-private struct IndexSparkline:View {
+private struct IndexSparkline:View, Equatable {
     let index:MarketIndex
     var revision:Date? = nil
     @State private var bars:[TrendBar]=[]
+    static func == (lhs:Self,rhs:Self) -> Bool {
+        lhs.index.id==rhs.index.id && lhs.index.change==rhs.index.change && lhs.revision==rhs.revision
+    }
     var tint:Color {
         guard let n=Double(index.change) else { return Ink.muted }
         return n>0 ? Ink.up : n<0 ? Ink.down : Ink.muted
@@ -203,11 +208,28 @@ struct IndexFlag:View {
     }
 }
 
-struct MarketIndexPanel:View {
+/// Split contiguous sections so keyboard and visual reading order stay aligned.
+enum MarketIndexColumns {
+    static func split(weights:[Int]) -> Int {
+        guard weights.count>1 else { return weights.count }
+        let total=weights.reduce(0,+)
+        var prefix=0, best=1, distance=Int.max
+        for i in 1..<weights.count {
+            prefix+=weights[i-1]
+            let difference=abs(total-2*prefix)
+            if difference<distance { best=i; distance=difference }
+        }
+        return best
+    }
+}
+
+struct MarketIndexPanel:View, Equatable {
     let items:[MarketIndex]
     let grouped:Bool
     let wide:Bool
+    var split=false
     let fetched:Date?
+    var freshnessMinute=0
     var byPerformance=false
     var scope="全部"
     var liveOnly=false
@@ -216,32 +238,57 @@ struct MarketIndexPanel:View {
     @Environment(\.colorScheme) private var scheme
     @AppStorage("indexCompact") private var compact=true
     @AppStorage("favoriteIndices") private var favorites=""
+    // Ignore the action closure. Parent quote updates unrelated to indices
+    // should not rebuild every index row and sparkline.
+    static func == (lhs:Self,rhs:Self) -> Bool {
+        func same(_ a:[MarketIndex],_ b:[MarketIndex]) -> Bool {
+            a.count==b.count && zip(a,b).allSatisfy { x,y in
+                x.id==y.id && x.name==y.name && x.region==y.region && x.value==y.value &&
+                x.change==y.change && x.status==y.status && x.location==y.location && x.fetchedAt==y.fetchedAt
+            }
+        }
+        return lhs.grouped==rhs.grouped && lhs.wide==rhs.wide && lhs.split==rhs.split &&
+            lhs.fetched==rhs.fetched && lhs.freshnessMinute==rhs.freshnessMinute &&
+            lhs.byPerformance==rhs.byPerformance && lhs.scope==rhs.scope &&
+            lhs.liveOnly==rhs.liveOnly && same(lhs.items,rhs.items) &&
+            (lhs.allIndices == nil)==(rhs.allIndices == nil) && same(lhs.allIndices ?? [],rhs.allIndices ?? [])
+    }
     private var saved:Set<String> { WeatherPreferences.excluded(favorites) }
     private func toggle(_ id:String) {
         var ids=saved
         if ids.contains(id) { ids.remove(id) } else { ids.insert(id) }
         favorites=ids.sorted().joined(separator:"|")
     }
-    private var ordered:[MarketIndex] {
+    private func orderedItems(saved:Set<String>) -> [MarketIndex] {
         items.sorted { a,b in
             if byPerformance {
                 let x=Double(a.change) ?? -.infinity, y=Double(b.change) ?? -.infinity
                 return x == y ? a.name < b.name : x > y
             }
             if saved.contains(a.id) != saved.contains(b.id) { return saved.contains(a.id) }
-            let x=IndexPresentation.priority.firstIndex(of:a.id) ?? Int.max
-            let y=IndexPresentation.priority.firstIndex(of:b.id) ?? Int.max
+            let x=IndexPresentation.priorityRanks[a.id] ?? Int.max
+            let y=IndexPresentation.priorityRanks[b.id] ?? Int.max
             return x==y ? a.name<b.name : x<y
         }
     }
-    private var sections:[(String,[MarketIndex])] {
+    private func sections(_ ordered:[MarketIndex]) -> [(String,[MarketIndex])] {
         if !grouped { return [("",ordered)] }
         return IndexPresentation.groups.compactMap { group in
             let rows=ordered.filter { IndexPresentation.group($0)==group }
             return rows.isEmpty ? nil : (group,rows)
         }
     }
+    private func column(_ sections:ArraySlice<(String,[MarketIndex])>,saved:Set<String>) -> some View {
+        VStack(alignment:.leading,spacing:12) {
+            ForEach(Array(sections),id:\.0) { title,rows in
+                section(title,rows:rows,saved:saved)
+            }
+        }.frame(maxWidth:.infinity,alignment:.topLeading)
+    }
     var body:some View {
+        let saved=self.saved
+        let ordered=orderedItems(saved:saved)
+        let sections=self.sections(ordered)
         VStack(alignment:.leading,spacing:12) {
             HStack(spacing:7) {
                 Image(systemName:"chart.line.uptrend.xyaxis").font(.system(size:15,weight:.bold))
@@ -256,8 +303,22 @@ struct MarketIndexPanel:View {
                 }
             }
             if items.isEmpty { Text("暂无指数数据").foregroundStyle(Ink.muted).padding(12) }
-            ForEach(sections,id:\.0) { title,rows in
-                section(title,rows:rows)
+            if split && grouped && sections.count>1 {
+                let cut=MarketIndexColumns.split(weights:sections.map {$0.1.count+2})
+                HStack(alignment:.top,spacing:12) {
+                    column(sections[..<cut],saved:saved)
+                    column(sections[cut...],saved:saved)
+                }
+            } else if split && !grouped && ordered.count>1 {
+                let cut=(ordered.count+1)/2
+                HStack(alignment:.top,spacing:12) {
+                    section("",rows:Array(ordered[..<cut]),saved:saved).frame(maxWidth:.infinity,alignment:.topLeading)
+                    section("",rows:Array(ordered[cut...]),saved:saved).frame(maxWidth:.infinity,alignment:.topLeading)
+                }
+            } else {
+                ForEach(sections,id:\.0) { title,rows in
+                    section(title,rows:rows,saved:saved)
+                }
             }
             if let fetched {
                 Text("腾讯指数 · "+fetched.formatted(date:.abbreviated,time:.shortened)+" · 部分海外指数走势来自 Yahoo Finance")
@@ -265,7 +326,8 @@ struct MarketIndexPanel:View {
             }
         }.foregroundStyle(Ink.text).padding(16).frame(maxWidth:.infinity,alignment:.leading).surface()
     }
-    private func section(_ title:String,rows:[MarketIndex]) -> some View {
+    private var paired:Bool { wide && !split }
+    private func section(_ title:String,rows:[MarketIndex],saved:Set<String>) -> some View {
         VStack(alignment:.leading,spacing:0) {
             if !title.isEmpty {
                 HStack {
@@ -275,32 +337,32 @@ struct MarketIndexPanel:View {
                 }.padding(.horizontal,14).padding(.top,11).padding(.bottom,5)
             }
             if compact {
-                if wide {
+                if paired {
                     HStack(spacing:0) { header; header }
                 } else { header }
                 Divider()
-                if wide {
+                if paired {
                     ForEach(Array(stride(from:0,to:rows.count,by:2)),id:\.self) { n in
                         HStack(spacing:0) {
-                            row(rows[n])
-                            if n+1<rows.count { Divider().frame(height:42); row(rows[n+1]) }
+                            row(rows[n],saved:saved)
+                            if n+1<rows.count { Divider().frame(height:42); row(rows[n+1],saved:saved) }
                             else { Color.clear.frame(maxWidth:.infinity) }
                         }
                         if n+2<rows.count { Divider().padding(.horizontal,14) }
                     }
                 } else {
                     ForEach(rows) { i in
-                        row(i)
+                        row(i,saved:saved)
                         if i.id != rows.last?.id { Divider().padding(.leading,52).padding(.trailing,14) }
                     }
                 }
             } else {
-                if wide {
+                if paired {
                     LazyVGrid(columns:[GridItem(.flexible(),spacing:10),GridItem(.flexible(),spacing:10)],spacing:10) {
-                        ForEach(rows) { card($0) }
+                        ForEach(rows) { card($0,saved:saved) }
                     }.padding(10)
                 } else {
-                    VStack(spacing:10) { ForEach(rows) { card($0) } }.padding(10)
+                    VStack(spacing:10) { ForEach(rows) { card($0,saved:saved) } }.padding(10)
                 }
             }
         }.background(Ink.cardLow,in:RoundedRectangle(cornerRadius:16))
@@ -309,7 +371,7 @@ struct MarketIndexPanel:View {
     private var header:some View {
         HStack(spacing:4) {
             Text("指数名称").frame(maxWidth:.infinity,alignment:.leading)
-            Text("分时走势").frame(width:wide ? 48 : 56)
+            Text("分时走势").frame(width:paired ? 48 : 56)
             Text("点位 / 涨跌").frame(width:57,alignment:.trailing)
             Color.clear.frame(width:24,height:1)
         }.font(.system(size:10)).foregroundStyle(Ink.muted).padding(.horizontal,12).padding(.vertical,8)
@@ -319,7 +381,7 @@ struct MarketIndexPanel:View {
         guard let n=Double(i.change) else { return Ink.muted }
         return n>0 ? Ink.up : n<0 ? Ink.down : Ink.muted
     }
-    private func star(_ i:MarketIndex) -> some View {
+    private func star(_ i:MarketIndex,saved:Set<String>) -> some View {
         Button { toggle(i.id) } label: {
             Image(systemName:saved.contains(i.id) ? "star.fill" : "star")
                 .foregroundStyle(saved.contains(i.id) ? Color.orange : Ink.muted)
@@ -336,11 +398,11 @@ struct MarketIndexPanel:View {
             }.frame(maxWidth:.infinity,alignment:.leading)
         }.frame(maxWidth:.infinity,alignment:.leading)
     }
-    private func row(_ i:MarketIndex) -> some View {
+    private func row(_ i:MarketIndex,saved:Set<String>) -> some View {
         HStack(spacing:4) {
             HStack(spacing:4) {
                 identity(i)
-                IndexSparkline(index:i,revision:fetched).frame(width:wide ? 48 : 56)
+                IndexSparkline(index:i,revision:fetched).equatable().frame(width:paired ? 48 : 56)
                 VStack(alignment:.trailing,spacing:3) {
                     Text(IndexPresentation.value(i.value)).font(.system(size:14,weight:.bold)).lineLimit(1).minimumScaleFactor(0.65)
                     Text(IndexPresentation.change(i.change)).font(.system(size:10,weight:.semibold))
@@ -348,12 +410,12 @@ struct MarketIndexPanel:View {
                         .background(tint(i).opacity(0.12),in:RoundedRectangle(cornerRadius:6))
                 }.frame(width:57,alignment:.trailing)
             }.contentShape(Rectangle()).onTapGesture { open(i) }
-            star(i)
+            star(i,saved:saved)
         }.padding(.leading,12).padding(.trailing,3).padding(.vertical,8).frame(maxWidth:.infinity,minHeight:62)
     }
-    private func card(_ i:MarketIndex) -> some View {
+    private func card(_ i:MarketIndex,saved:Set<String>) -> some View {
         VStack(alignment:.leading,spacing:10) {
-            HStack { identity(i); star(i) }
+            HStack { identity(i); star(i,saved:saved) }
             HStack(alignment:.bottom) {
                 VStack(alignment:.leading,spacing:4) {
                     Text("最新点位").font(.caption).foregroundStyle(Ink.muted)
@@ -366,7 +428,7 @@ struct MarketIndexPanel:View {
                 }
             }
             Text("分时走势").font(.caption).foregroundStyle(Ink.muted)
-            IndexSparkline(index:i,revision:fetched).frame(height:52)
+            IndexSparkline(index:i,revision:fetched).equatable().frame(height:52)
         }.padding(13).frame(maxWidth:.infinity,alignment:.leading)
             .background(Ink.cardLow,in:RoundedRectangle(cornerRadius:15))
             .overlay(RoundedRectangle(cornerRadius:15).strokeBorder(Ink.stroke,lineWidth:1))

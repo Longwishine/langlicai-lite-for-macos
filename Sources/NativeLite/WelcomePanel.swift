@@ -21,6 +21,28 @@ struct WelcomePanel:View {
         let chart:Bool
     }
     private let releases:[(String,[Highlight])]=[
+        ("0.10.83",[
+            .init(title:"热力图排版",detail:"按安卓图块尺寸计算名称、涨跌幅与标志的取舍和基线位置。",chart:false),
+            .init(title:"折叠全屏工具",detail:"悬停展开缩放和退出工具，移开后收起。",chart:false)]),
+        ("0.10.82",[
+            .init(title:"热力图刷新进度",detail:"切换报价模式和周期时先显示灰色图块，收到新模式数据后逐批着色。",chart:false),
+            .init(title:"全屏点击与图表提示",detail:"扩大热力图全屏按钮的点击区域，组合图提示随深浅主题调整。",chart:true)]),
+        ("0.10.81",[
+            .init(title:"组合图与悬浮提示",detail:"组合图支持窗口内展开和退出，悬浮信息按日期、估值和开高低分层展示。",chart:true),
+            .init(title:"热力图全屏操作",detail:"全屏保留清晰的退出、缩放和复位入口，支持 Esc 返回。",chart:false),
+            .init(title:"自绘选择与关闭",detail:"周期选择、热力图选项和常用关闭按钮采用应用内绘制。",chart:false)]),
+        ("0.10.80",[
+            .init(title:"宽屏数据与持仓",detail:"数据页和持仓概览按窗口宽度并排展示，窄窗口保持原有顺序。",chart:false),
+            .init(title:"原生绘制优化",detail:"标的池滚动复用图层，图表光标独立绘制，流水按需加载。",chart:false),
+            .init(title:"流水与分享校验",detail:"保留迁移市场标记与时间精度，持仓分享使用列表所选报价时段。",chart:true)]),
+        ("0.10.79",[
+            .init(title:"组合历史覆盖",detail:"查看各持仓的历史覆盖与继承价格。覆盖变化时，区间变化按最近连续的同范围数据计算。",chart:true)]),
+        ("0.10.78",[
+            .init(title:"桌面宽屏布局",detail:"宽屏总览并排展示资产与组合图。单列桌面窗口扩展分时图和资产指标，保留窄窗口布局。",chart:false),
+            .init(title:"K 线与运行性能",detail:"按安卓周期密度展示 K 线，复用估值快照，拖动热力图窗口时减少布局重算。",chart:true),
+            .init(title:"持仓与组合图",detail:"补齐持仓卡片、分享入口与持仓天数。组合图标明历史覆盖范围，避免把缺失行情计入完整估值。",chart:true),
+            .init(title:"热力图绘制优化",detail:"热力图改用单画布和缓存布局，缩放、平移与长按复用图块位置。",chart:true),
+            .init(title:"行情批量更新",detail:"合并报价刷新，后台解码图标，减少持仓和行业图的重复计算。",chart:false)]),
         ("0.10.77",[
             .init(title:"个股与组合图表",detail:"统一个股周期选择与 K 线显示，跨市场休市时按上次收盘价延续估值。",chart:true),
             .init(title:"自选与流水面板",detail:"调整自选速览、数据设置和流水列表的布局及操作。",chart:false)]),

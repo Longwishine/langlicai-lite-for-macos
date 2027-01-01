@@ -1,5 +1,32 @@
 import Foundation
 
+/// Reuse formatters for axis and cursor labels. DateFormatter construction is
+/// expensive during pointer movement; the lock also protects shared instances.
+private final class FinancialDateLabels: @unchecked Sendable {
+    static let shared=FinancialDateLabels()
+    private struct Key:Hashable { let zone:String; let pattern:String }
+    private let lock=NSLock()
+    private var formatters:[Key:DateFormatter]=[:]
+
+    func string(_ date:Date,zone:TimeZone,pattern:String) -> String {
+        let key=Key(zone:zone.identifier,pattern:pattern)
+        lock.lock()
+        defer { lock.unlock() }
+        let formatter:DateFormatter
+        if let existing=formatters[key] { formatter=existing }
+        else {
+            let created=DateFormatter()
+            created.locale=Locale(identifier:"en_US_POSIX")
+            created.timeZone=zone
+            created.dateFormat=pattern
+            if formatters.count>=64 { formatters.removeAll(keepingCapacity:true) }
+            formatters[key]=created
+            formatter=created
+        }
+        return formatter.string(from:date)
+    }
+}
+
 enum FinancialRange: String, CaseIterable {
     case minutes5="5分钟", hour="1小时", day="全天", fiveDays="5日"
     case daily="日K", weekly="周K", monthly="月K", quarterly="季K", yearly="年K"
@@ -55,6 +82,16 @@ enum FinancialRange: String, CaseIterable {
 
 /// Shared time and price projection for the screen and exported charts.
 struct FinancialPlot {
+    // Android shows up to 120 downloaded stock bars and 60 portfolio periods.
+    static let stockCandleLimit=120
+    static let portfolioCandleLimit=60
+    static func candleLimit(stock:Bool) -> Int {
+        stock ? stockCandleLimit : portfolioCandleLimit
+    }
+    func candleBodyWidth(plotWidth:CGFloat) -> CGFloat {
+        let step=plotWidth/CGFloat(max(1,slots.count))
+        return stock ? min(12,max(1,step*0.70)) : min(12,max(1,step*0.64))
+    }
     let range:FinancialRange
     let markets:Set<Currency>
     let bars:[TrendBar]
@@ -63,9 +100,24 @@ struct FinancialPlot {
     let end:Date
     let lower:Double
     let upper:Double
+    let priceLow:Double
+    let priceHigh:Double
+    let axisLabelCharacterCount:Int
     let stock:Bool
     private let fractions:[Double]
     private let segmentStarts:[Bool]
+
+    private static func coverage(_ bar:TrendBar) -> Set<Int>? {
+        bar.valuationInputs.map {Set($0.map(\.positionIndex))}
+    }
+    private static func coverageChanged(_ a:TrendBar,_ b:TrendBar) -> Bool {
+        let left=coverage(a), right=coverage(b)
+        if let left, let right { return left != right }
+        // Local samples may lack constituent metadata. A marked partial
+        // observation cannot be joined to an unqualified complete sample.
+        return (left == nil) != (right == nil) &&
+            (a.source?.contains("部分估值")==true || b.source?.contains("部分估值")==true)
+    }
 
     static func number(_ value:Double) -> String {
         guard value.isFinite else { return "—" }
@@ -105,7 +157,7 @@ struct FinancialPlot {
     }
     static func slots(observed:[Date], range:FinancialRange, markets:Set<Currency>) -> [Date] {
         guard let first=observed.first, let last=observed.last else { return [] }
-        if range.minuteKey != nil { return Array(observed.suffix(60)) }
+        if range.minuteKey != nil { return Array(observed.suffix(portfolioCandleLimit)) }
         let c=ExchangeCalendar.calendar(groupingMarket(markets))
         let scope=markets.isEmpty ? Set([Currency.usd]) : markets
         let present=Set(observed)
@@ -123,7 +175,7 @@ struct FinancialPlot {
             guard let next=c.date(byAdding:component,value:step,to:day), next>day else { break }
             day=next
         }
-        return Array(result.suffix(60))
+        return Array(result.suffix(portfolioCandleLimit))
     }
 
     init(bars input:[TrendBar], range:FinancialRange, markets:Set<Currency>, rate:Double=1, stock:Bool=false, fillCalendarGaps:Bool=false) {
@@ -140,15 +192,23 @@ struct FinancialPlot {
             for bar in scaled {
                 let k=Self.key(bar.date,range:range,markets:markets)
                 if var old=grouped[k] {
+                    if Self.coverageChanged(old,bar) {
+                        // An OHLC range across different portfolios has no
+                        // consistent basis. Keep the latest coverage segment.
+                        grouped[k]=bar
+                        continue
+                    }
                     old.high=max(old.high,bar.high); old.low=min(old.low,bar.low)
-                    old.close=bar.close; old.date=bar.date; old.source=bar.source; grouped[k]=old
+                    old.close=bar.close; old.date=bar.date; old.source=bar.source
+                    old.valuationInputs=bar.valuationInputs; grouped[k]=old
                 } else { grouped[k]=bar }
             }
             let observed=grouped.keys.sorted()
             // Android's precomputed portfolio candles use the observed keys directly.
             // Gap-filled slots are used only for the raw sample fallback.
-            keys=stock ? Array(observed.suffix(120)) : fillCalendarGaps
-                ? Self.slots(observed:observed,range:range,markets:markets) : Array(observed.suffix(60))
+            keys=fillCalendarGaps && !stock
+                ? Self.slots(observed:observed,range:range,markets:markets)
+                : Array(observed.suffix(Self.candleLimit(stock:stock)))
             values=keys.compactMap { grouped[$0] }
         } else {
             // The last observation at an identical timestamp wins.
@@ -225,14 +285,17 @@ struct FinancialPlot {
         if values.count>1 {
             for i in 1..<values.count {
                 let a=values[i-1].date, b=values[i].date
-                breaks[i] = !calendar.isDate(a,inSameDayAs:b) ||
+                breaks[i] = (!stock && !range.candle && Self.coverageChanged(values[i-1],values[i])) ||
+                    !calendar.isDate(a,inSameDayAs:b) ||
                     (stock ? tradingMinute(b)-tradingMinute(a)>5 : b.timeIntervalSince(a)>(range == .minutes5 ? 180 : 600))
             }
         }
         self.segmentStarts=breaks
         let lo=values.map(\.low).min() ?? 0, hi=values.map(\.high).max() ?? 0
+        priceLow=lo; priceHigh=hi
         let mid=lo+(hi-lo)/2, half=max((hi-lo)*0.59,abs(mid)*0.000001,0.02)
         lower=mid-half; upper=mid+half
+        axisLabelCharacterCount=(0...2).map { Self.number(mid+half-2*half*Double($0)/2).count }.max() ?? 8
     }
     func fraction(_ index:Int) -> Double {
         fractions.indices.contains(index) ? fractions[index] : 0.5
@@ -264,17 +327,16 @@ struct FinancialPlot {
         return date.timeIntervalSince(bars[lo-1].date)<=bars[lo].date.timeIntervalSince(date) ? lo-1 : lo
     }
     func label(_ date:Date, pattern:String) -> String {
-        let f=DateFormatter()
-        f.locale=Locale(identifier:"en_US_POSIX")
-        f.timeZone=range.candle ? ExchangeCalendar.calendar(Self.groupingMarket(markets)).timeZone :
+        let zone=range.candle ? ExchangeCalendar.calendar(Self.groupingMarket(markets)).timeZone :
             stock ? ExchangeCalendar.calendar(Self.primaryMarket(markets)).timeZone : .current
-        f.dateFormat=pattern
-        return f.string(from:range.candle && !stock ? Self.key(date,range:range,markets:markets) : date)
+        let value=range.candle && !stock ? Self.key(date,range:range,markets:markets) : date
+        return FinancialDateLabels.shared.string(value,zone:zone,pattern:pattern)
     }
 
     /// Align observations to exchange minutes and carry only prices already observed.
     static func weightedMinutes(series:[[TrendBar]],factors:[Double],cash:Double,
-                                currencies:[Currency],activeMarkets:Bool=false) -> [TrendBar] {
+                                currencies:[Currency],activeMarkets:Bool=false,
+                                allowPartial:Bool=false) -> [TrendBar] {
         guard !series.isEmpty, series.count==factors.count, series.count==currencies.count,
               cash.isFinite, factors.allSatisfy({$0.isFinite && $0>0}) else { return [] }
         let calendars=Dictionary(uniqueKeysWithValues:Set(currencies).map {($0,ExchangeCalendar.calendar($0))})
@@ -303,17 +365,19 @@ struct FinancialPlot {
             }
             return map
         }
-        guard maps.allSatisfy({ !$0.isEmpty }) else { return [] }
+        guard maps.contains(where:{ !$0.isEmpty }),
+              allowPartial || maps.allSatisfy({ !$0.isEmpty }) else { return [] }
         let markets=Set(currencies), primary=primaryMarket(markets)
         let times=Set(maps.flatMap { $0.keys }).sorted()
         var last=[TrendBar?](repeating:nil,count:maps.count), result:[TrendBar]=[]
         for t in times {
-            var total=cash, complete=true
+            var total=cash, covered=0
             for i in maps.indices {
                 if let bar=maps[i][t] { last[i]=bar }
-                if let bar=last[i] { total+=bar.close*factors[i] } else { complete=false }
+                if let bar=last[i] { total+=bar.close*factors[i]; covered+=1 }
             }
-            if complete && total.isFinite && total>0 &&
+            let complete=covered==maps.count
+            if covered>0 && (complete || allowPartial) && total.isFinite && total>0 &&
                 (activeMarkets || markets.count==1 || regular(t,primary)) {
                 // A minute bucket may contain observations with seconds. Publish
                 // no earlier than the latest constituent observation in it.
@@ -324,8 +388,9 @@ struct FinancialPlot {
                     return TrendValuationInput(positionIndex:index,currency:currencies[index],observedAt:bar.date,
                         source:bar.source,carried:maps[index][t]==nil)
                 }
+                let source=complete ? (sources.isEmpty ? nil : sources.joined(separator:"/")) : "部分估值 \(covered)/\(maps.count)"
                 result.append(TrendBar(date:observedTime,open:total,high:total,low:total,close:total,
-                                       source:sources.isEmpty ? nil : sources.joined(separator:"/"),
+                                       source:source,
                                        valuationInputs:inputs))
             }
         }
@@ -335,28 +400,56 @@ struct FinancialPlot {
     /// Aggregate like-for-like calendar bars. Missing older bars can carry forward,
     /// but a later observation is never used to value an earlier date.
     static func weightedCandles(series:[[TrendBar]], factors:[Double], cash:Double,
-                                range:FinancialRange, markets:Set<Currency>) -> [TrendBar] {
+                                range:FinancialRange, markets:Set<Currency>,
+                                currencies:[Currency]?=nil, allowPartial:Bool=false) -> [TrendBar] {
         guard range.candle, !series.isEmpty, series.count==factors.count,
+              currencies == nil || currencies?.count==series.count,
+              !allowPartial || currencies?.count==series.count,
               cash.isFinite, factors.allSatisfy({$0.isFinite && $0>0}) else { return [] }
         let maps:[[Date:TrendBar]]=series.map { rows in
             var map:[Date:TrendBar]=[:]
-            for bar in rows.sorted(by:{$0.date<$1.date}) {
-                guard [bar.open,bar.high,bar.low,bar.close].allSatisfy({$0.isFinite && $0>0}),
+            // Resolve duplicate timestamps before reducing daily inputs into a
+            // wider period. The last valid observation at a timestamp wins.
+            var unique:[Date:TrendBar]=[:]
+            for bar in rows {
+                guard bar.date.timeIntervalSince1970.isFinite,
+                      [bar.open,bar.high,bar.low,bar.close].allSatisfy({$0.isFinite && $0>0}),
                       bar.high>=max(bar.open,bar.close),bar.low<=min(bar.open,bar.close) else { continue }
-                map[key(bar.date,range:range,markets:markets)]=bar
+                unique[bar.date]=bar
+            }
+            for bar in unique.values.sorted(by:{$0.date<$1.date}) {
+                let periodKey=key(bar.date,range:range,markets:markets)
+                if var old=map[periodKey] {
+                    if coverageChanged(old,bar) {
+                        map[periodKey]=bar
+                        continue
+                    }
+                    old.high=max(old.high,bar.high); old.low=min(old.low,bar.low)
+                    old.close=bar.close; old.date=bar.date; old.source=bar.source
+                    old.valuationInputs=bar.valuationInputs
+                    map[periodKey]=old
+                } else { map[periodKey]=bar }
             }
             return map
         }
-        guard maps.allSatisfy({ !$0.isEmpty }) else { return [] }
-        let allKeys=Array(Set(maps.flatMap {$0.keys})).sorted().suffix(60)
+        guard maps.contains(where:{ !$0.isEmpty }),
+              allowPartial || maps.allSatisfy({ !$0.isEmpty }) else { return [] }
+        let allKeys=Array(Set(maps.flatMap {$0.keys})).sorted().suffix(portfolioCandleLimit)
         let sorted=maps.map {$0.keys.sorted()}
         var cursors=Array(repeating:0,count:maps.count), result:[TrendBar]=[]
         for key in allKeys {
-            var o=cash,h=cash,l=cash,c=cash,complete=true,barTime=Date.distantPast
+            var o=cash,h=cash,l=cash,c=cash,covered=0,barTime=Date.distantPast
+            var inputs:[TrendValuationInput]=[]
             for i in maps.indices {
+                guard !sorted[i].isEmpty else { continue }
                 while cursors[i]+1<sorted[i].count && sorted[i][cursors[i]+1]<=key { cursors[i]+=1 }
                 let k=sorted[i][cursors[i]]
-                guard k<=key, let bar=maps[i][k] else { complete=false; break }
+                guard k<=key, let bar=maps[i][k] else { continue }
+                covered+=1
+                if let currencies {
+                    inputs.append(TrendValuationInput(positionIndex:i,currency:currencies[i],
+                        observedAt:bar.date,source:bar.source,carried:k != key))
+                }
                 barTime=max(barTime,bar.date)
                 let factor=factors[i]
                 if k==key {
@@ -368,8 +461,11 @@ struct FinancialPlot {
                     o+=value; h+=value; l+=value; c+=value
                 }
             }
-            if complete && l>0 && [o,h,l,c].allSatisfy(\.isFinite) {
-                result.append(TrendBar(date:barTime,open:o,high:max(h,o,c),low:min(l,o,c),close:c))
+            let complete=covered==maps.count
+            if covered>0 && (complete || allowPartial) && l>0 && [o,h,l,c].allSatisfy(\.isFinite) {
+                let source=complete ? nil : "部分估值 \(covered)/\(maps.count)"
+                result.append(TrendBar(date:barTime,open:o,high:max(h,o,c),low:min(l,o,c),close:c,
+                    source:source,valuationInputs:currencies == nil ? nil : inputs))
             }
         }
         return result

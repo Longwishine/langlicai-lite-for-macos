@@ -40,6 +40,7 @@ struct OverviewPage: View {
     var open: (String)->Void
     var write: ()->Void
     var wide=false
+    var split=false
     var openWatchlist:((String)->Void)?=nil
     @State private var watchFilter = "全部"
     @State private var searchingWatchlist = false
@@ -53,13 +54,30 @@ struct OverviewPage: View {
         }
     }
     var body: some View {
-        let v = store.valuation
-        TokenStage(market:store.poolMarket,select:open)
+        TokenStage(market:store.poolMarket,rowCount:wide ? 2 : 4,select:open)
             .padding(.bottom,-6)
             .contextMenu {
                 ForEach(["美股","港股","沪深"],id:\.self) { m in Button(m) { store.poolMarket = m } }
             }
-        VStack(alignment:.leading,spacing:0) {
+        if split {
+            HStack(alignment:.top,spacing:14) {
+                assetCard
+                    .frame(maxWidth:.infinity,alignment:.topLeading)
+                PortfolioTrend(wide:true)
+                    .frame(maxWidth:.infinity,alignment:.topLeading)
+            }
+        } else {
+            assetCard
+            PortfolioTrend(wide:wide,expanded:wide)
+        }
+        WatchlistCard(open:openWatchlist ?? open,wide:split)
+        if store.state.holdings.isEmpty && !store.preview {
+            Button("录入第一笔交易",action:write).frame(maxWidth:.infinity).padding(12).surface()
+        }
+    }
+    private var assetCard: some View {
+        let v=store.valuation
+        return VStack(alignment:.leading,spacing:0) {
             HStack {
                 Text("股市账户总资产").font(.system(size:12.2,weight:.bold)).foregroundStyle(Ink.muted)
                 Spacer(minLength:4)
@@ -76,43 +94,56 @@ struct OverviewPage: View {
             }.padding(.top,14)
             Text(status(v)).font(.system(size:12)).foregroundStyle(Ink.muted)
                 .padding(.top,4).padding(.bottom,17.5)
-            let day = v.dayComplete && v.hasData ? v.day : nil
-            let profit = v.profit
-            let profitBasis = v.cash + v.cost
-            HStack(spacing:6) {
-                let dayTitle=store.advanced && WeekendMarket.windowStart(entries:store.data.entries,now:Date()) != nil
-                    ? (WeekendMarket.isRealWeekend(Date()) ? "周末变动" : "休市变动") : "今日收益"
-                MetricTile(title:dayTitle,value:day.map { money($0,store.currency,signed:true) } ?? "—",
-                    detail:day.map { percent($0,v.opening)+(v.dayUnavailable>0 ? " · 部分行情缺失" : "") } ?? "",color:day.map(Ink.movement) ?? Ink.muted,primary:true,
-                    share:day.map { d in { share(dayTitle,money(d,store.currency,signed:true),percent(d,v.opening)) } },
-                    action:{ noticeTitle="收益"; notice = v.dayUnavailable>0 ? "\(v.dayUnavailable) 只证券缺少可用行情，显示已取得的部分收益" : "按交易时段与上次收盘价计算，行情可能延迟。" })
-                MetricTile(title:"浮动盈亏",value:profit.map { money($0,store.currency,signed:true) } ?? "—",
-                    detail:profit.map { percent($0,profitBasis) } ?? "",color:profit.map(Ink.movement) ?? Ink.muted,emphasis:true,
-                    share:profit.map { p in { share("浮动盈亏",money(p,store.currency,signed:true),percent(p,profitBasis)) } })
-            }.fixedSize(horizontal:false,vertical:true)
-            HStack(spacing:6) {
-                let total = max(0,v.market) + max(0,v.cash)
-                MetricTile(title:"持仓市值",value:v.total != nil ? money(v.market,store.currency) : "—",
-                    detail:v.total != nil ? "占比 " + percent(v.market,total) : "")
-                MetricTile(title:v.cash < 0 ? "融资余额" : "可用现金",value:v.complete && v.hasData ? money(v.cash,store.currency) : "—",
-                    detail:v.cash < 0 ? "融资买入中" : v.total != nil ? "占比 " + percent(max(0,v.cash),total) : "",
-                    color:v.cash < 0 ? Ink.down : Ink.text,action:{
-                        noticeTitle="分币种余额"
-                        notice=store.state.cash.isEmpty ? "暂无现金流水" : Currency.allCases.map { c in
-                            c.rawValue+"  "+money(store.state.cash[c] ?? 0,c)
-                        }.joined(separator:"\n")
-                    })
-            }.fixedSize(horizontal:false,vertical:true).padding(.top,6)
+            if wide && !split {
+                HStack(spacing:6) {
+                    dayTile(v); profitTile(v); marketTile(v); cashTile(v)
+                }.fixedSize(horizontal:false,vertical:true)
+            } else {
+                HStack(spacing:6) {
+                    dayTile(v); profitTile(v)
+                }.fixedSize(horizontal:false,vertical:true)
+                HStack(spacing:6) {
+                    marketTile(v); cashTile(v)
+                }.fixedSize(horizontal:false,vertical:true).padding(.top,6)
+            }
         }
         .padding(.horizontal,18.5).padding(.vertical,19).surface(hero:true,radius:22)
         .windowSheet(isPresented:Binding(get:{notice != nil},set:{if !$0 { notice=nil; noticeTitle="收益" }}),width:400,height:240) {
             WindowNoticeContent(title:noticeTitle,message:notice ?? "",actions:[("好",{ notice=nil })])
         }
-        PortfolioTrend(wide:wide)
-        WatchlistCard(open:openWatchlist ?? open,wide:wide)
-        if store.state.holdings.isEmpty && !store.preview {
-            Button("录入第一笔交易",action:write).frame(maxWidth:.infinity).padding(12).surface()
-        }
+    }
+    private func dayTile(_ v:Valuation) -> some View {
+        let day=v.dayComplete && v.hasData ? v.day : nil
+        let title=store.advanced && WeekendMarket.windowStart(entries:store.data.entries,now:Date()) != nil
+            ? (WeekendMarket.isRealWeekend(Date()) ? "周末变动" : "休市变动") : "今日收益"
+        return MetricTile(title:title,value:day.map { money($0,store.currency,signed:true) } ?? "—",
+            detail:day.map { percent($0,v.opening)+(v.dayUnavailable>0 ? " · 部分行情缺失" : "") } ?? "",
+            color:day.map(Ink.movement) ?? Ink.muted,primary:true,uniform:wide && !split,
+            share:day.map { d in { share(title,money(d,store.currency,signed:true),percent(d,v.opening)) } },
+            action:{ noticeTitle="收益"; notice = v.dayUnavailable>0 ? "\(v.dayUnavailable) 只证券缺少可用行情，显示已取得的部分收益" : "按交易时段与上次收盘价计算，行情可能延迟。" })
+    }
+    private func profitTile(_ v:Valuation) -> some View {
+        let profit=v.profit, basis=v.cash+v.cost
+        return MetricTile(title:"浮动盈亏",value:profit.map { money($0,store.currency,signed:true) } ?? "—",
+            detail:profit.map { percent($0,basis) } ?? "",color:profit.map(Ink.movement) ?? Ink.muted,emphasis:true,uniform:wide && !split,
+            share:profit.map { p in { share("浮动盈亏",money(p,store.currency,signed:true),percent(p,basis)) } })
+    }
+    private func marketTile(_ v:Valuation) -> some View {
+        let total=max(0,v.market)+max(0,v.cash)
+        return MetricTile(title:"持仓市值",value:v.total != nil ? money(v.market,store.currency) : "—",
+            detail:v.total != nil ? "占比 " + percent(v.market,total) : "",uniform:wide && !split)
+    }
+    private func cashTile(_ v:Valuation) -> some View {
+        let total=max(0,v.market)+max(0,v.cash)
+        return MetricTile(title:v.cash < 0 ? "融资余额" : "可用现金",
+            value:v.complete && v.hasData ? money(v.cash,store.currency) : "—",
+            detail:v.cash < 0 ? "融资买入中" : v.total != nil ? "占比 " + percent(max(0,v.cash),total) : "",
+            color:v.cash < 0 ? Ink.down : Ink.text,uniform:wide && !split,action:{
+                noticeTitle="分币种余额"
+                notice=store.state.cash.isEmpty ? "暂无现金流水" : Currency.allCases.map { c in
+                    c.rawValue+"  "+money(store.state.cash[c] ?? 0,c)
+                }.joined(separator:"\n")
+            })
     }
     func status(_ v: Valuation) -> String {
         if !v.hasData { return "暂无账本" }
@@ -165,25 +196,24 @@ struct HoldingsPage: View {
     var wide=false
     @AppStorage("holdingsCompact") private var compact = true
     @AppStorage("holdingsCompactShowChange") private var showChange = false
-    @State private var filter = "全部"
-    var ranked: [Position] {
-        let snapshot = store.data, quotes=store.valuationQuotes
-        return store.state.holdings.filter { filter == "全部" || $0.currency.rawValue == filter }.sorted {
-            func value(_ p: Position) -> Decimal {
-                let v = p.shares * (quotes[p.symbol]?.price ?? 0)
-                return p.currency == .usd ? v : snapshot.fx?.convert(v,from:p.currency,to:.usd) ?? 0
-            }
-            return value($0) == value($1) ? $0.symbol < $1.symbol : value($0) > value($1)
-        }
-    }
     var body: some View {
+        let snapshot = HoldingsSnapshot(state: store.state, quotes: HoldingQuoteSelection.quotes(store.state.holdings,store:store),
+                                        fx: store.data.fx, currency: store.currency)
+        let ranked = snapshot.rows
         HStack {
             Text("明细").font(NativeTypography.heading(23)).frame(height:30,alignment:.leading)
                 .offset(y:1.5)
             Spacer()
         }.padding(.bottom,6)
-        AllocationCard(open:allocation)
-        if !store.state.holdings.isEmpty { HoldingsWeather().padding(.bottom,-2) }
+        if wide && !store.state.holdings.isEmpty {
+            HStack(alignment:.top,spacing:14) {
+                AllocationCard(open:allocation).frame(maxWidth:.infinity,alignment:.topLeading)
+                HoldingsWeather(wide:true).frame(maxWidth:.infinity,alignment:.topLeading)
+            }
+        } else {
+            AllocationCard(open:allocation)
+            if !store.state.holdings.isEmpty { HoldingsWeather().padding(.bottom,-2) }
+        }
         VStack(alignment:.leading,spacing:10) {
             HStack(spacing:6) {
                 Image(systemName:"briefcase").font(.system(size:13,weight:.bold))
@@ -195,13 +225,10 @@ struct HoldingsPage: View {
                     ViewModeToggle(compact:$compact)
                 }
                 if !ranked.isEmpty {
-                    Button { share(ranked) } label:{
+                    Button { share(ranked.map(\.position)) } label:{
                         ShareGlyph().frame(width:29,height:27).background(Ink.pill,in:RoundedRectangle(cornerRadius:8))
                     }.buttonStyle(.plain).help("分享持仓组合").accessibilityLabel("分享持仓组合")
                 }
-            }
-            if !compact && !ranked.isEmpty {
-                SegmentBar(options:["全部","USD","CNY","HKD"],selection:$filter,label:{$0})
             }
             if ranked.isEmpty {
                 Text("暂无持仓。记录入金和买入后，持仓会显示在这里。").font(.system(size:13.5))
@@ -236,15 +263,14 @@ struct HoldingsPage: View {
             } else if !compact && wide {
                 LazyVGrid(columns:[GridItem(.flexible(),spacing:10),GridItem(.flexible(),spacing:10)],spacing:10) {
                     ForEach(ranked) { p in
-                        Button { open(p.symbol) } label: {
-                            HoldingRow(position:p,compact:false).padding(12).surface(radius:14)
-                        }.buttonStyle(.plain).contextMenu { holdingActions(p) }
+                        HoldingRow(metrics:p,compact:false,open:{ open(p.position.symbol) })
+                            .padding(12).surface(radius:14).contextMenu { holdingActions(p.position) }
                     }
                 }
             } else if !compact {
                 ForEach(ranked) { p in
-                    Button { open(p.symbol) } label: { HoldingRow(position:p,compact:false) }
-                        .buttonStyle(.plain).contextMenu { holdingActions(p) }
+                    HoldingRow(metrics:p,compact:false,open:{ open(p.position.symbol) })
+                        .contextMenu { holdingActions(p.position) }
                     Divider()
                 }
             }
@@ -260,11 +286,11 @@ struct HoldingsPage: View {
         }.font(.system(size:10)).foregroundStyle(Ink.muted).padding(.horizontal,12).padding(.vertical,9)
             .frame(maxWidth:.infinity)
     }
-    func holdingButton(_ p:Position) -> some View {
-        Button { open(p.symbol) } label: {
-            HoldingRow(position:p,compact:true,showChange:showChange,narrow:wide)
+    func holdingButton(_ row:HoldingMetrics) -> some View {
+        Button { open(row.position.symbol) } label: {
+            HoldingRow(metrics:row,compact:true,showChange:showChange,narrow:wide)
                 .padding(.horizontal,12).frame(maxWidth:.infinity)
-        }.buttonStyle(.plain).contextMenu { holdingActions(p) }
+        }.buttonStyle(.plain).contextMenu { holdingActions(row.position) }
     }
     @ViewBuilder func holdingActions(_ p:Position) -> some View {
         if store.advanced && p.currency == .usd {

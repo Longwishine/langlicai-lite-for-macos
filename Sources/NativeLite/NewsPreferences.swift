@@ -87,7 +87,7 @@ struct NewsSettings: View {
     private var rules:NewsPreferences { .decode(raw) }
     var body: some View {
         VStack(alignment:.leading,spacing:14) {
-            HStack { Text("新闻设置").font(.title2.bold()); Spacer(); Button("完成") { dismiss() } }
+            HStack { Text("新闻设置").font(.title2.bold()); Spacer(); AndroidInlineButton(title:"完成") { dismiss() } }
             SegmentBar(options:["关注词","屏蔽设置"],selection:$mode,label:{$0})
             HStack {
                 TextField(mode=="关注词" ? "公司、代码或关键词" : "输入要屏蔽的关键词",text:$entry).textFieldStyle(.roundedBorder)
@@ -111,7 +111,7 @@ struct NewsSettings: View {
                                 ForEach(NewsPreferences.words(p),id:\.self) { word in
                                     Toggle(word,isOn:Binding(get:{!rules.suppressed.contains(NewsPreferences.key(word))},set:{ enabled in
                                         edit { if enabled { $0.suppressed.remove(NewsPreferences.key(word)) } else { $0.suppressed.insert(NewsPreferences.key(word)) } }
-                                    }))
+                                    })).toggleStyle(AndroidLabeledToggleStyle())
                                 }
                             }
                         }
@@ -124,7 +124,7 @@ struct NewsSettings: View {
                         ForEach(NewsPreferences.media,id:\.self) { media in
                             Toggle(media,isOn:Binding(get:{!rules.blockedMedia.contains(media)},set:{ enabled in
                                 edit { if enabled { $0.blockedMedia.remove(media) } else { $0.blockedMedia.insert(media) } }
-                            }))
+                            })).toggleStyle(AndroidLabeledToggleStyle())
                         }
                     }
                 }.frame(maxWidth:.infinity,alignment:.leading)

@@ -56,7 +56,7 @@ struct AdvisorPage:View {
                 Text("理财师").font(.system(size:25,weight:.bold))
                 Spacer()
                 Button("设置") { settings=true }.buttonStyle(.plain).foregroundStyle(Ink.muted)
-                if back == nil { Button("关闭") { dismiss() } }
+                if back == nil { AndroidCloseButton { dismiss() } }
             }
             Text("提问可联网检索 · 调用可能计费").font(.caption).foregroundStyle(Ink.muted)
             ScrollViewReader { proxy in
@@ -85,7 +85,7 @@ struct AdvisorPage:View {
                     if let last=messages.last { withAnimation { proxy.scrollTo(last.id,anchor:.bottom) } }
                 }
             }
-            Toggle("结合本机持仓",isOn:$includeHoldings).toggleStyle(.checkbox).font(.caption)
+            Toggle("结合本机持仓",isOn:$includeHoldings).toggleStyle(AndroidLabeledToggleStyle()).font(.caption)
             HStack(alignment:.bottom,spacing:8) {
                 TextField("输入问题",text:$draft,axis:.vertical).textFieldStyle(.roundedBorder).lineLimit(2...6).disabled(busy)
                 Button { if voice.listening { voice.stop() } else { Task { await voice.start { draft=$0 } } } } label: {

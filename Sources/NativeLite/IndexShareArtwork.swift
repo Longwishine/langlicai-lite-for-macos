@@ -36,9 +36,9 @@ struct IndexShareArtwork:View {
                     .font(.system(size:12)).foregroundStyle(muted)
             }.frame(width:468,height:26).position(x:270,y:230)
             if !bars.isEmpty {
-                TrendArtworkPlot(bars:bars,rate:1,candles:["day","week","month"].contains(period),tint:tint,showAmounts:true,
-                    range:period=="day" ? .daily : period=="week" ? .weekly : period=="month" ? .monthly : period=="five" ? .fiveDays : .day,
-                    dark:dark)
+                let range:FinancialRange=period=="day" ? .daily : period=="week" ? .weekly : period=="month" ? .monthly : period=="five" ? .fiveDays : .day
+                let plot=FinancialPlot(bars:bars,range:range,markets:[.usd])
+                TrendArtworkPlot(plot:plot,candles:range.candle,tint:tint,showAmounts:true,dark:dark)
                     .frame(width:468,height:460).position(x:270,y:492)
             }
             WorldMap(indices:[index]).frame(width:468,height:160).position(x:270,y:802)

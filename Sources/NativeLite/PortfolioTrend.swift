@@ -3,14 +3,14 @@ import Charts
 
 /// A constituent observation used to value a portfolio point. The timestamp is
 /// the provider's observation time, never a synthetic trade timestamp.
-struct TrendValuationInput: Equatable {
+struct TrendValuationInput: Equatable, Sendable {
     let positionIndex:Int
     let currency:Currency
     let observedAt:Date
     let source:String?
     let carried:Bool
 }
-struct TrendBar: Identifiable, Equatable {
+struct TrendBar: Identifiable, Equatable, Sendable {
     var date: Date
     var open: Double
     var high: Double
@@ -27,6 +27,31 @@ enum PortfolioTrendSignature {
         let balances=Currency.allCases.map {"\($0.rawValue):\(number(cash[$0] ?? 0))"}.joined(separator:"|")
         let rates=fx.map {"\(number($0.cny))|\(number($0.hkd))"} ?? "missing"
         return [range,currency.rawValue,preview ? "preview" : "live",holdings,balances,rates].joined(separator:";")
+    }
+}
+/// Shares short-lived history requests between the portfolio and symbol panels.
+/// Failed requests are cached briefly to avoid repeated retries while navigating.
+actor PortfolioHistoryCache {
+    static let shared=PortfolioHistoryCache()
+    private struct Key:Hashable { let symbol:String; let period:String }
+    private struct Item { let bars:[TrendBar]; let expires:Date }
+    private var cached:[Key:Item]=[:]
+    private var running:[Key:Task<[TrendBar],Never>]=[:]
+
+    func load(symbol:String,period:String,operation:@escaping @Sendable () async -> [TrendBar]) async -> [TrendBar] {
+        let key=Key(symbol:symbol,period:period)
+        if let item=cached[key], item.expires>Date() { return item.bars }
+        if let task=running[key] { return await task.value }
+        let task=Task { await operation() }
+        running[key]=task
+        let bars=await task.value
+        running[key]=nil
+        let ttl:TimeInterval=bars.isEmpty ? 5 : 45
+        if cached.count>=256, let oldest=cached.min(by:{$0.value.expires<$1.value.expires})?.key {
+            cached[oldest]=nil
+        }
+        cached[key]=Item(bars:bars,expires:Date().addingTimeInterval(ttl))
+        return bars
     }
 }
 enum PortfolioHistory {
@@ -123,6 +148,11 @@ enum PortfolioHistory {
         }
     }
     static func minutes(_ symbol:String,five:Bool) async -> [TrendBar] {
+        await PortfolioHistoryCache.shared.load(symbol:symbol,period:five ? "minutes5d" : "minutes1d") {
+            await loadMinutes(symbol,five:five)
+        }
+    }
+    private static func loadMinutes(_ symbol:String,five:Bool) async -> [TrendBar] {
         let now=Date()
         let points=await tencentMinutes(symbol,five:five)
         guard currencyForSymbol(symbol) == .usd else { return points }
@@ -188,10 +218,27 @@ enum PortfolioHistory {
         }
         return Array(result.values.sorted {$0.date<$1.date}.suffix(120))
     }
-    static func candles(_ symbol:String, period:String) async -> [TrendBar] {
+    static func candles(_ symbol:String, period:String, quoteHint:Quote?=nil) async -> [TrendBar] {
+        let yahoo=UserDefaults.standard.bool(forKey:"yahooEquityHistoryFallback")
+        return await PortfolioHistoryCache.shared.load(symbol:symbol,period:"candle:"+period+(yahoo ? ":yahoo" : "")) {
+            await loadCandles(symbol,period:period,quoteHint:quoteHint,allowYahoo:yahoo)
+        }
+    }
+    static func yahooFallbackPeriod(symbol:String,period:String,enabled:Bool) -> YahooEquityDailyHistory.Period? {
+        guard enabled, currencyForSymbol(symbol) == .usd,
+              YahooEquityDailyHistory.yahooSymbol(symbol) != nil else { return nil }
+        return YahooEquityDailyHistory.Period(rawValue:period)
+    }
+    private static func loadCandles(_ symbol:String, period:String, quoteHint:Quote?,allowYahoo:Bool) async -> [TrendBar] {
         let supported=["day","week","month","season","year","m1","m5","m15","m30","m60","m120"]
-        guard supported.contains(period), let code=await MarketService.historyCode(symbol) else { return [] }
+        guard supported.contains(period) else { return [] }
         let currency=currencyForSymbol(symbol)
+        func fallback() async -> [TrendBar] {
+            guard let yahooPeriod=yahooFallbackPeriod(symbol:symbol,period:period,enabled:allowYahoo),
+                  !Task.isCancelled else { return [] }
+            return await YahooEquityDailyHistory.fetch(symbol:symbol,period:yahooPeriod)
+        }
+        guard let code=await MarketService.historyCode(symbol,quoteHint:quoteHint) else { return await fallback() }
         let url:String
         if period.hasPrefix("m") && period != "month" {
             guard currency == .cny else { return [] }
@@ -200,26 +247,25 @@ enum PortfolioHistory {
             let path=currency == .usd ? "usfqkline" : "fqkline"
             url="https://web.ifzq.gtimg.cn/appstock/app/\(path)/get?param=\(code),\(period),,,120,qfq"
         }
-        guard let data=try? await MarketService.request(url) else { return [] }
-        return parseCandles(data:data,code:code,period:period,currency:currency,now:Date())
+        if let data=try? await MarketService.request(url) {
+            let bars=parseCandles(data:data,code:code,period:period,currency:currency,now:Date())
+            if !bars.isEmpty { return bars }
+        }
+        return await fallback()
     }
-    static func portfolio(_ positions: [Position], cash: [Currency:Decimal], fx: FX?, period: String) async -> [TrendBar] {
+    static func portfolio(_ positions: [Position], cash: [Currency:Decimal], fx: FX?, period: String, quoteHints:[String:Quote]=[:]) async -> [TrendBar] {
         guard !positions.isEmpty else { return [] }
-        if let fx, (fx.cny <= 0 || fx.hkd <= 0) {
-            guard positions.allSatisfy({$0.currency == .usd}),
-                  cash.allSatisfy({$0.key == .usd || $0.value == 0}) else { return [] }
+        func usd(_ value:Decimal,_ currency:Currency) -> Decimal? {
+            if value==0 || currency == .usd { return value }
+            return fx?.safeConvert(value,from:currency,to:.usd)
         }
         var cashUSD=0.0
         for (c,v) in cash {
-            if c == .usd { cashUSD += NSDecimalNumber(decimal:v).doubleValue }
-            else if let fx { cashUSD += NSDecimalNumber(decimal:fx.convert(v,from:c,to:.usd)).doubleValue }
-            else if v != 0 { return [] }
+            guard let amount=usd(v,c) else { return [] }
+            cashUSD += NSDecimalNumber(decimal:amount).doubleValue
         }
         let factors: [Double] = positions.compactMap { p in
-            let rate: Decimal
-            if p.currency == .usd { rate=1 }
-            else if let fx { rate=fx.convert(1,from:p.currency,to:.usd) }
-            else { return nil }
+            guard let rate=usd(1,p.currency) else { return nil }
             return NSDecimalNumber(decimal:p.shares*rate).doubleValue
         }
         guard factors.count==positions.count else { return [] }
@@ -227,30 +273,31 @@ enum PortfolioHistory {
         let series=await withTaskGroup(of:(Int,[TrendBar]).self,returning:[[TrendBar]].self) { group in
             var next=0, results=Array(repeating:[TrendBar](),count:positions.count)
             func start(_ i: Int) {
-                let s=positions[i].symbol
+                let s=positions[i].symbol, hint=quoteHints[s]
                 group.addTask {
                     let bars: [TrendBar]
-                    if ["day","week","month"].contains(period) { bars=await candles(s,period:period) }
+                    if ["day","week","month"].contains(period) { bars=await candles(s,period:period,quoteHint:hint) }
                     else { bars=await minutes(s,five:period=="5d" || mixed) }
                     return (i,bars)
                 }
             }
             while next<min(4,positions.count) { start(next); next += 1 }
             for await (i,bars) in group {
+                guard !Task.isCancelled else { group.cancelAll(); break }
                 results[i]=bars
                 if next<positions.count { start(next); next += 1 }
             }
             return results
         }
-        guard !Task.isCancelled, series.allSatisfy({ !$0.isEmpty }) else { return [] }
+        guard !Task.isCancelled, series.contains(where:{ !$0.isEmpty }) else { return [] }
         if ["day","week","month"].contains(period) {
             let range:FinancialRange = period=="day" ? .daily : period=="week" ? .weekly : .monthly
             return FinancialPlot.weightedCandles(series:series,factors:factors,cash:cashUSD,
-                range:range,markets:Set(positions.map(\.currency)))
+                range:range,markets:Set(positions.map(\.currency)),currencies:positions.map(\.currency),allowPartial:true)
         }
         let currencies=positions.map(\.currency)
         let out=FinancialPlot.weightedMinutes(series:series,factors:factors,cash:cashUSD,
-            currencies:currencies,activeMarkets:mixed)
+            currencies:currencies,activeMarkets:mixed,allowPartial:true)
         if mixed { return PortfolioMinuteWindows.window(out,period:period,currencies:currencies) }
         if period=="5m" { return out.filter {$0.date >= (out.last?.date ?? .distantPast).addingTimeInterval(-300)} }
         if period=="1h" { return out.filter {$0.date >= (out.last?.date ?? .distantPast).addingTimeInterval(-3600)} }
@@ -260,51 +307,95 @@ enum PortfolioHistory {
 private struct TrendRangePicker:View {
     let ranges:[String]
     @Binding var selection:String
-    private func weight(_ i:Int) -> CGFloat { i<2 ? 1.12 : 0.94 }
     var body:some View {
-        GeometryReader { geo in
-            let width=max(0,geo.size.width-5.6)
-            let total=ranges.indices.reduce(CGFloat.zero) {$0+weight($1)}
-            HStack(spacing:0) {
-                ForEach(ranges.indices,id:\.self) { i in
-                    let active=selection==ranges[i]
-                    Button {
-                        if !active { withAnimation(.easeInOut(duration:0.18)) { selection=ranges[i] } }
-                    } label: {
-                        Text(ranges[i]).font(.system(size:11.25,weight:active ? .bold : .regular))
-                            .foregroundStyle(active ? Ink.text : Ink.muted).lineLimit(1).minimumScaleFactor(0.65)
-                            .frame(width:total>0 ? width*weight(i)/total : 0,height:33.75)
-                            .background {
-                                if active {
-                                    RoundedRectangle(cornerRadius:8.5)
-                                        .fill(LinearGradient(colors:[Ink.adaptive(0x686a6d,0xffffff),Ink.adaptive(0x505153,0xe0e4e9)],
-                                            startPoint:.topLeading,endPoint:.bottomTrailing))
-                                        .overlay(RoundedRectangle(cornerRadius:8.5).strokeBorder(Ink.adaptive(0x77797d,0xd3d8df),lineWidth:0.75))
-                                }
-                            }
-                    }.buttonStyle(.plain).accessibilityAddTraits(active ? .isSelected : [])
-                }
-            }.padding(2.8).controlSurface(radius:11.25,pill:true)
-        }.frame(height:39.4)
+        AndroidSegmentControl(options:ranges,selection:$selection,distribution:.trend,title:{$0})
+    }
+}
+
+/// Shared by the inline chart and its window-content presentation.
+@MainActor final class PortfolioTrendPresentation:ObservableObject {
+    @Published var isExpanded=false
+    @Published var range="全天"
+    @Published var bars:[TrendBar]=[]
+    @Published var loading=false
+    @Published var retry=0
+    @Published var refreshFailed=false
+    @Published var lastRefresh:Date?
+    @Published var barsIdentity=""
+}
+
+/// Place this overlay on the root content, above the navigation and scroll view.
+struct PortfolioTrendFullscreen:View {
+    static func chartHeight(availableHeight:CGFloat) -> CGFloat {
+        max(80,availableHeight-226)
+    }
+    @EnvironmentObject private var presentation:PortfolioTrendPresentation
+    @FocusState private var focused:Bool
+    var body:some View {
+        if presentation.isExpanded {
+            GeometryReader { geo in
+                PortfolioTrend(wide:true,expanded:true,fullscreen:true,
+                               availableChartHeight:Self.chartHeight(availableHeight:geo.size.height),
+                               compactHeader:geo.size.width<500)
+                    .padding(14)
+                    .frame(maxWidth:.infinity,maxHeight:.infinity,alignment:.top)
+            }
+            .background(Ink.background)
+            .focusable().focused($focused)
+            .onAppear { focused=true }
+            .onExitCommand { presentation.isExpanded=false }
+        }
     }
 }
 
 struct PortfolioTrend: View {
     var wide=false
-    private var chartHeight:CGFloat { wide ? 200.6 : 159.4 }
+    var expanded=false
+    var fullscreen=false
+    var availableChartHeight:CGFloat?=nil
+    var compactHeader:Bool?=nil
+    private var compactTitle:Bool { compactHeader ?? !wide }
+    @EnvironmentObject private var presentation:PortfolioTrendPresentation
+    private var chartHeight:CGFloat {
+        if let availableChartHeight, fullscreen { return max(80,availableChartHeight) }
+        if expanded { return FinancialRange(range).candle ? 240 : 270 }
+        return wide ? 200.6 : 159.4
+    }
     @EnvironmentObject var store: PortfolioStore
-    @State private var range="全天"
-    @State private var bars: [TrendBar]=[]
-    @State private var loading=false
+    private var range:String { presentation.range }
+    private var bars:[TrendBar] {
+        get { presentation.bars }
+        nonmutating set { presentation.bars=newValue }
+    }
+    private var loading:Bool {
+        get { presentation.loading }
+        nonmutating set { presentation.loading=newValue }
+    }
     @AppStorage("shareAmounts") private var shareAmounts=false
+    @AppStorage("yahooEquityHistoryFallback") private var yahooHistoryFallback=false
     @Environment(\.colorScheme) private var scheme
     private let ranges=["5分钟","1小时","全天","5日","日K","周K","月K"]
-    @State private var retry=0
-    @State private var refreshFailed=false
-    @State private var lastRefresh:Date?
+    private var retry:Int {
+        get { presentation.retry }
+        nonmutating set { presentation.retry=newValue }
+    }
+    private var refreshFailed:Bool {
+        get { presentation.refreshFailed }
+        nonmutating set { presentation.refreshFailed=newValue }
+    }
+    private var lastRefresh:Date? {
+        get { presentation.lastRefresh }
+        nonmutating set { presentation.lastRefresh=newValue }
+    }
+    private var barsIdentity:String {
+        get { presentation.barsIdentity }
+        nonmutating set { presentation.barsIdentity=newValue }
+    }
+    @State private var showingCoverage=false
+    private var orderedPositions:[Position] { store.state.holdings.sorted {$0.id<$1.id} }
     var key: String {
         PortfolioTrendSignature.make(positions:store.state.holdings,cash:store.state.cash,fx:store.data.fx,
-                                     currency:store.currency,range:range,preview:store.preview)+";\(retry)"
+                                     currency:store.currency,range:range,preview:store.preview)+";\(retry);\(yahooHistoryFallback)"
     }
     private var plotBars:[TrendBar] {
         guard !store.preview, !["日K","周K","月K"].contains(range) else { return bars }
@@ -326,9 +417,13 @@ struct PortfolioTrend: View {
     private var conversionRate:Double {
         store.currency == .usd ? 1 : NSDecimalNumber(decimal:store.currency == .cny ? store.data.fx?.cny ?? 0 : store.data.fx?.hkd ?? 0).doubleValue
     }
-    private func change(_ visible:[TrendBar]) -> (amount:Decimal,base:Decimal)? {
-        guard let first=visible.first, let last=visible.last, conversionRate>0, visible.count>1 else { return nil }
-        if range == "全天" {
+    private func partialCoverage(_ bars:[TrendBar],expected:Int) -> Int? {
+        guard expected>0 else { return nil }
+        return bars.compactMap { $0.valuationInputs?.count }.filter {$0<expected}.min()
+    }
+    private func change(_ visible:[TrendBar],segment:ArraySlice<TrendBar>) -> (amount:Decimal,base:Decimal)? {
+        guard let first=segment.first, let last=segment.last, conversionRate>0, segment.count>1 else { return nil }
+        if range == "全天" && partialCoverage(visible,expected:store.state.holdings.count)==nil {
             let v=Valuation.calculate(store.state,quotes:store.data.quotes,fx:store.data.fx,currency:store.currency)
             let base=v.opening+v.cash
             if v.dayComplete && base>0 { return (v.day,base) }
@@ -344,7 +439,7 @@ struct PortfolioTrend: View {
             if value==0 { return true }
             let usd:Decimal
             if currency == .usd { usd=value }
-            else if let fx=store.data.fx, fx.cny>0, fx.hkd>0 { usd=fx.convert(value,from:currency,to:.usd) }
+            else if let amount=store.data.fx?.safeConvert(value,from:currency,to:.usd) { usd=amount }
             else { return false }
             total+=NSDecimalNumber(decimal:usd).doubleValue
             return true
@@ -360,7 +455,7 @@ struct PortfolioTrend: View {
             if value==0 { return true }
             let usd:Decimal
             if currency == .usd { usd=value }
-            else if let fx=store.data.fx, fx.cny>0, fx.hkd>0 { usd=fx.convert(value,from:currency,to:.usd) }
+            else if let amount=store.data.fx?.safeConvert(value,from:currency,to:.usd) { usd=amount }
             else { return false }
             total+=NSDecimalNumber(decimal:usd).doubleValue
             return true
@@ -382,50 +477,83 @@ struct PortfolioTrend: View {
         formatter.locale=Locale(identifier:"en_US_POSIX")
         formatter.dateFormat="MM-dd HH:mm"
         let feed=visible.last?.source
-        let source=store.preview ? "示例预览" : (["日K","周K","月K"].contains(range) ? "腾讯 K 线加权" :
+        let candleSource=range.hasSuffix("K") ? PortfolioCoverage.candleSource(visible) : ""
+        let source=store.preview ? "示例预览" : (["日K","周K","月K"].contains(range) ? candleSource :
             feed=="本地采样" ? "本地盘中采样" : feed?.contains("百度")==true ? "\(feed ?? "百度")盘中加权" : "腾讯盘中加权")
         let carried=visible.last?.valuationInputs?.contains(where:{$0.carried}) == true
         return formatter.string(from:date)+" · "+source+(carried ? " · 含继承估值" : "")+" · 当前汇率"
     }
     var body: some View {
         let visible=plotBars
-        let delta=change(visible)
+        let expected=store.state.holdings.count
+        let segment=PortfolioCoverage.latestSegment(visible,expected:expected)
+        let consistent=segment.count==visible.count
+        let delta=change(visible,segment:segment)
+        let partial=partialCoverage(visible,expected:expected)
         VStack(alignment:.leading,spacing:0) {
             HStack(spacing:5.6) {
                 Text("持仓组合表现").font(NativeTypography.heading(15.94)); Spacer(minLength:2)
-                Text("仅盘中 · 分钟回填")
-                    .font(.system(size:9.4)).foregroundStyle(Ink.muted)
-                    .padding(.horizontal,7.5).padding(.vertical,2.8).background(Ink.pill,in:RoundedRectangle(cornerRadius:8))
-                if !visible.isEmpty && conversionRate>0 {
+                if !compactTitle, let partial {
+                    Button { showingCoverage=true } label: {
+                        Text("覆盖最低 \(partial)/\(expected)")
+                            .font(.system(size:9.4)).foregroundStyle(Ink.muted)
+                            .padding(.horizontal,7.5).padding(.vertical,2.8)
+                            .background(Ink.pill,in:RoundedRectangle(cornerRadius:8))
+                    }.buttonStyle(.plain).help("查看历史行情覆盖")
+                } else if !compactTitle {
+                    Text("仅盘中 · 分钟回填")
+                        .font(.system(size:9.4)).foregroundStyle(Ink.muted)
+                        .padding(.horizontal,7.5).padding(.vertical,2.8).background(Ink.pill,in:RoundedRectangle(cornerRadius:8))
+                }
+                if !visible.isEmpty && conversionRate>0 && partial==nil {
                     CopyImageButton(plain:true) {
                         TrendArtwork(bars:visible,range:range,rate:conversionRate,currency:store.currency,
                                      showAmounts:shareAmounts,dark:scheme == .dark,sample:store.preview,
                                      markets:Set(store.state.holdings.map(\.currency)),baseline:previousClose,cost:chartCost)
                     }
-                } else {
-                    Color.clear.frame(width:39.4,height:1)
                 }
+                Button {
+                    presentation.isExpanded.toggle()
+                } label: {
+                    HStack(spacing:4) {
+                        AndroidControlIcon(symbol:fullscreen ? .collapse : .expand,size:17)
+                        if fullscreen { Text("退出").font(.system(size:12,weight:.semibold)) }
+                    }
+                    .frame(minWidth:32,minHeight:30)
+                    .padding(.horizontal,fullscreen ? 5 : 0)
+                    .background(Ink.pill,in:RoundedRectangle(cornerRadius:8))
+                    .contentShape(Rectangle())
+                }.buttonStyle(AndroidPressStyle())
+                    .help(fullscreen ? "退出全屏 · Esc" : "展开持仓组合表现")
+                    .accessibilityLabel(fullscreen ? "退出全屏" : "展开持仓组合表现")
             }.frame(height:39.4)
             HStack(alignment:.center) {
                 Text(chartValue(visible)).font(.custom("HelveticaNeue-Bold",size:22)).lineLimit(1).minimumScaleFactor(0.6)
                 Spacer(minLength:4)
+                if compactTitle, let partial {
+                    Button { showingCoverage=true } label: {
+                        Text("覆盖 \(partial)/\(expected)").font(.system(size:10,weight:.medium))
+                            .foregroundStyle(Ink.muted).padding(5)
+                            .background(Ink.pill,in:RoundedRectangle(cornerRadius:8))
+                    }.buttonStyle(AndroidPressStyle()).help("查看历史行情覆盖")
+                }
                 Text(store.currency.rawValue).font(.system(size:11.25,weight:.bold)).foregroundStyle(Ink.muted)
             }.frame(height:31.9)
             if let change=delta {
                 HStack(spacing:8) {
-                    Text("区间变化").font(NativeTypography.heading(12.2))
+                    Text(!consistent ? "同范围变化" : partial == nil ? "区间变化" : "部分区间变化").font(NativeTypography.heading(12.2))
                     Text(money(change.amount,store.currency,signed:true)).font(.custom("HelveticaNeue-Bold",size:12.5))
                     Text((change.amount>0 ? "+" : "")+percent(change.amount,change.base)).font(.custom("HelveticaNeue-Bold",size:12.2))
                 }.foregroundStyle(Ink.movement(change.amount)).lineLimit(1).minimumScaleFactor(0.7)
                     .frame(height:21.6)
             } else {
-                Text("等待更多数据点").font(.system(size:12)).foregroundStyle(Ink.muted).frame(height:21.6)
+                Text(partial != nil && !consistent ? "等待同范围数据" : "等待更多数据点").font(.system(size:12)).foregroundStyle(Ink.muted).frame(height:21.6)
             }
             let rate=conversionRate
             if !visible.isEmpty && rate>0 {
                 PortfolioFinancialChart(bars:visible,range:FinancialRange(range),
                     markets:Set(store.state.holdings.map(\.currency)),rate:rate,
-                    cost:chartCost,baseline:previousClose)
+                    cost:partial == nil ? chartCost : nil,baseline:partial == nil ? previousClose : nil)
                     .id(range)
                     .frame(height:chartHeight).padding(.top,6.6)
             } else {
@@ -443,17 +571,23 @@ struct PortfolioTrend: View {
                     }
                 }.frame(height:chartHeight).padding(.top,6.6)
             }
-            TrendRangePicker(ranges:ranges,selection:$range).padding(.top,8.4)
+            TrendRangePicker(ranges:ranges,selection:$presentation.range).padding(.top,8.4)
             if refreshFailed && !visible.isEmpty, let lastRefresh {
                 Text("更新失败 · 保留上次曲线 · "+lastRefresh.formatted(date:.omitted,time:.shortened))
                     .font(.system(size:10.3)).foregroundStyle(Ink.muted).lineLimit(1)
                     .frame(height:23.4,alignment:.leading).padding(.top,3.75)
             } else {
-                Text(chartStamp(visible)).font(.system(size:10.3)).foregroundStyle(Ink.muted).lineLimit(1)
+                Text((partial.map {"部分持仓估值 · 至少 \($0)/\(expected) · "} ?? "")+chartStamp(visible)).font(.system(size:10.3)).foregroundStyle(Ink.muted).lineLimit(1)
                     .frame(height:23.4,alignment:.leading).padding(.top,3.75)
             }
         }.foregroundStyle(Ink.text).padding(.horizontal,14.1).padding(.top,8.5).padding(.bottom,11.25).surface()
-        .task(id:key) {
+        .windowSheet(isPresented:$showingCoverage,width:480,height:520) {
+            PortfolioCoveragePanel(bars:visible,positions:orderedPositions,quotes:store.data.quotes,
+                                   close:{ showingCoverage=false })
+        }
+        .task(id:key+";"+String(presentation.isExpanded)+";"+String(fullscreen)) {
+            // Only the visible presentation owns the refresh task.
+            guard presentation.isExpanded == fullscreen else { return }
             if store.preview {
                 let total=store.valuation.total.map {NSDecimalNumber(decimal:$0).doubleValue} ?? 0
                 let day=store.valuation.dayComplete && conversionRate>0
@@ -461,12 +595,16 @@ struct PortfolioTrend: View {
                 bars=PortfolioHistory.preview(totalUSD:conversionRate>0 ? total/conversionRate : 0,range:range,change:day)
                 loading=false; return
             }
-            let positions=store.state.holdings, cash=store.state.cash, fx=store.data.fx
+            let positions=orderedPositions, cash=store.state.cash, fx=store.data.fx, quotes=store.data.quotes
             let period=["5分钟":"5m","1小时":"1h","全天":"1d","5日":"5d","日K":"day","周K":"week","月K":"month"][range] ?? "1d"
-            loading=true; bars=[]; refreshFailed=false; lastRefresh=nil
+            let identity=PortfolioTrendSignature.make(positions:positions,cash:cash,fx:nil,currency:.usd,range:range,preview:false)
+            if barsIdentity != identity {
+                bars=[]; lastRefresh=nil; barsIdentity=identity
+            }
+            loading=true; refreshFailed=false
             guard !positions.isEmpty else { loading=false; return }
             while !Task.isCancelled {
-                let result=await PortfolioHistory.portfolio(positions,cash:cash,fx:fx,period:period)
+                let result=await PortfolioHistory.portfolio(positions,cash:cash,fx:fx,period:period,quoteHints:quotes)
                 guard !Task.isCancelled else { return }
                 refreshFailed=result.isEmpty
                 if !result.isEmpty {

@@ -28,6 +28,18 @@ enum SecuritySearch {
             SecurityHit(id:$0.id,name:aliases[$0.id]?.first ?? $0.name,market:$0.market,category:$0.category)
         }
     }()
+    private static let names=Dictionary(uniqueKeysWithValues:catalog.map {($0.id,$0.name)})
+    static func displayName(_ symbol:String) -> String? {
+        guard let name=names[symbol], !name.isEmpty, name != symbol else { return nil }
+        return name
+    }
+    static func resolvedName(_ symbol:String,position:String,quote:String?) -> String {
+        for candidate in [position,quote ?? ""] {
+            let name=candidate.trimmingCharacters(in:.whitespacesAndNewlines)
+            if !name.isEmpty && name != symbol { return name }
+        }
+        return displayName(symbol) ?? symbol
+    }
     static func local(_ query: String) -> [SecurityHit] {
         let q=query.trimmingCharacters(in:.whitespacesAndNewlines)
         guard !q.isEmpty else { return [] }
@@ -86,7 +98,7 @@ struct WatchSearchPage: View {
             HStack {
                 Text("搜索加入自选").font(.title2.bold())
                 Spacer()
-                Button("关闭") { dismiss() }
+                AndroidCloseButton { dismiss() }
             }
             TextField("搜索代码或名称，如 NVDA、腾讯、600519",text:$query)
                 .textFieldStyle(.roundedBorder)

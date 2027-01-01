@@ -68,6 +68,82 @@ final class FinancialPlotTests:XCTestCase {
         XCTAssertEqual(out[2].low,135)
         XCTAssertEqual(out[2].close,137)
     }
+    func testPartialCandlesKeepOriginalIndicesAndNeverUseFuturePrices() {
+        let end=day(2026,6,30)
+        let dates=(0..<120).map {end.addingTimeInterval(Double($0-119)*86400)}
+        let a=dates.map {bar($0,100,102)}
+        let recent=[bar(dates[118],20,21),bar(dates[119],21,22)]
+        let strict=FinancialPlot.weightedCandles(series:[a,[],recent],factors:[1,2,3],
+            cash:10,range:.daily,markets:[.usd])
+        XCTAssertTrue(strict.isEmpty)
+        let partial=FinancialPlot.weightedCandles(series:[a,[],recent],factors:[1,2,3],
+            cash:10,range:.daily,markets:[.usd],currencies:[.usd,.usd,.usd],allowPartial:true)
+        XCTAssertEqual(partial.count,60)
+        XCTAssertEqual(partial.first?.source,"部分估值 1/3")
+        XCTAssertEqual(partial.last?.source,"部分估值 2/3")
+        XCTAssertEqual(partial.last?.valuationInputs?.map(\.positionIndex),[0,2])
+        XCTAssertEqual(partial.last?.close,10+102+22*3)
+        XCTAssertTrue(partial.allSatisfy { row in
+            (row.valuationInputs ?? []).allSatisfy {$0.observedAt<=row.date}
+        })
+        XCTAssertFalse(partial.first?.valuationInputs?.contains(where:{$0.positionIndex==2}) ?? true)
+    }
+    func testPartialCandlesBecomeCompleteOnlyAfterFirstObservation() {
+        let d1=day(2026,6,1), d2=day(2026,6,2), d3=day(2026,6,3)
+        let result=FinancialPlot.weightedCandles(series:[[bar(d1,100,101),bar(d2,101,102),bar(d3,102,103)],
+            [bar(d3,20,21)]],factors:[1,2],cash:0,range:.daily,markets:[.usd],
+            currencies:[.usd,.usd],allowPartial:true)
+        XCTAssertEqual(result.map(\.source),["部分估值 1/2","部分估值 1/2",nil])
+        XCTAssertEqual(result.last?.close,103+21*2)
+        XCTAssertEqual(result.last?.valuationInputs?.count,2)
+    }
+    func testWeeklyReducerCombinesDailyOHLCAndDeduplicates() {
+        let d1=day(2026,6,1), d2=day(2026,6,2), d3=day(2026,6,3)
+        let rows=[bar(d1,100,101),bar(d2,101,110),bar(d2,101,105),bar(d3,105,102)]
+        let result=FinancialPlot.weightedCandles(series:[rows],factors:[1],cash:0,
+            range:.weekly,markets:[.usd],currencies:[.usd],allowPartial:true)
+        XCTAssertEqual(result.count,1)
+        XCTAssertEqual(result.first?.open,100)
+        XCTAssertEqual(result.first?.high,107)
+        XCTAssertEqual(result.first?.low,99)
+        XCTAssertEqual(result.first?.close,102)
+    }
+    func testPartialMinutesDoNotBackfillMissingOrLaterPositions() {
+        let t=day(2026,6,1,10), later=t.addingTimeInterval(60)
+        func point(_ d:Date,_ v:Double) -> TrendBar {
+            TrendBar(date:d,open:v,high:v,low:v,close:v)
+        }
+        let series=[[point(t,100),point(later,101)],[],[point(later,20)]]
+        let result=FinancialPlot.weightedMinutes(series:series,factors:[1,2,3],cash:10,
+            currencies:[.usd,.usd,.usd],activeMarkets:true,allowPartial:true)
+        XCTAssertEqual(result.map(\.close),[110,171])
+        XCTAssertEqual(result.map(\.source),["部分估值 1/3","部分估值 2/3"])
+        XCTAssertEqual(result.last?.valuationInputs?.map(\.positionIndex),[0,2])
+        XCTAssertTrue(FinancialPlot.weightedMinutes(series:series,factors:[1,2,3],cash:10,
+            currencies:[.usd,.usd,.usd]).isEmpty)
+    }
+    func testCoverageChangeBreaksLineAndPreservesLatestCandleBasis() {
+        let t=day(2026,6,1,10)
+        func marked(_ date:Date,_ price:Double,_ indices:[Int]) -> TrendBar {
+            var b=bar(date,price,price+1)
+            b.valuationInputs=indices.map {
+                TrendValuationInput(positionIndex:$0,currency:.usd,observedAt:date,source:"腾讯",carried:false)
+            }
+            if indices.count<2 { b.source="部分估值 1/2" }
+            return b
+        }
+        let a=marked(t,100,[0]), b=marked(t.addingTimeInterval(60),200,[0,1])
+        let c=marked(t.addingTimeInterval(120),201,[0,1])
+        let line=FinancialPlot(bars:[a,b,c],range:.day,markets:[.usd])
+        XCTAssertTrue(line.startsSegment(1))
+        XCTAssertFalse(line.startsSegment(2))
+        let candle=FinancialPlot(bars:[a,b,c],range:.weekly,markets:[.usd])
+        XCTAssertEqual(candle.bars.count,1)
+        XCTAssertEqual(candle.bars.first?.open,200)
+        XCTAssertEqual(candle.bars.first?.high,204)
+        XCTAssertEqual(candle.bars.first?.valuationInputs?.map(\.positionIndex),[0,1])
+        XCTAssertNil(candle.bars.first?.source)
+    }
     func testPreviewCandlesHaveRealBodiesAndIndependentWicks() {
         for range in ["日K","周K","月K"] {
             let bars=PortfolioHistory.preview(totalUSD:10000,range:range,now:day(2026,12,30,12))
@@ -166,6 +242,38 @@ final class AndroidFinancialProjectionTests:XCTestCase {
 }
 
 extension FinancialPlotTests {
+    func testCalendarDensityMatchesStockAndPortfolioWindows() {
+        let calendar=ExchangeCalendar.calendar(.usd)
+        let origin=day(2000,1,3)
+        let cases:[(FinancialRange,Calendar.Component,Int)]=[
+            (.daily,.day,1),(.weekly,.day,7),(.monthly,.month,1),
+            (.quarterly,.month,3),(.yearly,.year,1),(.minute5,.minute,5)
+        ]
+        for (range,component,step) in cases {
+            let rows=(0..<150).map { i in
+                bar(calendar.date(byAdding:component,value:i*step,to:origin)!,100,101)
+            }
+            let stock=FinancialPlot(bars:rows,range:range,markets:[.usd],stock:true)
+            let portfolio=FinancialPlot(bars:rows,range:range,markets:[.usd])
+            XCTAssertEqual(stock.bars.count,120,range.rawValue)
+            XCTAssertEqual(portfolio.bars.count,60,range.rawValue)
+            XCTAssertEqual(stock.slots.count,120,range.rawValue)
+            XCTAssertEqual(portfolio.slots.count,60,range.rawValue)
+            XCTAssertEqual(portfolio.fraction(0),0.5/60,accuracy:0.000001)
+            XCTAssertEqual(portfolio.fraction(59),59.5/60,accuracy:0.000001)
+            XCTAssertEqual(portfolio.candleBodyWidth(plotWidth:300),3.2,accuracy:0.000001)
+            XCTAssertEqual(stock.candleBodyWidth(plotWidth:300),1.75,accuracy:0.000001)
+        }
+    }
+
+    func testPortfolioWidthUsesSlotsEvenWhenTradingDayIsMissing() {
+        let rows=[bar(day(2026,6,1),100,101),bar(day(2026,6,3),101,102)]
+        let plot=FinancialPlot(bars:rows,range:.daily,markets:[.usd],fillCalendarGaps:true)
+        XCTAssertEqual(plot.slots.count,3)
+        XCTAssertEqual(plot.candleBodyWidth(plotWidth:30),6.4,accuracy:0.000001)
+        XCTAssertEqual(plot.fraction(1),5.0/6,accuracy:0.000001)
+    }
+
     func testStockLunchUsesTradingMinutesForPositionAndSegments() {
         for market in [Currency.cny,.hkd] {
             let c=ExchangeCalendar.calendar(market)

@@ -1,5 +1,6 @@
 import SwiftUI
 import CoreText
+import AppKit
 
 private let quoteScale:CGFloat = 0.9375
 
@@ -92,19 +93,27 @@ private struct QuoteModeCard:View {
     let selected:Bool
     let reduceMotion:Bool
     @Environment(\.colorScheme) private var scheme
+    @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.tokenStagePaused) private var paused
+    @State private var visible=true
+    private func updateVisibility(_ frame:CGRect) {
+        guard let size=NSApp.mainWindow?.contentView?.bounds.size else { return }
+        let next=frame.intersects(CGRect(origin:.zero,size:size))
+        if next != visible { visible=next }
+    }
     private var foreground:Color { selected ? .white : Color(white:0.65) }
     private func rgb(_ hex:UInt32) -> Color {
         Color(red:Double((hex>>16)&255)/255,green:Double((hex>>8)&255)/255,blue:Double(hex&255)/255)
     }
     var body:some View {
-        TimelineView(.animation(minimumInterval:1/24,paused:!pro || !selected || reduceMotion)) { timeline in
-            let phase=timeline.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy:14)/14
-            GeometryReader { geo in
-                let activeSession=pro && selected ? QuoteModeLayout.session(timeline.date) : ""
-                ZStack(alignment:.topLeading) {
-                    Canvas { ctx,size in
-                        drawBackground(&ctx,size:size,phase:phase)
-                    }
+        GeometryReader { geo in
+            ZStack(alignment:.topLeading) {
+                TimelineView(.animation(minimumInterval:1/24,paused:!pro || !selected || reduceMotion || paused || !visible || scenePhase != .active)) { timeline in
+                    let phase=timeline.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy:14)/14
+                    Canvas { ctx,size in drawBackground(&ctx,size:size,phase:phase) }
+                }
+                TimelineView(.periodic(from:.now,by:60)) { timeline in
+                    let activeSession=pro && selected ? QuoteModeLayout.session(timeline.date) : ""
                     VStack(alignment:.leading,spacing:0) {
                         HStack {
                             if pro {
@@ -153,11 +162,13 @@ private struct QuoteModeCard:View {
                     .foregroundStyle(foreground)
                     .padding(.horizontal,15*quoteScale).padding(.vertical,14*quoteScale)
                 }
+            }
                 .clipShape(RoundedRectangle(cornerRadius:20*quoteScale))
                 .overlay(RoundedRectangle(cornerRadius:20*quoteScale)
                     .strokeBorder(pro ? Color.white.opacity(selected ? 0.52 : 0.19) : Color.gray.opacity(selected ? 0.6 : 0.22),
                                   lineWidth:pro && selected ? 1.25 : 1))
-            }
+            .onAppear { updateVisibility(geo.frame(in:.global)) }
+            .onChange(of:geo.frame(in:.global)) { _,frame in updateVisibility(frame) }
         }
         .contentShape(RoundedRectangle(cornerRadius:20*quoteScale))
         .accessibilityElement(children:.ignore)

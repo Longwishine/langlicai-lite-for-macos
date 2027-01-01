@@ -153,6 +153,7 @@ enum TokenMotion {
 }
 struct TokenStage: View {
     var market: String
+    var rowCount=4
     var select: (String)->Void
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.tokenStagePaused) private var paused
@@ -161,8 +162,9 @@ struct TokenStage: View {
     private var running:Bool { visible && !paused && scenePhase == .active }
     private var tokens: [String] { market == "港股" ? TokenCatalog.hk : market == "沪深" ? TokenCatalog.cn : TokenCatalog.us }
     private func shuffle() {
-        var buckets=Array(repeating:[String](),count:4)
-        for (i,symbol) in tokens.shuffled().enumerated() { buckets[i%4].append(symbol) }
+        let count=max(1,rowCount)
+        var buckets=Array(repeating:[String](),count:count)
+        for (i,symbol) in tokens.shuffled().enumerated() { buckets[i%count].append(symbol) }
         rows=buckets
     }
     private func updateVisibility(_ frame:CGRect) {
@@ -176,9 +178,10 @@ struct TokenStage: View {
                 .onAppear { updateVisibility(geo.frame(in:.global)) }
                 .onChange(of:geo.frame(in:.global)) { _,frame in updateVisibility(frame) }
         }
-        .frame(height:280*TokenMotion.displayScale)
+        .frame(height:CGFloat(max(1,rowCount))*70*TokenMotion.displayScale)
         .onAppear { shuffle() }
         .onChange(of:market) { _,_ in shuffle() }
+        .onChange(of:rowCount) { _,_ in shuffle() }
     }
 }
 struct MetricTile: View {
@@ -188,6 +191,7 @@ struct MetricTile: View {
     var color: Color = Ink.text
     var primary = false
     var emphasis = false
+    var uniform = false
     var share: (() -> Void)?
     var action: (() -> Void)?
     var body: some View {
@@ -207,7 +211,7 @@ struct MetricTile: View {
             Text(detail).font(.system(size:10.3)).foregroundStyle(color == Ink.text ? Ink.muted : color)
                 .lineLimit(1).minimumScaleFactor(0.7).padding(.top,3.75)
         }.padding(.horizontal,11.25).padding(.vertical,primary || emphasis ? 8.5 : 11)
-            .frame(maxWidth:.infinity,minHeight:primary || emphasis ? 94 : 80,alignment:.leading)
+            .frame(maxWidth:.infinity,minHeight:uniform || primary || emphasis ? 94 : 80,alignment:.leading)
             .background(primary ? Ink.overviewPrimary : Ink.overviewTile,in:RoundedRectangle(cornerRadius:13))
             .contentShape(Rectangle()).onTapGesture { action?() }
     }

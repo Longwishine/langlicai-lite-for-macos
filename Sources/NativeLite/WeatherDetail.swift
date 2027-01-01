@@ -29,7 +29,7 @@ struct WeatherDetail: View {
                                        worst:valid.map(\.0).min() ?? 0,dispersion:dispersion,dark:scheme == .dark)
                     }
                 }
-                Button("关闭") { dismiss() }
+                AndroidCloseButton { dismiss() }
             }
             if let score {
                 HStack(spacing:14) {
@@ -98,7 +98,7 @@ struct WeatherIndexSelection: View {
     var marketSelection=false
     var body: some View {
         VStack(alignment:.leading,spacing:14) {
-            HStack { Text("选择指数").font(.title2.bold()); Spacer(); Button("完成") { dismiss() } }
+            HStack { Text("选择指数").font(.title2.bold()); Spacer(); AndroidInlineButton(title:"完成") { dismiss() } }
             ScrollView {
                 LazyVStack(alignment:.leading,spacing:12) {
                     ForEach(indices) { index in
@@ -109,7 +109,7 @@ struct WeatherIndexSelection: View {
                             if enabled == marketSelection { ids.insert(index.id) } else { ids.remove(index.id) }
                             if marketSelection { selected=ids.sorted().joined(separator:"|") }
                             else { excluded=ids.sorted().joined(separator:"|") }
-                        }))
+                        })).toggleStyle(AndroidLabeledToggleStyle())
                     }
                 }
             }

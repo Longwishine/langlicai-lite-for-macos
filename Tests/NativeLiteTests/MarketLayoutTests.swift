@@ -2,6 +2,12 @@ import XCTest
 @testable import NativeLite
 
 final class MarketLayoutTests:XCTestCase {
+    func testWorldMapUsesAvailableDesktopWidth() {
+        XCTAssertEqual(MarketMapLayout.height(width:341,wide:false,split:false),140.625)
+        XCTAssertEqual(MarketMapLayout.height(width:720,wide:true,split:false),196.875)
+        XCTAssertEqual(MarketMapLayout.height(width:1080,wide:true,split:true),360)
+        XCTAssertEqual(MarketMapLayout.height(width:960,wide:true,split:true),360)
+    }
     func testMapBreadthOmitsMissingAndNonFiniteChanges() {
         let breadth=MarketMapBreadth(changes:["1.2","-0.3","0","—","nan","inf",""])
         XCTAssertEqual(breadth.up,1); XCTAssertEqual(breadth.flat,1)

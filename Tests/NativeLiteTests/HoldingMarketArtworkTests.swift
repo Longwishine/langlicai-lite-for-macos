@@ -7,9 +7,9 @@ final class HoldingMarketArtworkTests:XCTestCase {
     func testHoldingLayoutKeepsAllOrdinaryPortfoliosAndBoundsExports() {
         XCTAssertEqual(HoldingShareLayout.visibleCount(20),20)
         XCTAssertEqual(HoldingShareLayout.visibleCount(120),120)
-        XCTAssertEqual(HoldingShareLayout.visibleCount(121),120)
-        for n in [1,6,7,20,120] {
-            let h=HoldingShareLayout.height(count:n,hasStage:true,hasAmount:true,hasTail:false)
+        XCTAssertEqual(HoldingShareLayout.visibleCount(121),121)
+        for n in [1,6,7,20,120,500] {
+            let h=HoldingShareLayout.height(count:n,hasStage:true,hasAmount:true)
             let scale=HoldingShareLayout.scale(height:h)
             XCTAssertLessThanOrEqual(540*h*scale*scale,16_000_001)
             XCTAssertLessThanOrEqual(h*scale,16_000)

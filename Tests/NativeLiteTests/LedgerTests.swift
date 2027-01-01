@@ -1,6 +1,20 @@
 import XCTest
 @testable import NativeLite
 final class LedgerTests: XCTestCase {
+    func testHoldingAgeStartsAtReopeningAndIgnoresVoids() throws {
+        let day:TimeInterval=86400
+        let t=Date(timeIntervalSince1970:1_700_000_000)
+        let buy=Entry(kind:.buy,currency:.usd,symbol:"AAPL",date:t,amount:100,shares:1,price:100)
+        let sell=Entry(kind:.sell,currency:.usd,symbol:"AAPL",date:t.addingTimeInterval(day),amount:100,shares:1,price:100)
+        var reopened=buy
+        reopened.id=UUID(); reopened.date=t.addingTimeInterval(3*day)
+        var voided=buy
+        voided.id=UUID(); voided.voided=true
+        let state=try LedgerState.replay([buy,sell,reopened,voided])
+        let position=try XCTUnwrap(state.holdings.first)
+        XCTAssertEqual(state.heldDays(position,now:t.addingTimeInterval(5.5*day)),2)
+        XCTAssertNil(state.heldDays(position,now:t))
+    }
     func testQuoteMoneyRetainsMarketPrecision() {
         XCTAssertEqual(quoteMoney(Decimal(string:"1.23456")!,.cny),"¥1.23456")
         XCTAssertEqual(quoteMoney(Decimal(string:"1234.5")!,.usd),"$1,234.50")

@@ -14,13 +14,8 @@ struct WindowNoticeContent:View {
             }
             HStack(spacing:10) {
                 ForEach(actions.indices,id:\.self) { i in
-                    Button(action:actions[i].1) {
-                        Text(actions[i].0).font(.system(size:14,weight:.semibold))
-                            .frame(maxWidth:.infinity,minHeight:42)
-                            .foregroundStyle(i==actions.count-1 ? Ink.adaptive(0x14161a,0xffffff) : Ink.text)
-                            .background(i==actions.count-1 ? Ink.adaptive(0xe8ecf2,0x1a1e24) : Ink.pill,
-                                        in:RoundedRectangle(cornerRadius:13))
-                    }.buttonStyle(.plain)
+                    AndroidActionButton(title:actions[i].0,
+                        style:i==actions.count-1 ? .primary : .secondary,action:actions[i].1)
                 }
             }
         }.padding(20).frame(maxWidth:.infinity,maxHeight:.infinity,alignment:.topLeading)

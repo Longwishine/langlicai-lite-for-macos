@@ -1,54 +1,9 @@
 import SwiftUI
 import AppKit
 
-enum HeatmapRegularLoader {
-    struct Report {
-        var received=0
-        var failedBatches=0
-    }
-    @MainActor static func fetch(_ symbols:[String],
-        request:@escaping ([String]) async throws -> [String:Quote] = { try await MarketService.quotes($0) },
-        progress:@escaping @MainActor ([String:Quote])->Void) async -> Report {
-        let batches=stride(from:0,to:symbols.count,by:60).map { Array(symbols[$0..<min($0+60,symbols.count)]) }
-        var report=Report()
-        await withTaskGroup(of:([String:Quote]?,Int).self) { group in
-            var next=0
-            func start(_ index:Int) {
-                let batch=batches[index]
-                group.addTask {
-                    guard !Task.isCancelled else { return (nil,index) }
-                    return (try? await request(batch),index)
-                }
-            }
-            while next<min(10,batches.count) && !Task.isCancelled { start(next); next+=1 }
-            for await (result,_) in group {
-                guard !Task.isCancelled else { group.cancelAll(); break }
-                if let result {
-                    report.received+=result.count
-                    progress(result)
-                } else { report.failedBatches+=1 }
-                if next<batches.count { start(next); next+=1 }
-            }
-        }
-        return report
-    }
-}
-
 enum HeatmapHistoryPlan {
     static func selected(_ quotes:[String:Quote],symbols:Set<String>) -> [String:Quote] {
         quotes.filter { symbols.contains($0.key) }
-    }
-}
-
-private struct HeatmapCorners:Shape {
-    func path(in rect:CGRect) -> Path {
-        let x=rect.width, y=rect.height, arm=min(x,y)*0.34
-        var p=Path()
-        p.move(to:CGPoint(x:0,y:arm)); p.addLine(to:.zero); p.addLine(to:CGPoint(x:arm,y:0))
-        p.move(to:CGPoint(x:x-arm,y:0)); p.addLine(to:CGPoint(x:x,y:0)); p.addLine(to:CGPoint(x:x,y:arm))
-        p.move(to:CGPoint(x:0,y:y-arm)); p.addLine(to:CGPoint(x:0,y:y)); p.addLine(to:CGPoint(x:arm,y:y))
-        p.move(to:CGPoint(x:x-arm,y:y)); p.addLine(to:CGPoint(x:x,y:y)); p.addLine(to:CGPoint(x:x,y:y-arm))
-        return p
     }
 }
 
@@ -79,6 +34,41 @@ enum HeatmapPageViewport {
         guard old.width>0, old.height>0 else { return .zero }
         return bounded(CGSize(width:pan.width*new.width/old.width,
                               height:pan.height*new.height/old.height),size:new,scale:scale)
+    }
+}
+
+@MainActor final class HeatmapHoverState:ObservableObject {
+    @Published private(set) var stock:CatalogStock?
+    func show(_ stock:CatalogStock) {
+        guard self.stock?.id != stock.id else { return }
+        self.stock=stock
+    }
+    func clear() {
+        guard stock != nil else { return }
+        stock=nil
+    }
+}
+
+/// Only this overlay observes long-press movement.
+private struct HeatmapHoverOverlay:View {
+    @ObservedObject var preview:HeatmapHoverState
+    @ObservedObject var book:HeatmapQuoteBook
+    var body:some View {
+        if let stock=preview.stock, let quote=book.quotes[stock.id] {
+            HStack(spacing:10) {
+                StockBadge(symbol:stock.id,size:30)
+                VStack(alignment:.leading,spacing:2) {
+                    Text(stock.name+" · "+stock.id).font(.system(size:13,weight:.bold))
+                    Text(stock.group).font(.caption2).foregroundStyle(Ink.muted)
+                }
+                Spacer()
+                Text(money(quote.price,currencyForSymbol(stock.id))).font(.system(size:13,weight:.bold))
+                if let n=book.change(for:stock.id) {
+                    Text(String(format:"%+.2f%%",n)).foregroundStyle(n>=0 ? Ink.up : Ink.down).font(.caption.bold())
+                }
+            }.padding(10).background(.regularMaterial,in:RoundedRectangle(cornerRadius:12))
+                .padding(8).allowsHitTesting(false)
+        }
     }
 }
 
@@ -227,13 +217,20 @@ struct HeatmapPage: View {
     @AppStorage("mapSmartExplained") private var smartExplained=false
     @State private var explainSmart=false
     @State private var panel:MapPanel?
-    @State private var hovered:CatalogStock?
+    // Store the reference without observing it in the page.
+    @State private var hoverState=HeatmapHoverState()
     @State private var zoom:CGFloat=1
     @State private var zoomStart:CGFloat=1
     @State private var pan:CGSize = .zero
     @State private var panStart:CGSize = .zero
     @State private var zoomPanStart:CGSize = .zero
     @State private var magnifying=false
+    @State private var fullscreenToolsExpanded=false
+    @State private var renderLayout:HeatmapRenderLayout?
+    @State private var liveResizing=false
+    @State private var holdingsEntries:[Entry]?
+    @State private var holdingsIndex:[String:Position]=[:]
+    @State private var holdingsCatalog:[CatalogStock]=[]
     @State private var shareNotice:String?
     @State private var shareReset:Task<Void,Never>?
     @State private var periodMenu=false
@@ -254,25 +251,47 @@ struct HeatmapPage: View {
         ["1D","5D","10D","5分钟","本周","本月","年初至今"]+(scope=="持仓" ? ["开仓至今"] : [])
     }
     private func syncBook() {
-        book.scope=scope
-        book.period=period
-        book.smart=supportsSmart && smart
-        let holdings=scope=="持仓" ? store.state.holdings : []
-        book.positions=Dictionary(holdings.map {($0.symbol,$0)},uniquingKeysWith:{first,_ in first})
-        book.fx=store.data.fx
+        if holdingsEntries != store.data.entries {
+            let holdings=store.state.holdings
+            holdingsIndex=Dictionary(holdings.map {($0.symbol,$0)},uniquingKeysWith:{first,_ in first})
+            holdingsCatalog=holdings.sorted {$0.symbol<$1.symbol}.map {CatalogStock(id:$0.symbol,name:$0.name,group:"持仓")}
+            holdingsEntries=store.data.entries
+        }
+        let positions=scope=="持仓" ? holdingsIndex : [:]
+        let fx=store.data.fx, enabled=supportsSmart && smart
+        book.updateContext(scope:scope,period:period,smart:enabled,positions:positions,fx:fx,weights:book.weights)
         book.refresh()
-        book.weights=Dictionary(catalog.map {($0.id,weight($0))},uniquingKeysWith:{first,_ in first})
+        // Keep tile geometry stable while the new mode is loading.
+        let regular=book.regularQuotes
+        let display=book.quotes
+        let weights=Dictionary(catalog.map { stock -> (String,Double) in
+            if scope=="持仓", let position=positions[stock.id] {
+                // The layout can use the last known portfolio price while
+                // colors wait for the new mode. Cost is a layout fallback only.
+                let unit=regular[stock.id]?.price ?? store.data.quotes[stock.id]?.price ??
+                    display[stock.id]?.price ?? position.average
+                let amount=position.shares*unit
+                let usd:Decimal?
+                if position.currency == .usd { usd=amount }
+                else if let fx { usd=fx.safeConvert(amount,from:position.currency,to:.usd) }
+                else { usd=nil }
+                return (stock.id,max(0,usd.map {NSDecimalNumber(decimal:$0).doubleValue} ?? 0))
+            }
+            let q=display[stock.id] ?? regular[stock.id]
+            let n=area=="成交额" ? q?.turnover : q?.capitalization
+            return (stock.id,max(0,n ?? 0))
+        },uniquingKeysWith:{first,_ in first})
+        book.updateContext(scope:scope,period:period,smart:enabled,positions:positions,fx:fx,weights:weights)
     }
-    private func publishSmart(_ quote:Quote) {
-        if let old=book.smartQuotes[quote.symbol], old.sourceTime>quote.sourceTime { return }
-        book.smartQuotes[quote.symbol]=quote
+    private func publishSmart(_ quotes:[String:Quote]) {
+        book.applySmart(quotes)
     }
     var supportsSmart:Bool {
         scope != "沪深" && (period=="1D" || (scope=="持仓" && period=="开仓至今")) &&
             (scope=="持仓" || precise || grouping=="不分行业" || (route.last?.count ?? 0)>=6)
     }
     var catalog:[CatalogStock] {
-        if scope=="持仓" { return store.state.holdings.map {CatalogStock(id:$0.symbol,name:$0.name,group:"持仓")} }
+        if scope=="持仓" { return holdingsCatalog }
         return scope=="美股" ? CatalogStock.us : CatalogStock.cn
     }
     var visible:[CatalogStock] {
@@ -298,13 +317,16 @@ struct HeatmapPage: View {
     }
     func navigate(_ code:String) {
         route=HeatmapHierarchy.path(to:code)
-        hovered=nil
+        hoverState.clear()
     }
     func change(_ s:String) -> Double? {
         book.change(for:s)
     }
+    private func coloredCount(_ symbols:[String]) -> Int {
+        symbols.reduce(0) { $0 + (book.change(for:$1) == nil ? 0 : 1) }
+    }
     func weight(_ s:CatalogStock) -> Double {
-        if scope=="持仓", let p=store.state.holdings.first(where:{$0.symbol==s.id}), let q=quotes[s.id] {
+        if scope=="持仓", let p=holdingsIndex[s.id], let q=quotes[s.id] {
             let value=p.shares*q.price
             let usd=p.currency == .usd ? value : store.data.fx?.convert(value,from:p.currency,to:.usd)
             return max(0,usd.map {NSDecimalNumber(decimal:$0).doubleValue} ?? 0)
@@ -347,25 +369,35 @@ struct HeatmapPage: View {
         }
     }
     private var periodPicker:some View {
-        VStack(alignment:.leading,spacing:2) {
-            Text("涨跌幅周期").font(.caption.weight(.bold)).foregroundStyle(Ink.muted).padding(8)
-            ForEach(periods,id:\.self) { p in
-                Button { period=p; periodMenu=false } label:{
-                    HStack {
-                        Text(p)
-                        Spacer()
-                        if p==period { Image(systemName:"checkmark") }
-                    }.font(.system(size:13,weight:p==period ? .bold : .regular))
-                        .frame(width:130,height:28).padding(.horizontal,8)
-                        .background(p==period ? Ink.pill : .clear,in:RoundedRectangle(cornerRadius:7))
-                }.buttonStyle(.plain)
-            }
-        }.padding(8).controlSurface(radius:14).shadow(color:.black.opacity(0.3),radius:8,y:4)
+        VStack(alignment:.leading,spacing:8) {
+            Text("涨跌幅周期").font(.system(size:13,weight:.bold)).foregroundStyle(Ink.muted)
+            ScrollView {
+                AndroidChoiceList(options:periods,selection:period,title:{$0}) { p in
+                    period=p; periodMenu=false
+                }
+            }.frame(maxHeight:max(80,min(CGFloat(periods.count)*62,availableHeight-110)))
+        }.padding(10).frame(width:min(212,max(100,availableWidth-12)))
+            .controlSurface(radius:14).shadow(color:.black.opacity(0.25),radius:8,y:4)
     }
     var requestKey:String {
         let held=scope=="持仓" ? catalog.map(\.id).sorted().joined(separator:",") : ""
         return [scope,period,supportsSmart && smart ? "smart" : "regular",route.joined(separator:","),held,
                 store.preview ? "preview" : "live"].joined(separator:"|")
+    }
+    private var displayModeKey:String {
+        [scope,period,supportsSmart && smart ? "smart" : "regular",store.preview ? "preview" : "live"].joined(separator:"|")
+    }
+    private func prepareDisplayMode() {
+        guard book.beginDisplayMode(displayModeKey,smart:supportsSmart && smart,preview:store.preview) else { return }
+        // In-flight work belongs to the old mode, even if the user switches
+        // back before SwiftUI has started the next task.
+        generation=UUID(); smartGeneration=UUID(); historyGeneration=UUID()
+        smartTask?.cancel(); smartTask=nil
+        smartBatchTask?.cancel(); smartBatchTask=nil
+        historyTask?.cancel(); historyTask=nil
+        smartKey=""; smartAt=nil; smartBatchAt=nil; historyAt=nil; regularAt=nil
+        hoverState.clear()
+        syncBook()
     }
     @ViewBuilder private func panelContent(_ p:MapPanel) -> some View {
                 switch p {
@@ -410,6 +442,7 @@ struct HeatmapPage: View {
                 resetZoom()
             }
             .onChange(of:store.data.entries) { _,_ in syncBook() }
+            .onChange(of:displayModeKey,initial:true) { _,_ in prepareDisplayMode() }
             .onDisappear {
                 smartTask?.cancel(); smartTask=nil; smartGeneration=UUID(); smartKey=""; smartAt=nil
                 smartBatchTask?.cancel(); smartBatchTask=nil; smartBatchAt=nil
@@ -420,9 +453,21 @@ struct HeatmapPage: View {
                 if codes == HeatmapHierarchy.path(to:codes.last ?? ""),
                    let last=codes.last, catalog.contains(where:{$0.leafCode.hasPrefix(last)}) { route=codes }
             }
-            .onChange(of:route) { _,value in hovered=nil; savedRoute=value.joined(separator:"|"); resetZoom() }
-            .onChange(of:full) { _,_ in hovered=nil }
-            .onChange(of:panel?.id) { _,_ in hovered=nil }
+            .onChange(of:route) { _,value in hoverState.clear(); savedRoute=value.joined(separator:"|"); resetZoom() }
+            .onChange(of:full) { _,value in
+                hoverState.clear()
+                periodMenu=false
+                fullscreenToolsExpanded=false
+                if !value { resetZoom() }
+            }
+            .background {
+                if full {
+                    WindowPanelEscape {
+                        if !interactionsBlocked && panel==nil { full=false }
+                    }
+                }
+            }
+            .onChange(of:panel?.id) { _,_ in hoverState.clear() }
             .onExitCommand {
                 if periodMenu { periodMenu=false }
                 else if full { full=false }
@@ -441,11 +486,13 @@ struct HeatmapPage: View {
                         let next=((scopes.firstIndex(of:scope) ?? 0)+1)%scopes.count
                         scope=scopes[next]; route=[]
                     } label:{
-                        filterText(scope,icon:"arrow.clockwise").frame(width:width*1.25/3.4)
+                        filterText(scope,icon:"arrow.clockwise").frame(width:width*1.25/3.4,height:41)
+                            .contentShape(Rectangle())
                     }.help("显示范围，点击轮换").accessibilityLabel("显示范围 · " + scope)
                     Rectangle().fill(Ink.stroke).frame(width:0.5,height:18)
                     Button { periodMenu.toggle() } label:{
-                        filterText(period=="年初至今" ? "今年" : period,icon:"chevron.down").frame(width:width*0.95/3.4)
+                        filterText(period=="年初至今" ? "今年" : period,icon:"chevron.down")
+                            .frame(width:width*0.95/3.4,height:41).contentShape(Rectangle())
                     }.help("涨跌幅周期").accessibilityLabel("涨跌幅周期 · " + period)
                     Rectangle().fill(Ink.stroke).frame(width:0.5,height:18)
                     Button {
@@ -455,7 +502,7 @@ struct HeatmapPage: View {
                         }
                     } label:{
                         filterText(supportsSmart && smart ? "智能" : "盘中",icon:"arrow.clockwise")
-                            .frame(width:width*1.2/3.4)
+                            .frame(width:width*1.2/3.4,height:41).contentShape(Rectangle())
                     }.disabled(!supportsSmart).help("报价时段").accessibilityLabel("报价时段")
                 }.frame(maxHeight:.infinity)
               }.frame(width:min(370,max(0,availableWidth-22-(scope=="持仓" ? 44 : 88))),height:41)
@@ -464,11 +511,12 @@ struct HeatmapPage: View {
               if scope != "持仓" {
               Button { periodMenu=false; panel = .settings } label:{
                   Image(systemName:"slider.horizontal.3").font(.system(size:20)).frame(width:39,height:41)
+                      .contentShape(Rectangle())
               }.help("显示设置").accessibilityLabel("显示设置")
               }
               Button { periodMenu=false; full.toggle() } label:{
-                  HeatmapCorners().stroke(style:StrokeStyle(lineWidth:2,lineCap:.round,lineJoin:.round))
-                      .frame(width:19,height:19).frame(width:39,height:41)
+                  AndroidControlIcon(symbol:.expand,size:22).frame(width:39,height:41)
+                      .contentShape(Rectangle())
               }
               .help("全屏热力图 · ⌘⇧F").accessibilityLabel("全屏显示热力图")
                   .keyboardShortcut("f",modifiers:[.command,.shift])
@@ -547,14 +595,16 @@ struct HeatmapPage: View {
     }
     private var footerStatus:String {
         if store.preview { return "示例预览" }
-        if loading { return "同步中" }
+        let members=visible
+        if loading || smartTask != nil || historyTask != nil {
+            return members.isEmpty ? "同步中" : "\(coloredCount(members.map(\.id)))/\(members.count)"
+        }
         if !store.autoRefresh { return "刷新已暂停" }
         if failedBatches>0 { return quotes.isEmpty ? "行情不可用" : "更新失败 · 缓存" }
-        let members=visible
         if members.isEmpty { return scope=="持仓" ? "暂无持仓" : "暂无成分股" }
         let priced=members.filter {quotes[$0.id] != nil}.count
         if priced==0 { return "暂无行情" }
-        if priced<members.count { return "部分缺价" }
+        if priced<members.count { return "\(priced)/\(members.count)" }
         if members.contains(where:{change($0.id)==nil}) {
             return historyTask != nil ? "补充区间" : "部分缺区间"
         }
@@ -569,53 +619,93 @@ struct HeatmapPage: View {
             else { Image(systemName:name).font(.system(size:17.5)) }
         }.frame(width:32,height:28).contentShape(Rectangle())
     }
+    private var renderRows:[HeatmapRenderRow] {
+        let favorites=Set(store.data.watchlist)
+        return visible.compactMap { stock in
+            let weight=book.weights[stock.id] ?? 0
+            if scope=="持仓" && (!weight.isFinite || weight<=0) { return nil }
+            let group=section(stock)
+            let groupTitle:String
+            switch group?.count {
+            case 2: groupTitle=stock.parent
+            case 4: groupTitle=stock.group
+            default: groupTitle=stock.leaf
+            }
+            let value=change(stock.id).flatMap {$0.isFinite ? $0 : nil}
+            let layout=HeatmapLayoutRow(stock:stock,weight:weight,section:group,sectionTitle:groupTitle)
+            return HeatmapRenderRow(layout:layout,value:value,capitalization:(quotes[stock.id] ?? book.regularQuotes[stock.id])?.capitalization,
+                                    favorite:favorites.contains(stock.id))
+        }
+    }
+    private func mapClick(_ tile:HeatmapRenderTile) {
+        switch tile.kind {
+        case .stock: showStock(tile.stock)
+        case .group,.header: if !tile.id.isEmpty { navigate(tile.id) }
+        }
+    }
+    private func mapMenu(_ tile:HeatmapRenderTile) -> NSMenu {
+        let menu=NSMenu()
+        switch tile.kind {
+        case .stock:
+            menu.addItem(HeatmapMenuAction.item("查看详情") { showStock(tile.stock) })
+            let favorite=store.data.watchlist.contains(tile.id)
+            menu.addItem(HeatmapMenuAction.item(favorite ? "移除自选" : "加入自选") { store.toggleWatch(tile.id) })
+        case .group,.header:
+            menu.addItem(HeatmapMenuAction.item("查看行业成分") { panel = .industry(tile.id) })
+        }
+        return menu
+    }
     var mapStage:some View {
-        GeometryReader { geo in
-                let rows=weighted
-                let groups=Dictionary(grouping:rows,by:{section($0.0) ?? ""})
-                let bounds=CGRect(origin:.zero,size:geo.size)
-                ZStack(alignment:.topLeading) {
-                    if quotes.isEmpty && !store.preview {
-                        Button { Task { await reload(force:true) } } label: {
-                            if loading { ProgressView() }
-                            else { Text(scope=="持仓" && catalog.isEmpty ? "暂无持仓" : "行情暂不可用，点按重试").foregroundStyle(Ink.muted) }
-                        }.buttonStyle(.plain).disabled(loading).position(x:geo.size.width/2,y:geo.size.height/2)
-                    } else if groups.count==1, groups[""] != nil {
-                        tiles(tileLayout(rows,in:bounds),aggregates:[:],viewport:bounds)
-                    } else {
-                        let names=rows.compactMap {section($0.0)}.reduce(into:[String]()) { if !$0.contains($1) { $0.append($1) } }
-                        let sections=names.map { name in
-                            (CatalogStock(id:name,name:title(name),group:name),(groups[name] ?? []).reduce(0){$0+$1.1})
+        let rows=renderRows
+        let layoutRows=rows.map(\.layout)
+        let values=HeatmapRenderValues(rows)
+        return GeometryReader { geo in
+            // Keep the last layout while the window is dragged. Scale its
+            // projection until AppKit reports the final size, then reflow once.
+            let layoutSize=liveResizing ? renderLayout?.key.size ?? geo.size : geo.size
+            let scale=ResizeProjection.scale(from:layoutSize,to:geo.size)
+            let layoutPan=ResizeProjection.logicalPan(pan,scale:scale)
+            let key=HeatmapLayoutKey(rows:layoutRows,size:layoutSize,precise:precise)
+            let layout=renderLayout?.key == key ? renderLayout! : HeatmapRenderLayout(key:key)
+            let hit:(CGPoint)->HeatmapRenderTile? = { p in
+                if full && HeatmapToolsLayout.hitRect(in:geo.size,expanded:fullscreenToolsExpanded,zoomed:zoom>1).contains(p) { return nil }
+                return layout.hit(ResizeProjection.logicalPoint(p,scale:scale),zoom:zoom,pan:layoutPan)
+            }
+            ZStack(alignment:.topLeading) {
+                if quotes.isEmpty && !store.preview {
+                    Button { Task { await reload(force:true) } } label: {
+                        if loading { ProgressView() }
+                        else { Text(scope=="持仓" && catalog.isEmpty ? "暂无持仓" : "行情暂不可用，点按重试").foregroundStyle(Ink.muted) }
+                    }.buttonStyle(.plain).disabled(loading).position(x:geo.size.width/2,y:geo.size.height/2)
+                } else {
+                    HeatmapCanvasView(layout:layout,values:values,zoom:zoom,pan:layoutPan,
+                                      dark:scheme == .dark,highlight:highlight)
+                        .equatable()
+                        .frame(width:layoutSize.width,height:layoutSize.height)
+                        .scaleEffect(x:scale.width,y:scale.height,anchor:.topLeading)
+                        .frame(width:geo.size.width,height:geo.size.height,alignment:.topLeading)
+                        .accessibilityAction { panel = .list }
+                        .accessibilityAction(named:Text("查看成分列表")) { panel = .list }
+                        .background {
+                            HeatmapPointerEvents(enabled:panel==nil && !interactionsBlocked,click:{ p in
+                                if let tile=hit(p) { mapClick(tile) }
+                            },preview:{ p in
+                                guard let p, let tile=hit(p) else { hoverState.clear(); return }
+                                if tile.kind == .stock {
+                                    hoverState.show(tile.stock)
+                                } else { panel = .industry(tile.id) }
+                            },menu:{ p in hit(p).map {mapMenu($0)} })
                         }
-                        let boxes=tileLayout(sections,in:bounds)
-                        if !precise {
-                            let changes=Dictionary(uniqueKeysWithValues:groups.map {($0.key,average($0.value))})
-                            tiles(boxes,aggregates:changes,groupMode:true,viewport:bounds)
-                        } else {
-                            ForEach(boxes,id:\.stock.id) { box in
-                                let name=box.stock.id, h=min(22,box.rect.height*0.27)
-                                let header=HeatmapViewport.inset(HeatmapViewport.screenRect(
-                                    CGRect(x:box.rect.minX,y:box.rect.minY,width:box.rect.width,height:h),zoom:zoom,pan:pan))
-                                let inner=CGRect(x:box.rect.minX,y:box.rect.minY+h,width:box.rect.width,height:max(0,box.rect.height-h))
-                                if header.intersects(bounds) {
-                                  Button { if !name.isEmpty { navigate(name) } } label: {
-                                    HeatmapHeaderLabel(title:name.isEmpty ? scope : title(name),
-                                                       width:header.width,height:header.height)
-                                        .background {
-                                            HeatmapPalette.displayColor(average(groups[name] ?? []),dark:scheme == .dark)
-                                                .overlay(Color.black.opacity(0.2))
-                                        }
-                                }.buttonStyle(.plain)
-                                    .onLongPressGesture(minimumDuration:0.55) { panel = .industry(name) }
-                                    .contextMenu { Button("查看行业成分") { panel = .industry(name) } }
-                                    .position(x:header.midX,y:header.midY)
-                                }
-                                tiles(tileLayout((groups[name] ?? []).map {($0.0,$0.1)},in:inner),aggregates:[:],viewport:bounds)
-                            }
-                        }
-                    }
+                }
+            }
+                .onChange(of:key,initial:true) { _,value in
+                    if renderLayout?.key != value { renderLayout=layout }
                 }
                 .frame(width:geo.size.width,height:geo.size.height,alignment:.topLeading).clipped()
+                .background {
+                    LiveResizeObserver { liveResizing=$0 }
+                        .allowsHitTesting(false)
+                }
                 .simultaneousGesture(MagnifyGesture().onChanged { value in
                     if !magnifying {
                         magnifying=true; zoomStart=zoom; zoomPanStart=pan
@@ -666,43 +756,17 @@ struct HeatmapPage: View {
                 }
                 .overlay(alignment:.topTrailing) {
                     if full {
-                        HStack(spacing:4) {
-                            Button { stepZoom(-1,size:geo.size) } label: {
-                                Image(systemName:"minus").frame(width:32,height:32)
-                            }.disabled(zoom<=1).help("缩小热力图").accessibilityLabel("缩小热力图")
-                            Button { stepZoom(1,size:geo.size) } label: {
-                                Image(systemName:"plus").frame(width:32,height:32)
-                            }.disabled(zoom>=10).help("放大热力图").accessibilityLabel("放大热力图")
-                            if zoom>1 {
-                                Button { resetZoom() } label: {
-                                    Image(systemName:"arrow.counterclockwise").frame(width:32,height:32)
-                                }.help("复位热力图缩放").accessibilityLabel("复位缩放")
-                            }
-                            Button { full=false } label: {
-                                Image(systemName:"arrow.down.right.and.arrow.up.left").frame(width:32,height:32)
-                            }.help("退出全屏 · Esc 或 ⌘⇧F").accessibilityLabel("退出热力图全屏")
-                                .keyboardShortcut("f",modifiers:[.command,.shift])
-                        }
-                        .buttonStyle(.plain).font(.system(size:14,weight:.semibold))
-                        .foregroundStyle(Ink.text)
-                        .padding(4).background(.regularMaterial,in:RoundedRectangle(cornerRadius:11))
-                        .padding(8)
+                        HeatmapCollapsibleTools(zoom:zoom,
+                            shrink:{ stepZoom(-1,size:geo.size) },
+                            grow:{ stepZoom(1,size:geo.size) },
+                            reset:{ resetZoom() },
+                            close:{ full=false },
+                            expandedChanged:{ fullscreenToolsExpanded=$0 })
+                        .padding(HeatmapToolsLayout.margin)
                     }
                 }
                 .overlay(alignment:.bottom) {
-                    if let stock=hovered, let q=quotes[stock.id] {
-                        HStack(spacing:10) {
-                            StockBadge(symbol:stock.id,size:30)
-                            VStack(alignment:.leading,spacing:2) {
-                                Text(stock.name+" · "+stock.id).font(.system(size:13,weight:.bold))
-                                Text(stock.group).font(.caption2).foregroundStyle(Ink.muted)
-                            }
-                            Spacer()
-                            Text(money(q.price,currencyForSymbol(stock.id))).font(.system(size:13,weight:.bold))
-                            if let n=change(stock.id) { Text(String(format:"%+.2f%%",n)).foregroundStyle(n>=0 ? Ink.up : Ink.down).font(.caption.bold()) }
-                        }.padding(10).background(.regularMaterial,in:RoundedRectangle(cornerRadius:12))
-                            .padding(8).allowsHitTesting(false)
-                    }
+                    HeatmapHoverOverlay(preview:hoverState,book:book)
                 }
             }.frame(height:stageHeight)
     }
@@ -721,46 +785,8 @@ struct HeatmapPage: View {
         pan=HeatmapPageViewport.zoomPan(pan,from:zoom,to:next,at:CGPoint(x:size.width/2,y:size.height/2),size:size)
         zoom=next; zoomStart=next; panStart=pan; zoomPanStart=pan
     }
-    @ViewBuilder func tiles(_ tiles:[MapTile],aggregates:[String:Double?],groupMode:Bool=false,viewport:CGRect) -> some View {
-        ForEach(tiles,id:\.stock.id) { tile in
-          let rect=HeatmapViewport.inset(HeatmapViewport.screenRect(tile.rect,zoom:zoom,pan:pan))
-          if rect.intersects(viewport) {
-            let value=groupMode ? aggregates[tile.stock.id] ?? nil : change(tile.stock.id)
-            Button {
-                if groupMode { navigate(tile.stock.id) } else { showStock(tile.stock) }
-            } label: {
-                HeatmapTileLabel(stock:tile.stock,value:value,width:rect.width,height:rect.height,group:groupMode)
-                    .foregroundStyle(.white).frame(width:max(0,rect.width),height:max(0,rect.height))
-                        .background(HeatmapPalette.displayColor(value,dark:scheme == .dark))
-                    .overlay { if highlight && !store.data.watchlist.contains(tile.stock.id) { Color.black.opacity(0.48) } }
-                    .overlay(alignment:.topTrailing) {
-                        if highlight && store.data.watchlist.contains(tile.stock.id) {
-                            ZStack(alignment:.topTrailing) {
-                                Rectangle().strokeBorder(.white,lineWidth:1.5)
-                                if rect.width>=35 && rect.height>=30 {
-                                    Image(systemName:"star.fill").font(.system(size:10)).foregroundStyle(.white).padding(3)
-                                }
-                            }.allowsHitTesting(false)
-                        }
-                    }
-            }.buttonStyle(.plain)
-                .contextMenu {
-                    if !groupMode {
-                        Button("查看详情") { showStock(tile.stock) }
-                        Button(store.data.watchlist.contains(tile.stock.id) ? "移除自选" : "加入自选") { store.toggleWatch(tile.stock.id) }
-                    } else { Button("查看行业成分") { panel = .industry(tile.stock.id) } }
-                }
-                .onLongPressGesture(minimumDuration:0.55,pressing:{ pressing in
-                    if !pressing { hovered=nil }
-                },perform:{
-                    if groupMode { panel = .industry(tile.stock.id) }
-                    else { hovered=tile.stock }
-                })
-                .position(x:rect.midX,y:rect.midY)
-          }
-        }
-    }
     func reload(force:Bool=false) async {
+        prepareDisplayMode()
         let run=UUID(), key=requestKey
         generation=run
         if smartKey != key {
@@ -785,8 +811,11 @@ struct HeatmapPage: View {
                 demo[s.id]=Quote(symbol:s.id,name:s.name,price:100,previousClose:Decimal(100/(1+n/100)),
                     sourceTime:Date(),fetchedAt:Date(),capitalization:1e12*exp(-Double(i)/55),fiveDay:n*1.4,tenDay:n*1.8,year:n*3,turnover:1e8*exp(-Double(i)/55),fiveMinute:n/4)
             }
-            regularQuotes=demo; book.smartQuotes=[:]; syncBook(); status="示例预览"; return
+            book.applyRegular(demo); syncBook(); status="示例预览"; return
         }
+        // Cached regular fundamentals supply baselines immediately. Smart
+        // quotes can stream while the regular universe is being refreshed.
+        let smartStarted=startSmartIfNeeded(regularQuotes,key:key,force:force)
         if !force, regularScope==scope, let at=regularAt, Date().timeIntervalSince(at)<3.5 {
             book.refresh()
         } else {
@@ -796,43 +825,25 @@ struct HeatmapPage: View {
             let focusedSet=Set(focused)
             let symbols=focused+list.map(\.id).filter {!focusedSet.contains($0)}
             status="同步中 · 0/\(symbols.count)"
-            let report=await HeatmapRegularLoader.fetch(symbols) { batch in
+            let report=await HeatmapProgressLoader.fetch(symbols) { batch in
                 guard active() else { return }
-                self.regularQuotes=HeatmapQuoteMerge.regular(batch,into:self.regularQuotes,smart:false)
+                self.book.applyRegular(batch)
                 self.syncBook()
-                self.status="同步中 · \(self.regularQuotes.count)/\(symbols.count)"
+                self.status="同步中 · \(self.coloredCount(symbols))/\(symbols.count)"
             }
             guard active() else { return }
             failedBatches=report.failedBatches
             regularAt=Date()
             if report.failedBatches>0 || report.received==0 {
-                status=regularQuotes.isEmpty ? "行情暂不可用" : "更新失败 · 保留缓存"
-            } else { status="\(report.received)/\(list.count) · 腾讯" }
+                status=book.quotes.isEmpty ? "行情暂不可用" : "部分行情未返回 · \(coloredCount(symbols))/\(symbols.count)"
+            } else if supportsSmart && smart {
+                status="智能 · \(coloredCount(symbols))/\(symbols.count)"
+            } else { status="\(coloredCount(symbols))/\(symbols.count) · 腾讯" }
         }
         guard active() else { return }
         syncBook()
         let result=regularQuotes
-            if supportsSmart && smart {
-                let now=Date()
-                let heavy=ExchangeCalendar.weekendWindow(now) != nil || ExchangeCalendar.phase(now) == .night
-                if smartTask==nil && (force || smartAt.map { now.timeIntervalSince($0)>=10 } ?? true) {
-                    let token=UUID()
-                    smartGeneration=token; smartAt=now; smartBatchAt=now
-                    smartBatchTask?.cancel(); smartBatchTask=nil
-                    smartTask=Task { @MainActor in
-                        await loadSmart(result,run:token,key:key)
-                        if smartGeneration==token { smartTask=nil }
-                    }
-                } else if !heavy, smartBatchTask==nil,
-                          smartBatchAt.map({now.timeIntervalSince($0)>=4}) ?? true {
-                    let token=smartGeneration
-                    smartBatchAt=now
-                    smartBatchTask=Task { @MainActor in
-                        await refreshSmartBatch(result,run:token,key:key)
-                        if smartGeneration==token { smartBatchTask=nil }
-                    }
-                }
-            }
+        if !smartStarted { startSmartIfNeeded(result,key:key,force:force) }
             if ["5D","10D","5分钟","本周","本月","年初至今"].contains(selectedPeriod),
                historyTask==nil, historyAt.map({ Date().timeIntervalSince($0)>=(selectedPeriod=="5分钟" ? 10 : 4) }) ?? true {
                 let token=UUID(), selectedScope=scope
@@ -857,13 +868,46 @@ struct HeatmapPage: View {
                         return true
                     }
                     let history=await HeatmapHistory.fetch(needed,period:selectedPeriod) { partial in
-                        if current() { returns=available.merging(partial) { _,new in new } }
+                        if current() {
+                            returns=available.merging(partial) { _,new in new }
+                            let ids=visible.map(\.id)
+                            status="周期 · \(coloredCount(ids))/\(ids.count)"
+                        }
                     }
                     if current() {
-                        returns=available.merging(history) { _,new in new }; historyTask=nil
+                        returns=available.merging(history) { _,new in new }
+                        let ids=visible.map(\.id)
+                        status="周期 · \(coloredCount(ids))/\(ids.count)"
+                        historyTask=nil
                     }
                 }
             }
+    }
+    @discardableResult
+    private func startSmartIfNeeded(_ result:[String:Quote],key:String,force:Bool) -> Bool {
+        guard supportsSmart && smart && !result.isEmpty else { return false }
+        let now=Date()
+        let heavy=ExchangeCalendar.weekendWindow(now) != nil || ExchangeCalendar.phase(now) == .night
+        if smartTask==nil && (force || smartAt.map { now.timeIntervalSince($0)>=10 } ?? true) {
+            let token=UUID()
+            smartGeneration=token; smartAt=now; smartBatchAt=now
+            smartBatchTask?.cancel(); smartBatchTask=nil
+            smartTask=Task { @MainActor in
+                await loadSmart(result,run:token,key:key)
+                if smartGeneration==token { smartTask=nil }
+            }
+            return true
+        } else if !heavy, smartBatchTask==nil,
+                  smartBatchAt.map({now.timeIntervalSince($0)>=4}) ?? true {
+            let token=smartGeneration
+            smartBatchAt=now
+            smartBatchTask=Task { @MainActor in
+                await refreshSmartBatch(result,run:token,key:key)
+                if smartGeneration==token { smartBatchTask=nil }
+            }
+            return true
+        }
+        return false
     }
     func refreshSmartBatch(_ regular:[String:Quote],run:UUID,key:String) async {
         let now=Date(), phase=ExchangeCalendar.phase(now), ids=Set(visible.map(\.id))
@@ -872,14 +916,15 @@ struct HeatmapPage: View {
         let marks=phase == .night ? await HeatmapBatchQuotes.overnight(usd,now:now) :
             await HeatmapBatchQuotes.session(usd,phase:phase,now:now)
         guard !Task.isCancelled, smartGeneration==run, requestKey==key else { return }
+        var updates:[String:Quote]=[:]
         for (symbol,mark) in marks {
             if var q=usd[symbol] {
                 q.price=mark.quote.price; q.previousClose=mark.quote.previousClose
                 q.sourceTime=mark.quote.sourceTime; q.fetchedAt=mark.quote.fetchedAt; q.vendor=mark.source
-                publishSmart(q)
+                updates[symbol]=q
             }
         }
-        syncBook()
+        publishSmart(updates); syncBook()
     }
     func loadSmart(_ regular:[String:Quote],run:UUID,key:String) async {
         let now=Date(), phase=ExchangeCalendar.phase(now)
@@ -888,14 +933,15 @@ struct HeatmapPage: View {
         func active() -> Bool { !Task.isCancelled && smartGeneration==run && requestKey==key }
         func merge(_ marks:[String:ExtendedMark]) {
             guard active() else { return }
+            var updates:[String:Quote]=[:]
             for (s,mark) in marks {
                 if var q=regular[s] {
                     q.price=mark.quote.price; q.previousClose=mark.quote.previousClose
                     q.sourceTime=mark.quote.sourceTime; q.fetchedAt=mark.quote.fetchedAt; q.vendor=mark.source
-                    publishSmart(q)
+                    updates[s]=q
                 }
             }
-            syncBook()
+            publishSmart(updates); syncBook()
         }
         if ExchangeCalendar.weekendWindow(now) != nil {
             let closes=usd.mapValues(\.price)
@@ -904,14 +950,15 @@ struct HeatmapPage: View {
             let (p,s)=await (perps,spots)
             guard active() else { return }
             let marks=s.merging(p) { _,preferred in preferred }
+            var updates:[String:Quote]=[:]
             for (symbol,mark) in marks {
                 if var q=usd[symbol] {
                     q.price=mark.price; q.previousClose=usd[symbol]?.price; q.sourceTime=mark.time
-                    q.fetchedAt=now; q.vendor=mark.source; publishSmart(q)
+                    q.fetchedAt=now; q.vendor=mark.source; updates[symbol]=q
                 }
             }
-            syncBook()
-            status="智能 · \(marks.count)/\(usd.count)"
+            publishSmart(updates); syncBook()
+            status="智能 · \(coloredCount(Array(visibleIDs)))/\(visibleIDs.count)"
             return
         }
         guard [.pre,.post,.night].contains(phase) else { return }
@@ -919,7 +966,7 @@ struct HeatmapPage: View {
             await HeatmapBatchQuotes.session(usd,phase:phase,now:now)
         guard active() else { return }
         merge(batch)
-        let favorites=Set(store.data.watchlist+store.state.holdings.map(\.symbol))
+        let favorites=Set(store.data.watchlist).union(holdingsIndex.keys)
         let ordered=usd.keys.sorted {
             let a=favorites.contains($0), b=favorites.contains($1)
             if a != b { return a }
@@ -940,7 +987,7 @@ struct HeatmapPage: View {
         let first=ordered.filter {priority.contains($0)}
         let queue=first+ordered.filter {!priority.contains($0) && batch[$0]==nil}
         await withTaskGroup(of:(String,ExtendedMark?).self) { group in
-            var next=0, pending:[String:ExtendedMark]=[:], count=batch.count
+            var next=0, pending:[String:ExtendedMark]=[:]
             func start(_ i:Int) {
                 let s=queue[i], q=usd[s]!
                 group.addTask { (s,await MarketService.extended(s,regular:q,now:now)) }
@@ -950,14 +997,14 @@ struct HeatmapPage: View {
                 if !active() { group.cancelAll(); break }
                 if let mark { pending[s]=mark }
                 if pending.count>=15 {
-                    merge(pending); count+=pending.keys.filter {batch[$0]==nil}.count; pending=[:]
-                    status="智能 · \(count)/\(usd.count)"
+                    merge(pending); pending=[:]
+                    status="智能 · \(coloredCount(Array(visibleIDs)))/\(visibleIDs.count)"
                 }
                 if next<queue.count { start(next); next+=1 }
             }
             if active() {
-                merge(pending); count+=pending.keys.filter {batch[$0]==nil}.count
-                status="智能 · \(count)/\(usd.count)"
+                merge(pending)
+                status="智能 · \(coloredCount(Array(visibleIDs)))/\(visibleIDs.count)"
             }
         }
     }
@@ -967,18 +1014,14 @@ struct HeatmapHeaderLabel:View {
     let title:String
     let width:CGFloat
     let height:CGFloat
-    private let dp:CGFloat=0.89
+    private let dp=HeatmapTileStack.pointsPerDP
     var size:CGFloat { min(12,max(8,height/dp*0.65))*dp }
     func measure(_ text:String) -> CGFloat {
-        (text as NSString).size(withAttributes:[.font:NSFont.systemFont(ofSize:size,weight:.bold)]).width
+        CGFloat(HeatmapTileTextMetrics().measure(text,size:Float(size/dp)))*dp
     }
     var fitted:String {
         guard width>=16*dp && height>=10*dp else { return "" }
-        let available=width-9*dp
-        if measure(title)<=available { return title }
-        var text=title
-        while !text.isEmpty && measure(text+"…")>available { text.removeLast() }
-        return text.isEmpty ? "" : text+"…"
+        return HeatmapTileTextMetrics().fit(title,size:Float(size/dp),maxWidth:Float(width/dp-9))
     }
     var showArrow:Bool { !fitted.isEmpty && width>measure(fitted)+22*dp }
     var body:some View {
@@ -994,58 +1037,39 @@ struct HeatmapHeaderLabel:View {
     }
 }
 struct HeatmapTileLabel:View {
-    private static let widths:NSCache<NSString,NSNumber> = {
-        let cache=NSCache<NSString,NSNumber>(); cache.countLimit=8000; return cache
-    }()
     let stock:CatalogStock
     let value:Double?
     let width:CGFloat
     let height:CGFloat
     let group:Bool
-    // The comparison window renders one Android dp at about 0.89 native points.
-    private let dp:CGFloat=0.89
-    var size:CGFloat { min(15,max(8,min(width/dp/5,height/dp/3.6)))*dp }
-    func measured(_ text:String,_ size:CGFloat) -> CGFloat {
-        let rounded=(size*2).rounded()/2
-        let key="\(rounded)|\(text)" as NSString
-        if let cached=Self.widths.object(forKey:key) { return CGFloat(cached.doubleValue) }
-        let width=(text as NSString).size(withAttributes:[.font:NSFont.systemFont(ofSize:rounded,weight:.bold)]).width
-        Self.widths.setObject(NSNumber(value:Double(width)),forKey:key)
-        return width
+    var percent:String {
+        value.flatMap { $0.isFinite ? (abs($0)<0.005 ? "0.00%" : String(format:"%+.2f%%",$0)) : nil } ?? "—"
     }
-    var title:String {
-        guard width>=16 && height>=10 else { return "" }
-        let aShare=stock.id.count==6 && stock.id.allSatisfy(\.isNumber)
-        let name = !group && !aShare && measured(stock.name,size)>width-5*dp ? stock.id : stock.name
-        if measured(name,size)<=width-3*dp { return name }
-        if !group { return "" }
-        var text=name
-        while !text.isEmpty && measured(text+"…",size)>width-3 { text.removeLast() }
-        return text.isEmpty ? "" : text+"…"
+    func resolve(hasLogo:Bool) -> HeatmapTileLabelSpec {
+        let k=HeatmapTileStack.pointsPerDP
+        return HeatmapTileTextMetrics().resolve(width:Float(width/k),height:Float(height/k),
+            tileTitle:stock.name,symbol:group ? nil : stock.id,percentText:percent,hasLogo:!group && hasLogo)
     }
-    var percent:String { value.flatMap { $0.isFinite ? (abs($0)<0.005 ? "0.00%" : String(format:"%+.2f%%",$0)) : nil } ?? "—" }
-    var percentSize:CGFloat { min(size+dp,(width-3*dp)*size/max(1,measured(percent,size))) }
-    var showPercent:Bool { !percent.isEmpty && percentSize>=7.5*dp && (title.isEmpty || height>=size+percentSize+6*dp) }
-    var logoSize:CGFloat {
-        let textHeight=(title.isEmpty ? 0 : size+2*dp)+(showPercent ? percentSize+2*dp : 0)
-        return min(width*0.67,height-textHeight-6*dp,42*dp)
-    }
+    private var spec:HeatmapTileLabelSpec { resolve(hasLogo:BadgeCache.shared.image(stock.id) != nil) }
+    var title:String { spec.title }
+    var size:CGFloat { CGFloat(spec.titleSize)*HeatmapTileStack.pointsPerDP }
+    var percentSize:CGFloat { CGFloat(spec.pctSize)*HeatmapTileStack.pointsPerDP }
+    var showPercent:Bool { spec.showPct }
+    var logoSize:CGFloat { CGFloat(spec.logoSide)*HeatmapTileStack.pointsPerDP }
     var body:some View {
-        VStack(spacing:0) {
-            if !group && logoSize >= (title.isEmpty && !showPercent ? 10 : 15)*dp,
-               BadgeCache.shared.image(stock.id) != nil {
-                StockBadge(symbol:stock.id,size:logoSize)
-                    .padding(.bottom,title.isEmpty && !showPercent ? 0 : 4)
+        let s=spec
+        Canvas { context,canvasSize in
+            let bounds=CGRect(origin:.zero,size:canvasSize)
+            let stack=HeatmapTileStack(spec:s,bounds:bounds)
+            var drawing=context
+            drawing.clip(to:Path(bounds))
+            if let rect=stack.logoRect, let image=BadgeCache.shared.image(stock.id) {
+                var logo=drawing
+                logo.clip(to:Path(ellipseIn:rect))
+                logo.draw(Image(nsImage:image),in:rect)
             }
-            if !title.isEmpty {
-                Text(title).font(.system(size:size,weight:.bold)).lineLimit(1).minimumScaleFactor(0.85)
-                    .frame(maxWidth:max(0,width-3)).padding(.bottom,2)
-            }
-            if showPercent {
-                Text(percent).font(.system(size:percentSize,weight:.bold)).lineLimit(1).minimumScaleFactor(0.85)
-                    .frame(maxWidth:max(0,width-3))
-            }
-        }.clipped()
+            HeatmapCanvasTypography.drawText(s,percent:percent,stack:stack,in:&drawing)
+        }.frame(width:max(0,width),height:max(0,height))
     }
 }
 
@@ -1075,7 +1099,7 @@ struct HeatmapSettings:View {
             Text("行业分组").font(.system(size:13)).foregroundStyle(Ink.muted)
             choices(["一级行业","二级行业","不分行业"],selection:$draftGrouping)
             Toggle("精确到个股",isOn:$draftPrecise)
-                .toggleStyle(.switch).disabled(draftGrouping=="不分行业")
+                .toggleStyle(AndroidLabeledToggleStyle()).disabled(draftGrouping=="不分行业")
                 .padding(.horizontal,8)
             HStack(spacing:10) {
                 Button("取消") { closePanel() }.buttonStyle(.plain)
@@ -1095,16 +1119,7 @@ struct HeatmapSettings:View {
             .onExitCommand { closePanel() }
     }
     private func choices(_ values:[String],selection:Binding<String>) -> some View {
-        HStack(spacing:3) {
-            ForEach(values,id:\.self) { value in
-                Button { selection.wrappedValue=value } label: {
-                    Text(value).font(.system(size:13,weight:.semibold))
-                        .foregroundStyle(selection.wrappedValue==value ? Ink.background : Ink.muted)
-                        .frame(maxWidth:.infinity,minHeight:35)
-                        .background(selection.wrappedValue==value ? Ink.text : .clear,in:RoundedRectangle(cornerRadius:9))
-                }.buttonStyle(.plain)
-            }
-        }.padding(3).background(Ink.pill,in:RoundedRectangle(cornerRadius:12))
+        AndroidSegmentControl(options:values,selection:selection,title:{$0})
     }
 }
 struct HeatmapList:View {
@@ -1142,7 +1157,7 @@ struct HeatmapList:View {
                 Text(manage ? "管理自选" : title).font(.title2.bold())
                 Spacer()
                 if let focus { Button("查看行业") { focus(); closePanel() } }
-                Button("关闭") { closePanel() }
+                AndroidCloseButton { closePanel() }
             }
             HStack {
                 let samples=filtered.compactMap { stock -> (Double,Double)? in
@@ -1157,8 +1172,13 @@ struct HeatmapList:View {
             }
             HStack {
                 TextField("代码或名称",text:$query).textFieldStyle(.roundedBorder)
-                Toggle(isOn:$onlyStar) { Label("自选",systemImage:onlyStar ? "star.fill" : "star") }
-                    .toggleStyle(.button)
+                Button { onlyStar.toggle() } label: {
+                    HStack(spacing:4) {
+                        Image(systemName:onlyStar ? "star.fill" : "star")
+                        Text("自选").font(.system(size:13,weight:.semibold))
+                    }.foregroundStyle(Ink.text).padding(8)
+                        .background(onlyStar ? Ink.primaryTile : Ink.pill,in:RoundedRectangle(cornerRadius:9))
+                }.buttonStyle(AndroidPressStyle()).accessibilityAddTraits(onlyStar ? .isSelected : [])
             }
             ScrollView {
                 LazyVStack(spacing:0) {

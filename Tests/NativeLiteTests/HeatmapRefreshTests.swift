@@ -9,19 +9,19 @@ final class HeatmapRefreshTests:XCTestCase {
     @MainActor func testBatchesPublishIndependentlyAndRetainFailureCount() async {
         let symbols=(0..<130).map {"S\($0)"}
         var batches:[[String]]=[]
-        let report=await HeatmapRegularLoader.fetch(symbols,request:{ batch in
+        let report=await HeatmapProgressLoader.fetch(symbols,request:{ batch in
             if batch.first=="S60" { throw URLError(.timedOut) }
             if batch.first=="S120" { try await Task.sleep(for:.milliseconds(20)) }
             return Dictionary(uniqueKeysWithValues:batch.map {($0,Self.quote($0))})
         },progress:{ batch in batches.append(batch.keys.sorted()) })
         XCTAssertEqual(report.received,70)
         XCTAssertEqual(report.failedBatches,1)
-        XCTAssertEqual(batches.map(\.count).sorted(),[10,60])
+        XCTAssertEqual(batches.map(\.count).reduce(0,+),70)
     }
     @MainActor func testCancelledRefreshDoesNotPublish() async {
         var updates=0
         let task=Task { @MainActor in
-            await HeatmapRegularLoader.fetch(["AAPL"],request:{ batch in
+            await HeatmapProgressLoader.fetch(["AAPL"],request:{ batch in
                 try await Task.sleep(for:.seconds(1))
                 return [batch[0]:Self.quote(batch[0])]
             },progress:{ _ in updates+=1 })

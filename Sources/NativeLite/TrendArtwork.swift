@@ -2,22 +2,26 @@ import SwiftUI
 import AppKit
 
 struct TrendArtwork:View {
-    let bars:[TrendBar]
     let range:String
-    let rate:Double
     let currency:Currency
     let showAmounts:Bool
     let dark:Bool
     var sample:Bool=false
-    var markets:Set<Currency>=[.usd]
     var baseline:Double?=nil
     var cost:Double?=nil
     private var period:FinancialRange { FinancialRange(range) }
+    private var sourceCaption:String {
+        if sample { return "示例数据 · 数据仅供参考" }
+        if period.candle {
+            return PortfolioCoverage.candleSource(plot.bars)+" · 数据仅供参考"
+        }
+        return "盘中分时加权 · 数据仅供参考"
+    }
     private let plot:FinancialPlot
     init(bars:[TrendBar],range:String,rate:Double,currency:Currency,showAmounts:Bool,dark:Bool,
          sample:Bool=false,markets:Set<Currency>=[.usd],baseline:Double?=nil,cost:Double?=nil) {
-        self.bars=bars; self.range=range; self.rate=rate; self.currency=currency
-        self.showAmounts=showAmounts; self.dark=dark; self.sample=sample; self.markets=markets
+        self.range=range; self.currency=currency
+        self.showAmounts=showAmounts; self.dark=dark; self.sample=sample
         self.baseline=baseline; self.cost=cost
         self.plot=FinancialPlot(bars:bars,range:FinancialRange(range),markets:markets,rate:rate)
     }
@@ -87,11 +91,11 @@ struct TrendArtwork:View {
                 row(Text(hasBaseline ? "相对昨收涨跌" : "相对区间起点涨跌")
                     .font(.system(size:12)).foregroundStyle(muted),y:229,height:22)
             }
-            let low=plot.bars.map(\.low).min() ?? 0, high=plot.bars.map(\.high).max() ?? 0
+            let low=plot.priceLow, high=plot.priceHigh
             Text(axis(high)).font(.system(size:11)).foregroundStyle(muted)
                 .frame(width:468,alignment:.trailing).position(x:270,y:284)
-            TrendArtworkPlot(bars:bars,rate:rate,candles:period.candle,tint:tint,showAmounts:showAmounts,
-                             range:period,markets:markets,baseline:baseline,cost:cost,dark:dark)
+            TrendArtworkPlot(plot:plot,candles:period.candle,tint:tint,showAmounts:showAmounts,
+                             baseline:baseline,cost:cost,dark:dark)
                 .frame(width:468,height:521).position(x:270,y:554.5)
             Text(axis(low)).font(.system(size:11)).foregroundStyle(muted)
                 .frame(width:468,alignment:.trailing).position(x:270,y:829)
@@ -109,7 +113,7 @@ struct TrendArtwork:View {
                 watchlistTitle("MyHoldings Watchlist")
             }.font(.system(size:11,weight:.semibold)).foregroundStyle(muted)
                 .frame(width:250,alignment:.leading).position(x:161,y:884)
-            Text("腾讯盘中分时加权倒算 · 数据仅供参考").font(.system(size:11)).foregroundStyle(muted)
+            Text(sourceCaption).font(.system(size:11)).foregroundStyle(muted).lineLimit(1).minimumScaleFactor(0.65)
                 .frame(width:260,alignment:.trailing).position(x:374,y:898)
         }
         .frame(width:540,height:960).clipped()
@@ -156,22 +160,17 @@ struct TrendArtworkScale {
 }
 
 struct TrendArtworkPlot:View {
-    let bars:[TrendBar]
-    let rate:Double
+    let plot:FinancialPlot
     let candles:Bool
     let tint:Color
     let showAmounts:Bool
-    var range:FinancialRange = .day
-    var markets:Set<Currency> = [.usd]
     var baseline:Double? = nil
     var cost:Double? = nil
     var dark:Bool = true
     var body:some View {
         Canvas { context,size in
-            let period=candles && !range.candle ? FinancialRange.daily : range
-            let plot=FinancialPlot(bars:bars,range:period,markets:markets,rate:rate)
             guard !plot.bars.isEmpty, size.width>0, size.height>0 else { return }
-            let lo=plot.bars.map(\.low).min() ?? 0, hi=plot.bars.map(\.high).max() ?? 0
+            let lo=plot.priceLow, hi=plot.priceHigh
             let scale=TrendArtworkScale(low:lo,high:hi,baseline:baseline,
                                         firstOpen:plot.bars.first?.open ?? 0,showAmounts:showAmounts)
             func y(_ value:Double) -> CGFloat { size.height*CGFloat(scale.fractionFromTop(value)) }

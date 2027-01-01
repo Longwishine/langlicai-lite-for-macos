@@ -2,6 +2,12 @@ import SwiftUI
 import AppKit
 import UniformTypeIdentifiers
 
+enum DataHomeGroup:CaseIterable {
+    case shortcuts, realized, quotes, stockPool, appearance, management
+    static let primary:[Self]=[.shortcuts,.realized,.management]
+    static let secondary:[Self]=[.quotes,.stockPool,.appearance]
+}
+
 struct DataPage: View {
     @EnvironmentObject var store: PortfolioStore
     @Binding var section: String
@@ -10,26 +16,58 @@ struct DataPage: View {
     var manage:((Entry)->Void)? = nil
     var reviewImport:(LedgerImportReview)->Void = {_ in}
     var showNewsKeywords:()->Void = {}
+    var wide=false
     @AppStorage("realizedGroup") private var realizedGroup = "按标的"
     var body: some View {
         if section == "交易流水" {
-            LedgerPage(back:{section="数据"},presentEntry:edit,manageEntry:manage)
+            LedgerPage(back:{section="数据"},presentEntry:edit,manageEntry:manage,wide:wide)
         } else if section == "迁移与备份" {
             MigrationPage(back:{section="数据"},open:open,reviewImport:reviewImport)
         } else {
             Text("数据").font(NativeTypography.heading(24)).offset(y:-0.5)
                 .frame(maxWidth:.infinity,minHeight:45,alignment:.leading).padding(.leading,4).padding(.bottom,-4)
+            if wide {
+                HStack(alignment:.top,spacing:14) {
+                    VStack(alignment:.leading,spacing:14) {
+                        ForEach(DataHomeGroup.primary,id:\.self) { group in homeGroup(group) }
+                    }.frame(maxWidth:.infinity,alignment:.topLeading)
+                    VStack(alignment:.leading,spacing:14) {
+                        ForEach(DataHomeGroup.secondary,id:\.self) { group in homeGroup(group) }
+                    }.frame(maxWidth:.infinity,alignment:.topLeading)
+                }
+            } else {
+                ForEach(DataHomeGroup.allCases,id:\.self) { group in homeGroup(group) }
+            }
+            VStack(spacing:3) {
+                HStack(spacing:4) {
+                    Text("Co-Engineered with OpenAI")
+                    DataFooterLogo.openAI.resizable().scaledToFit().frame(width:12,height:12)
+                    Text("and Gemini")
+                    DataFooterLogo.gemini.resizable().scaledToFit().frame(width:12,height:12)
+                }
+                (watchlistTitle("Langlicai") + Text(" Finance Terminal 2026-2027 ©"))
+            }.font(.system(size:10.3)).foregroundStyle(Ink.muted).frame(maxWidth:.infinity)
+                .padding(.top,17).padding(.bottom,11)
+        }
+    }
+    @ViewBuilder private func homeGroup(_ group:DataHomeGroup) -> some View {
+        switch group {
+        case .shortcuts:
             LazyVGrid(columns:Array(repeating:GridItem(.flexible(),spacing:0),count:4),spacing:0) {
                 shortcut("交易录入",.write) { open(.entry) }
                 shortcut("数据状态",.status) { open(.status) }
                 shortcut("交易流水",.book) { section="交易流水" }
                 shortcut("理财师",.advisor) { section="理财师" }
             }.padding(.horizontal,7.5).padding(.vertical,9.4).dataSurface(radius:20.6).padding(.bottom,-1)
+        case .realized:
             RealizedCard(group:$realizedGroup,openDetail:{ open(.realized($0)) })
+        case .quotes:
             heading("行情模式")
             QuoteModePicker(advanced:$store.advanced) { Task { await store.refresh() } }
+        case .stockPool:
             heading("股票池市场")
             DataMarketSelector(selection:$store.poolMarket)
+        case .appearance:
             heading("外观")
             HStack(spacing:6) {
                 ForEach(["system","light","dark"],id:\.self) { mode in
@@ -47,22 +85,13 @@ struct DataPage: View {
                     }.buttonStyle(.plain).accessibilityAddTraits(store.darkMode==mode ? .isSelected : [])
                 }
             }.padding(9.4).dataSurface(radius:18.75)
+        case .management:
             heading("管理")
             DataGroup {
                 DataLink(icon:.cloud,title:"流水迁移与云备份") { section="迁移与备份" }
                 DataLink(icon:.news,title:"新闻关注词",action:showNewsKeywords)
                 DataLink(icon:.update,title:"增量更新",value:NativeUpdateService.installed.description,last:true) { open(.updates) }
             }
-            VStack(spacing:3) {
-                HStack(spacing:4) {
-                    Text("Co-Engineered with OpenAI")
-                    DataFooterLogo.openAI.resizable().scaledToFit().frame(width:12,height:12)
-                    Text("and Gemini")
-                    DataFooterLogo.gemini.resizable().scaledToFit().frame(width:12,height:12)
-                }
-                (watchlistTitle("Langlicai") + Text(" Finance Terminal 2026-2027 ©"))
-            }.font(.system(size:10.3)).foregroundStyle(Ink.muted).frame(maxWidth:.infinity)
-                .padding(.top,17).padding(.bottom,11)
         }
     }
     func heading(_ text:String) -> some View {
@@ -773,6 +802,11 @@ struct EntryEditor: View {
                         shares:kind.isTrade ? EntryInput.positiveDecimal(shares) ?? 0 : 0,price:kind.isTrade ? EntryInput.positiveDecimal(price) ?? 0 : 0,note:note)
         if let existing {
             entry.id=existing.id; entry.voided=existing.voided
+            if existing.kind==kind && existing.currency==currency && existing.symbol==entry.symbol {
+                entry.marketVerified=existing.marketVerified
+                entry.sourceMarket=existing.sourceMarket
+            }
+            if entry.date==existing.date { entry.sourceTimestamp=existing.sourceTimestamp }
             if existing.kind==kind && existing.shares==entry.shares && existing.price==entry.price && kind.isTrade {
                 entry.amount=existing.amount
             }
@@ -798,10 +832,12 @@ struct LedgerPage: View {
     var back:(()->Void)? = nil
     var presentEntry:((Entry?)->Void)? = nil
     var manageEntry:((Entry)->Void)? = nil
+    var wide=false
     @State private var pending:Entry?
     @State private var editing:Entry?
     @State private var creating=false
     @State private var operation:Entry?
+    @State private var operationError:String?
     @State private var filter="全部"
     private var entries:[Entry] {
         store.data.entries.reversed().filter { e in
@@ -814,7 +850,11 @@ struct LedgerPage: View {
         }
     }
     var body:some View {
-        VStack(alignment:.leading,spacing:14) {
+        if back == nil { ScrollView { pageContent } } else { pageContent }
+    }
+    private var pageContent:some View {
+        let visibleEntries=entries
+        return VStack(alignment:.leading,spacing:14) {
             HStack(spacing:12) {
                 if let back {
                     Button(action:back) {
@@ -823,6 +863,13 @@ struct LedgerPage: View {
                     }.buttonStyle(.plain).accessibilityLabel("返回数据")
                 }
                 Text("交易流水 · \(store.data.entries.count) 条").font(.system(size:19.7,weight:.bold))
+                if wide {
+                    Spacer()
+                    Button { if let presentEntry { presentEntry(nil) } else { creating=true } } label: {
+                        Text("新增流水").font(.system(size:13,weight:.semibold))
+                            .padding(.horizontal,14).frame(height:36).dataSurface(radius:12,pill:true)
+                    }.buttonStyle(.plain)
+                }
             }.frame(minHeight:45).padding(.bottom,-4)
             HStack(spacing:0) {
                 ForEach(["全部","买入","卖出","出入金"],id:\.self) { item in
@@ -839,12 +886,12 @@ struct LedgerPage: View {
             }.padding(4).background(Ink.pill,in:RoundedRectangle(cornerRadius:14))
                 .overlay(RoundedRectangle(cornerRadius:14).strokeBorder(Ink.stroke,lineWidth:1))
                 .padding(.bottom,-6)
-            if entries.isEmpty {
+            if visibleEntries.isEmpty {
                 Text(store.data.entries.isEmpty ? "暂无流水记录" : "该分类下暂无流水")
                     .font(.callout).foregroundStyle(Ink.muted).padding(24).frame(maxWidth:.infinity)
             } else {
-                VStack(spacing:0) {
-                    ForEach(Array(entries.enumerated()),id:\.element.id) { index,e in
+                LazyVStack(spacing:0) {
+                    ForEach(Array(visibleEntries.enumerated()),id:\.element.id) { index,e in
                         Button { if let manageEntry { manageEntry(e) } else { pending=e } } label: {
                             HStack(spacing:10) {
                                 if !e.symbol.isEmpty {
@@ -890,7 +937,7 @@ struct LedgerPage: View {
                                 .frame(maxWidth:.infinity,alignment:.leading).contentShape(Rectangle()).opacity(e.voided ? 0.52 : 1)
                         }.buttonStyle(.plain)
                         .accessibilityHint("点击管理流水")
-                        if index<entries.count-1 { Rectangle().fill(Ink.adaptive(0x2d2d30,0xe4e6e9)).frame(height:1).padding(.horizontal,14) }
+                        if index<visibleEntries.count-1 { Rectangle().fill(Ink.adaptive(0x2d2d30,0xe4e6e9)).frame(height:1).padding(.horizontal,14) }
                     }
                 }.padding(.vertical,3.75).surface(radius:18.75)
             }
@@ -910,9 +957,10 @@ struct LedgerPage: View {
         }
         .windowSheet(item:$operation,width:440,height:230) { e in
             WindowNoticeContent(title:e.voided ? "恢复这条流水？" : "作废这条流水？",
-                message:e.voided ? "恢复后将重新计入账本。" : "作废后不再计入账本。后续卖出持仓不足时操作会被拒绝。",actions:[
-                    ("取消",{ operation=nil }),
-                    ("确认",{ do { try store.setVoided(e.id,!e.voided) } catch { store.error=error.localizedDescription }; operation=nil })])
+                message:operationError ?? (e.voided ? "恢复后将重新计入账本。" : "作废后不再计入账本。后续卖出持仓不足时操作会被拒绝。"),actions:[
+                    ("取消",{ operation=nil; operationError=nil }),
+                    ("确认",{ do { try store.setVoided(e.id,!e.voided); operation=nil; operationError=nil }
+                               catch { operationError=error.localizedDescription } })])
         }
         .windowSheet(item:$editing) { EntryStandalone(existing:$0).environmentObject(store) }
         .windowSheet(isPresented:$creating) { EntryStandalone().environmentObject(store) }
@@ -928,16 +976,21 @@ struct LedgerPage: View {
 }
 
 enum LedgerPresentation {
-    static func timestamp(_ date:Date) -> String {
+    private static let formatter:DateFormatter = {
         let formatter=DateFormatter()
         formatter.locale=Locale(identifier:"en_US_POSIX")
+        formatter.timeZone = .autoupdatingCurrent
         formatter.dateFormat="MM-dd HH:mm"
+        return formatter
+    }()
+    static func timestamp(_ date:Date) -> String {
         return formatter.string(from:date)
     }
 }
 struct LedgerActionPanel:View {
     let entry:Entry
     let confirming:Bool
+    var error:String?=nil
     let edit:()->Void
     let proceed:()->Void
     let confirm:()->Void
@@ -955,6 +1008,9 @@ struct LedgerActionPanel:View {
                     .font(.system(size:13.1)).foregroundStyle(Ink.muted)
                     .fixedSize(horizontal:false,vertical:true)
                     .padding(.bottom,6)
+                if let error {
+                    Text(error).font(.system(size:12)).foregroundStyle(Ink.down).padding(.bottom,4)
+                }
                 HStack(spacing:10) {
                     action("取消",primary:false,run:cancel)
                     action(operation,primary:true,run:confirm)

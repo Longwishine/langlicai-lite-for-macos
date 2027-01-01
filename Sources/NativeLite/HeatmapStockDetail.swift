@@ -324,7 +324,7 @@ struct HeatmapStockDetail:View {
     }
     private var movementSheet:some View {
         VStack(alignment:.leading,spacing:12) {
-            HStack { Text("异动解读 · "+stock.id).font(.title2.bold()); Spacer(); Button("关闭") { report=false } }
+            HStack { Text("异动解读 · "+stock.id).font(.title2.bold()); Spacer(); AndroidCloseButton { report=false } }
             if let movement {
                 ScrollView {
                     VStack(alignment:.leading,spacing:12) {

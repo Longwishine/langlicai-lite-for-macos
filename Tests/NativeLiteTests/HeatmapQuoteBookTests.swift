@@ -70,4 +70,40 @@ final class HeatmapQuoteBookTests:XCTestCase {
         XCTAssertEqual(book.regularQuotes["AAPL"]?.price,100)
         XCTAssertEqual(book.quote(for:"AAPL",now:date(6,1,10,0))?.price,100)
     }
+    @MainActor func testModeSwitchClearsColorsAndOnlyNewModeResponsesRefill() async {
+        let now=date(6,1,8,0), close=date(5,29,16,0)
+        let book=HeatmapQuoteBook()
+        func regular(_ symbol:String) -> Quote {
+            Quote(symbol:symbol,name:symbol,price:100,previousClose:95,sourceTime:close,
+                  fetchedAt:now,capitalization:1000)
+        }
+        let a=regular("AAPL"), m=regular("MSFT")
+        XCTAssertTrue(book.beginDisplayMode("regular",smart:false))
+        book.updateContext(scope:"美股",period:"1D",smart:false,positions:[:],fx:nil,weights:["AAPL":1000,"MSFT":1000])
+        book.applyRegular(["AAPL":a,"MSFT":m],now:now)
+        XCTAssertEqual(book.quotes.count,2)
+        XCTAssertNotNil(book.change(for:"AAPL"))
+        book.returns=["AAPL":3]
+        XCTAssertTrue(book.beginDisplayMode("smart",smart:true))
+        XCTAssertTrue(book.quotes.isEmpty)
+        XCTAssertTrue(book.returns.isEmpty)
+        XCTAssertEqual(book.weights.count,2,"Layout survives the switch")
+        book.refresh(now:now)
+        XCTAssertTrue(book.quotes.isEmpty,"Cached regular quotes cannot recolor premarket")
+        book.applyRegular(["AAPL":a,"MSFT":m],now:now)
+        XCTAssertTrue(book.quotes.isEmpty)
+        var mark=a
+        mark.price=110; mark.previousClose=100; mark.sourceTime=now.addingTimeInterval(-10); mark.vendor="TradingView"
+        book.applySmart(["AAPL":mark],now:now)
+        XCTAssertEqual(book.quotes["AAPL"]?.price,110)
+        XCTAssertNil(book.change(for:"MSFT"))
+        XCTAssertTrue(book.beginDisplayMode("regular",smart:false))
+        book.applySmart(["AAPL":mark],now:now)
+        book.refresh(now:now)
+        XCTAssertTrue(book.quotes.isEmpty,"Late smart responses cannot refill regular mode")
+        book.applyRegular(["MSFT":m],now:now)
+        XCTAssertEqual(book.quotes.count,1)
+        XCTAssertNil(book.change(for:"AAPL"))
+        XCTAssertFalse(book.beginDisplayMode("regular",smart:false),"Same mode must not flash gray")
+    }
 }

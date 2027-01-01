@@ -21,6 +21,31 @@ struct ShareCoin:View {
     }
 }
 
+/// Circular ledger medallion used in portfolio exports.
+struct ShareMiniCoin:View {
+    let symbol:String
+    let diameter:CGFloat
+    let dark:Bool
+    var body:some View {
+        ZStack {
+            Ellipse().fill(.black.opacity(dark ? 0.35 : 0.10))
+                .frame(width:diameter*0.91,height:diameter*0.27).offset(y:diameter*0.25)
+            Circle().fill(LinearGradient(colors:dark
+                ? [Color(red:138/255,green:118/255,blue:86/255),Color(red:42/255,green:34/255,blue:24/255)]
+                : [Color(red:220/255,green:195/255,blue:155/255),Color(red:154/255,green:126/255,blue:86/255),Color(red:94/255,green:74/255,blue:48/255)],
+                startPoint:.topLeading,endPoint:.bottomTrailing))
+                .offset(y:diameter*0.053)
+            Circle().fill(LinearGradient(colors:dark
+                ? [Color(white:0.98),Color(red:233/255,green:230/255,blue:224/255)]
+                : [.white,Color(red:241/255,green:236/255,blue:228/255)],
+                startPoint:.topLeading,endPoint:.bottomTrailing))
+                .padding(diameter*0.045)
+            StockBadge(symbol:symbol,size:diameter*(24.0/33.0))
+            Circle().strokeBorder(.black.opacity(0.08),lineWidth:0.5).padding(diameter*0.045)
+        }.frame(width:diameter,height:diameter)
+    }
+}
+
 struct ReturnArtwork:View {
     let title:String
     let rate:String

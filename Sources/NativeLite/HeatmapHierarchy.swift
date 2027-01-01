@@ -11,25 +11,6 @@ enum HeatmapHierarchy {
     }
 }
 
-struct HeatmapFullExit:View {
-    var exit:()->Void
-    @State private var hovering=false
-    var body:some View {
-        Button(action:exit) {
-            Image(systemName:"arrow.down.right.and.arrow.up.left")
-                .font(.system(size:16,weight:.semibold))
-                .frame(width:42,height:42)
-                .background(.regularMaterial,in:RoundedRectangle(cornerRadius:12))
-                .opacity(hovering ? 1 : 0)
-        }
-        .buttonStyle(.plain).padding(8)
-        .onHover { hovering=$0 }
-        .help("退出全屏 · Esc 或 ⌘⇧F")
-        .keyboardShortcut("f",modifiers:[.command,.shift])
-        .accessibilityLabel("退出热力图全屏")
-    }
-}
-
 struct HeatmapScrollEvents:NSViewRepresentable {
     let handle:(CGSize,CGPoint,Bool)->Bool
     let key:(UInt16,NSEvent.ModifierFlags)->Bool
@@ -75,5 +56,105 @@ struct HeatmapScrollEvents:NSViewRepresentable {
             if let monitor { NSEvent.removeMonitor(monitor) }
             if let keyMonitor { NSEvent.removeMonitor(keyMonitor) }
         }
+    }
+}
+
+/// One event monitor serves the entire canvas. The view does not intercept
+/// SwiftUI's magnification or scrolling gestures.
+struct HeatmapPointerEvents:NSViewRepresentable {
+    var enabled:Bool
+    var click:(CGPoint)->Void
+    var preview:(CGPoint?)->Void
+    var menu:(CGPoint)->NSMenu?
+    func makeNSView(context:Context) -> EventView {
+        EventView(enabled:enabled,click:click,preview:preview,menu:menu)
+    }
+    func updateNSView(_ view:EventView,context:Context) {
+        view.enabled=enabled; view.click=click; view.preview=preview; view.menuAt=menu
+        if !enabled { view.cancel() }
+    }
+    static func dismantleNSView(_ view:EventView,coordinator:()) { view.stop() }
+
+    final class EventView:NSView {
+        var enabled:Bool
+        var click:(CGPoint)->Void
+        var preview:(CGPoint?)->Void
+        var menuAt:(CGPoint)->NSMenu?
+        private var monitor:Any?
+        private var pending:DispatchWorkItem?
+        private var down:CGPoint?
+        private var held=false
+        init(enabled:Bool,click:@escaping (CGPoint)->Void,preview:@escaping (CGPoint?)->Void,
+             menu:@escaping (CGPoint)->NSMenu?) {
+            self.enabled=enabled; self.click=click; self.preview=preview; self.menuAt=menu
+            super.init(frame:.zero)
+        }
+        required init?(coder:NSCoder) { fatalError() }
+        override var isFlipped:Bool { true }
+        override func hitTest(_ point:NSPoint) -> NSView? { nil }
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            stop()
+            guard window != nil else { return }
+            monitor=NSEvent.addLocalMonitorForEvents(matching:[.leftMouseDown,.leftMouseDragged,.leftMouseUp,.rightMouseDown]) { [weak self] event in
+                guard let self, let window=self.window, event.window===window else { return event }
+                let handled=MainActor.assumeIsolated { self.handle(event) }
+                return handled ? nil : event
+            }
+        }
+        private func handle(_ event:NSEvent) -> Bool {
+            let point=convert(event.locationInWindow,from:nil)
+            let inside=visibleRect.contains(point) && bounds.contains(point)
+            guard enabled else { cancel(); return false }
+            switch event.type {
+            case .leftMouseDown:
+                cancel()
+                if inside {
+                    down=point
+                    let task=DispatchWorkItem { [weak self] in
+                        guard let self, self.enabled, let down=self.down else { return }
+                        self.held=true; self.preview(down)
+                    }
+                    pending=task
+                    DispatchQueue.main.asyncAfter(deadline:.now()+0.55,execute:task)
+                }
+            case .leftMouseDragged:
+                if held { preview(inside ? point : nil) }
+                else if let down, hypot(point.x-down.x,point.y-down.y)>8 { pending?.cancel(); pending=nil }
+            case .leftMouseUp:
+                if let down, !held, inside, hypot(point.x-down.x,point.y-down.y)<=8 {
+                    cancel(); click(point)
+                } else { cancel() }
+            case .rightMouseDown:
+                if inside, let menu=menuAt(point) {
+                    cancel()
+                    NSMenu.popUpContextMenu(menu,with:event,for:self)
+                    return true
+                }
+            default: break
+            }
+            return false
+        }
+        func cancel() {
+            pending?.cancel(); pending=nil; down=nil
+            if held { held=false; preview(nil) }
+        }
+        func stop() {
+            cancel()
+            if let monitor { NSEvent.removeMonitor(monitor); self.monitor=nil }
+        }
+        deinit { if let monitor { NSEvent.removeMonitor(monitor) } }
+    }
+}
+
+final class HeatmapMenuAction:NSObject {
+    let action:()->Void
+    init(_ action:@escaping ()->Void) { self.action=action }
+    @objc func perform(_ sender:NSMenuItem) { action() }
+    static func item(_ title:String,action:@escaping ()->Void) -> NSMenuItem {
+        let handler=HeatmapMenuAction(action)
+        let item=NSMenuItem(title:title,action:#selector(perform(_:)),keyEquivalent:"")
+        item.target=handler; item.representedObject=handler
+        return item
     }
 }

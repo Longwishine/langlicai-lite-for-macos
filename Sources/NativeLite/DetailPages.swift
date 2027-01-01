@@ -58,17 +58,14 @@ struct StockRangePicker:View {
                 .background(Ink.pill,in:RoundedRectangle(cornerRadius:14))
         }.frame(height:42)
         if showingMore {
-            VStack(spacing:0) {
-                ForEach(Array(options.dropFirst(5)),id:\.self) { range in
-                    Button { selection=title(range); showingMore=false } label: {
-                        HStack {
-                            Text(title(range)); Spacer(minLength:12)
-                            if selection==title(range) { Image(systemName:"checkmark").font(.system(size:12,weight:.semibold)) }
-                        }.font(.system(size:15)).foregroundStyle(Ink.text)
-                            .padding(.horizontal,16).frame(height:40).contentShape(Rectangle())
-                    }.buttonStyle(.plain)
+            ScrollView {
+                AndroidChoiceList(options:Array(options.dropFirst(5)).map { title($0) },
+                                  selection:selection,title:{$0}) { name in
+                    selection=name; showingMore=false
                 }
-            }.padding(.vertical,5).frame(maxWidth:200).background(Ink.card,in:RoundedRectangle(cornerRadius:14))
+            }.frame(maxWidth:200)
+                .frame(height:min(210,CGFloat(max(1,options.count-5))*48))
+                .padding(6).background(Ink.card,in:RoundedRectangle(cornerRadius:14))
                 .overlay(RoundedRectangle(cornerRadius:14).strokeBorder(Ink.stroke,lineWidth:1))
         }
       }
@@ -112,7 +109,7 @@ struct SymbolDetail: View {
         return regular
     }
     private var position:Position? { store.state.holdings.first {$0.symbol==symbol} }
-    private var name:String { quote?.name ?? position?.name ?? SecuritySearch.aliases[symbol]?.first ?? symbol }
+    private var name:String { SecuritySearch.resolvedName(symbol,position:position?.name ?? "",quote:quote?.name) }
     private var delta:Decimal? {
         guard let q=quote, let previous=q.previousClose, previous>0 else { return nil }
         return q.price-previous
@@ -153,7 +150,7 @@ struct SymbolDetail: View {
             HStack {
                 Text("标的速览").font(.system(size:20,weight:.bold))
                 Spacer()
-                if panelHeight == nil { Button("关闭",action:close) }
+                if panelHeight == nil { AndroidCloseButton(action:close) }
             }.padding(16)
             if panelHeight == nil { Divider() }
             ScrollView {
@@ -168,11 +165,13 @@ struct SymbolDetail: View {
                         if let p=position, let q=quote, p.cost>0 {
                             let pnl=p.shares*q.price-p.cost
                             CopyImageButton {
-                                ReturnArtwork(title:name,rate:percent(pnl,p.cost),symbol:symbol,
+                                ReturnArtwork(title:name,rate:(pnl>0 ? "+" : "")+percent(pnl,p.cost),symbol:symbol,
                                     amount:shareAmounts ? money(pnl,p.currency,signed:true) : nil,
                                     cost:shareAmounts ? money(p.average,p.currency) : nil,
-                                    price:shareAmounts ? money(q.price,p.currency) : nil,
-                                    rateTitle:"未实现收益率",amountLabel:"未实现盈亏",dark:scheme == .dark,sample:store.preview)
+                                    price:shareAmounts ? quoteMoney(q.price,p.currency) : nil,
+                                    rateTitle:store.state.heldDays(p).map {"已持仓 \($0) 天"} ?? "",
+                                    amountLabel:"未实现盈亏",dark:scheme == .dark,sample:store.preview,
+                                    footerLabel:"MyHoldings Watchlist")
                             }
                         }
                         Button { store.toggleWatch(symbol); Task { await store.refresh() } } label: {
@@ -251,7 +250,7 @@ struct SymbolDetail: View {
                 }.padding(16).frame(maxWidth:.infinity,alignment:.leading)
             }.frame(height:panelHeight)
             if panelHeight != nil {
-                Button("关闭",action:close)
+                AndroidCloseButton(action:close)
                     .buttonStyle(.plain).font(.system(size:14.1,weight:.bold))
                     .frame(maxWidth:.infinity,minHeight:47)
                     .controlSurface(radius:15,pill:true)
@@ -404,7 +403,7 @@ struct SymbolNewsPage:View {
             HStack {
                 Text(symbol+" · 相关资讯").font(.title2.bold())
                 Spacer()
-                Button("关闭") { dismiss() }
+                AndroidCloseButton { dismiss() }
             }
             if loading { ProgressView().controlSize(.small) }
             else if items.isEmpty { Text("暂无相关资讯").foregroundStyle(Ink.muted) }

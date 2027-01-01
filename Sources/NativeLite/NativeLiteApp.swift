@@ -72,6 +72,16 @@ enum WindowPreset {
         window.setFrame(frame,display:true,animate:true)
     }
 }
+enum LiteContentLayout {
+    static let splitWidth:CGFloat=960
+    static let desktopWidth:CGFloat=600
+    static let expandedMaxWidth:CGFloat=1440
+    static func contentWidth(_ windowWidth:CGFloat, page:LitePage) -> CGFloat {
+        let limit:CGFloat = page == .overview || page == .holdings ? expandedMaxWidth : 1080
+        return min(limit,max(0,windowWidth-22))
+    }
+    static func isSplit(_ width:CGFloat) -> Bool { width >= splitWidth }
+}
 struct LiteRoot: View {
     @EnvironmentObject var store: PortfolioStore
     @State private var page: LitePage = .overview
@@ -81,9 +91,11 @@ struct LiteRoot: View {
     @State private var importReview:LedgerImportReview?
     @State private var dataNewsKeywords=false
     @State private var confirmingEntry=false
+    @State private var managementError:String?
     @State private var toast: String?
     @State private var dataSection = "数据"
     @State private var heatmapFull = false
+    @StateObject private var portfolioTrendPresentation = PortfolioTrendPresentation()
     @State private var updateNotice:NativeVersion?
     @State private var lastNewsRetap:Date = .distantPast
     @State private var newsReset=0
@@ -111,31 +123,37 @@ struct LiteRoot: View {
                         .padding(.top,heatmapFull ? 0 : 14)
                         .padding(.bottom,heatmapFull ? 0 : 80)
                         .frame(maxWidth:.infinity,maxHeight:.infinity,alignment:.top)
+                } else if portfolioTrendPresentation.isExpanded {
+                    Color.clear
                 } else {
                 ScrollView {
+                    let contentWidth=LiteContentLayout.contentWidth(geo.size.width,page:page)
                     VStack(alignment:.leading,spacing:14) {
                         switch page {
-                        case .overview: OverviewPage(open:{ sheet = .symbol($0) }, write:{ openEntry(nil) },wide:min(1080,geo.size.width-22)>=600,
-                                                     openWatchlist:{ sheet = .watchlistSymbol($0) })
+                        case .overview: OverviewPage(open:{ sheet = .symbol($0) }, write:{ openEntry(nil) },wide:contentWidth>=LiteContentLayout.desktopWidth,
+                                                     split:LiteContentLayout.isSplit(contentWidth),openWatchlist:{ sheet = .watchlistSymbol($0) })
                         case .holdings: HoldingsPage(open:{ sheet = .symbol($0) },share:{ sheet = .holdingsShare($0) },
-                            allocation:{ sheet = .allocation($0) },wide:min(1080,geo.size.width-22)>=600)
-                        case .market: MarketPage(open:{ sheet = .symbol($0) },wide:min(1080,geo.size.width-22)>=600)
+                            allocation:{ sheet = .allocation($0) },wide:LiteContentLayout.isSplit(contentWidth))
+                        case .market: MarketPage(open:{ sheet = .symbol($0) },wide:contentWidth>=LiteContentLayout.desktopWidth)
                         case .heatmap: EmptyView()
                         case .news: EmptyView()
                         case .data: DataPage(section:$dataSection, open:{ item in
                             if case .entry = item { openEntry(nil) } else { sheet=item }
-                        },edit:{ openEntry($0) },manage:{ managedEntry=$0; confirmingEntry=false },reviewImport:{ importReview=$0 },showNewsKeywords:{ dataNewsKeywords=true })
+                        },edit:{ openEntry($0) },manage:{ managedEntry=$0; confirmingEntry=false },reviewImport:{ importReview=$0 },showNewsKeywords:{ dataNewsKeywords=true },
+                            wide:LiteContentLayout.isSplit(contentWidth))
                         }
                     }
-                    .frame(maxWidth:heatmapFull && page == .heatmap ? .infinity : 1080,alignment:.leading)
+                    .frame(maxWidth:heatmapFull && page == .heatmap ? .infinity : (page == .overview || page == .holdings ? LiteContentLayout.expandedMaxWidth : 1080),alignment:.leading)
                     .padding(.horizontal,heatmapFull && page == .heatmap ? 0 : 11)
                     .padding(.top,heatmapFull && page == .heatmap ? 0 : 14)
                     .padding(.bottom,heatmapFull && page == .heatmap ? 0 : 96)
                     .frame(maxWidth:.infinity)
                 }
                 .id(page == .data ? dataSection : page.title)
+                .allowsHitTesting(!portfolioTrendPresentation.isExpanded)
+                .accessibilityHidden(portfolioTrendPresentation.isExpanded)
                 }
-                if !heatmapFull || page != .heatmap { nav
+                if (!heatmapFull || page != .heatmap) && !portfolioTrendPresentation.isExpanded { nav
                     .frame(maxWidth:min(560,geo.size.width-22))
                     .padding(.horizontal,11).padding(.bottom,9) }
                 if store.preview && page != .heatmap {
@@ -148,8 +166,14 @@ struct LiteRoot: View {
                         .background(.regularMaterial,in:Capsule()).padding(.bottom,78)
                         .transition(.opacity)
                 }
+                if portfolioTrendPresentation.isExpanded {
+                    PortfolioTrendFullscreen()
+                        .frame(maxWidth:.infinity,maxHeight:.infinity)
+                        .background { WindowPanelEscape { portfolioTrendPresentation.isExpanded=false } }
+                }
             }
         }
+        .environmentObject(portfolioTrendPresentation)
         .allowsHitTesting(!showWelcome && !isPanel)
         .accessibilityHidden(showWelcome || isPanel)
         .overlay {
@@ -304,7 +328,7 @@ struct LiteRoot: View {
                 }.transition(.opacity)
             } else if case .holdingsShare(let positions)? = sheet {
                 EntryPanel(close:{ sheet=nil }) {
-                    HoldingsSharePanel(positions:positions,quotes:store.valuationQuotes,fx:store.data.fx,
+                    HoldingsSharePanel(positions:positions,quotes:HoldingQuoteSelection.quotes(positions,store:store),fx:store.data.fx,
                         currency:store.currency,sample:store.preview,close:{ sheet=nil },completed:showToast)
                 }.transition(.opacity)
             } else if case .realized(let bySymbol)? = sheet {
@@ -334,13 +358,13 @@ struct LiteRoot: View {
                 }.transition(.opacity)
             } else if let entry=managedEntry {
                 EntryPanel(close:closeManagement,fitContent:true) {
-                    LedgerActionPanel(entry:entry,confirming:confirmingEntry,edit:{
+                    LedgerActionPanel(entry:entry,confirming:confirmingEntry,error:managementError,edit:{
                         closeManagement(); openEntry(entry)
-                    },proceed:{ confirmingEntry=true },confirm:{
+                    },proceed:{ managementError=nil; confirmingEntry=true },confirm:{
                         do {
                             try store.setVoided(entry.id,!entry.voided)
                             showToast(entry.voided ? "已恢复" : "已作废")
-                        } catch { store.error=error.localizedDescription }
+                        } catch { managementError=error.localizedDescription; return }
                         closeManagement()
                     },cancel:closeManagement)
                 }.transition(.opacity)
@@ -371,7 +395,7 @@ struct LiteRoot: View {
         if case .heatmapStock? = sheet { return true }
         return false
     }
-    private func closeManagement() { managedEntry=nil; confirmingEntry=false }
+    private func closeManagement() { managedEntry=nil; confirmingEntry=false; managementError=nil }
     private var isCloud:Bool {
         if case .cloud? = sheet { return true }
         return false

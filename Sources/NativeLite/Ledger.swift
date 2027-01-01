@@ -1,6 +1,6 @@
 import Foundation
 
-enum Currency: String, Codable, CaseIterable, Identifiable {
+enum Currency: String, Codable, CaseIterable, Identifiable, Sendable {
     case usd = "USD", cny = "CNY", hkd = "HKD"
     var id: String { rawValue }
     var mark: String { self == .cny ? "¥" : self == .hkd ? "HK$" : "$" }
@@ -24,6 +24,10 @@ struct Entry: Codable, Identifiable, Equatable {
     var price: Decimal = 0
     var note: String = ""
     var voided: Bool = false
+    // Older local ledgers did not store the Android market metadata.
+    var sourceMarket:String? = nil
+    var marketVerified:Bool? = nil
+    var sourceTimestamp:String? = nil
 }
 struct Position: Identifiable {
     var symbol: String
@@ -51,7 +55,13 @@ struct LedgerState {
     var cash: [Currency: Decimal] = [:]
     var positions: [String: Position] = [:]
     var sales: [Sale] = []
+    var openedAt: [String: Date] = [:]
     var holdings: [Position] { positions.values.filter { $0.shares > 0 } }
+    func heldDays(_ position:Position,now:Date=Date()) -> Int? {
+        guard let date=openedAt[position.currency.rawValue+":"+position.symbol],
+              date.timeIntervalSince1970>0, now>=date else { return nil }
+        return Int(now.timeIntervalSince(date)/86400)
+    }
     static func replay(_ entries: [Entry]) throws -> LedgerState {
         var state = LedgerState()
         for e in entries {
@@ -71,12 +81,14 @@ struct LedgerState {
                 var p = state.positions[key] ?? Position(symbol: e.symbol, name: e.name.isEmpty ? e.symbol : e.name, currency: e.currency)
                 if e.kind == .buy {
                     if !e.name.isEmpty { p.name = e.name }
+                    if p.shares == 0 { state.openedAt[key]=e.date }
                     cash -= e.amount; p.shares += e.shares; p.cost += e.amount
                 } else {
                     guard p.shares >= e.shares else { throw LedgerError.insufficient }
                     let released = p.shares == e.shares ? p.cost : p.cost * e.shares / p.shares
                     state.sales.append(Sale(id: e.id, symbol: e.symbol, name: e.name.isEmpty ? p.name : e.name, currency: e.currency, date: e.date, shares: e.shares, pnl: e.amount - released, releasedCost:released, proceeds:e.amount, price:e.price))
                     cash += e.amount; p.shares -= e.shares; p.cost -= released
+                    if p.shares == 0 { state.openedAt[key]=nil }
                 }
                 state.positions[key] = p
             }
@@ -134,7 +146,7 @@ func quoteMoney(_ n:Decimal,_ currency:Currency) -> String {
     return (n<0 ? "−" : "")+currency.mark+(formatter.string(from:NSDecimalNumber(decimal:absDecimal(n))) ?? "—")
 }
 
-struct Quote: Codable {
+struct Quote: Codable, Sendable {
     var symbol: String
     var name: String
     var price: Decimal

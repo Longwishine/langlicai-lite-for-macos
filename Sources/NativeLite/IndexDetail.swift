@@ -88,7 +88,7 @@ struct IndexDetail: View {
                 Text(index.name).font(.title2.bold())
                 Spacer()
                 CopyImageButton { IndexShareArtwork(index:index,bars:bars,period:period,dark:scheme == .dark) }
-                Button("关闭") { dismiss() }
+                AndroidCloseButton { dismiss() }
             }
             Text(index.value).font(.system(size:32,weight:.bold))
             Text(index.change + "%").foregroundStyle((Double(index.change) ?? 0)>=0 ? Ink.up : Ink.down)

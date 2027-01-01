@@ -2,6 +2,25 @@ import Foundation
 
 enum HeatmapBatchQuotes {
     private static func scan(_ symbols:[String],columns:[String]) async -> [String:[Any]] {
+        let unique=symbols.uniqued()
+        guard !unique.isEmpty else { return [:] }
+        let chunks=stride(from:0,to:unique.count,by:125).map { Array(unique[$0..<min($0+125,unique.count)]) }
+        return await withTaskGroup(of:[String:[Any]].self,returning:[String:[Any]].self) { group in
+            var next=0, result:[String:[Any]]=[:]
+            func start(_ i:Int) {
+                let chunk=chunks[i]
+                group.addTask { await scanChunk(chunk,columns:columns) }
+            }
+            while next<min(4,chunks.count) && !Task.isCancelled { start(next); next+=1 }
+            for await part in group {
+                guard !Task.isCancelled else { group.cancelAll(); break }
+                result.merge(part) { old,_ in old }
+                if next<chunks.count { start(next); next+=1 }
+            }
+            return result
+        }
+    }
+    private static func scanChunk(_ symbols:[String],columns:[String]) async -> [String:[Any]] {
         guard !symbols.isEmpty else { return [:] }
         let payload:[String:Any]=[
             "filter":[["left":"name","operation":"in_range","right":symbols]],
@@ -90,6 +109,7 @@ enum HeatmapBatchQuotes {
     }
     private static func boats(_ symbols:[String],regular:[String:Quote],start:Date,now:Date) async -> [String:ExtendedMark] {
         guard !symbols.isEmpty else { return [:] }
+        let wanted=Set(symbols)
         var request=URLRequest(url:URL(string:"wss://data.tradingview.com/socket.io/websocket")!)
         request.setValue("https://www.tradingview.com",forHTTPHeaderField:"Origin")
         request.setValue("Mozilla/5.0",forHTTPHeaderField:"User-Agent")
@@ -121,7 +141,7 @@ enum HeatmapBatchQuotes {
                           let row=p[1] as? [String:Any], let ticker=row["n"] as? String,
                           ticker.hasPrefix("BOATS:") else { continue }
                     let symbol=String(ticker.dropFirst(6))
-                    guard let q=regular[symbol], symbols.contains(symbol) else { continue }
+                    guard let q=regular[symbol], wanted.contains(symbol) else { continue }
                     seen.insert(symbol)
                     guard row["s"] as? String=="ok", let v=row["v"] as? [String:Any],
                           let price=v["lp"] as? Double, price>0, let seconds=v["lp_time"] as? Double,

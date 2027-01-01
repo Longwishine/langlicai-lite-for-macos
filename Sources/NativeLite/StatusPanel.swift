@@ -6,6 +6,7 @@ struct StatusPage:View {
     let close:()->Void
     @State private var checking=false
     @State private var completed:Date?
+    @AppStorage("yahooEquityHistoryFallback") private var yahooHistoryFallback=false
     private var busy:Bool { checking || store.busy }
     private var summary:String {
         let mode=store.autoRefresh ? "自动刷新中" : "自动刷新已停"
@@ -43,12 +44,22 @@ struct StatusPage:View {
                                 if enabled { Task { await store.refresh() } }
                             }
                     }.padding(12).background(Ink.pill,in:RoundedRectangle(cornerRadius:14))
+                    HStack(spacing:12) {
+                        VStack(alignment:.leading,spacing:3) {
+                            Text("美股个股历史备用源").font(.system(size:13,weight:.semibold))
+                            Text("开启后，腾讯缺少历史 K 线时会将美股代码发送至 Yahoo Finance 查询。")
+                                .font(.system(size:11)).foregroundStyle(Ink.muted)
+                        }
+                        Spacer(minLength:4)
+                        Toggle("",isOn:$yahooHistoryFallback).labelsHidden().toggleStyle(StatusSwitchStyle())
+                            .accessibilityLabel("美股个股历史备用源")
+                    }.padding(12).background(Ink.pill,in:RoundedRectangle(cornerRadius:14))
                     group("核心行情") {
                         row("持仓与自选报价","腾讯",key:"quotes")
                         row("盘中分时","腾讯",idle:"按需")
                         row("美股分时补盲","百度",idle:"平盘触发")
-                        row("个股 K 线","腾讯",idle:"按需")
-                        row("组合走势回填","腾讯",idle:"按需")
+                        row("个股 K 线",yahooHistoryFallback ? "腾讯 / Yahoo" : "腾讯",idle:"按需")
+                        row("组合走势回填",yahooHistoryFallback ? "腾讯 / Yahoo" : "腾讯",idle:"按需")
                         row("自选搜索联想","腾讯 Smartbox",idle:"按需")
                         row("代币池速览","腾讯",idle:"按需")
                     }

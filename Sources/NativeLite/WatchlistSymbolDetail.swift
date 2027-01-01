@@ -170,7 +170,7 @@ struct WatchlistSymbolDetail:View {
             }.frame(height:panelHeight)
             if let feedback { Text(feedback).font(.caption).foregroundStyle(Ink.muted).padding(.horizontal,20) }
             HStack(spacing:10) {
-                Button("关闭",action:close)
+                AndroidCloseButton(action:close)
                     .font(.system(size:15,weight:.bold)).frame(maxWidth:.infinity,minHeight:47)
                     .controlSurface(radius:15,pill:true)
                 Button("分享自选") { shareChoice=true }
@@ -263,7 +263,7 @@ struct WatchlistSymbolDetail:View {
             HStack {
                 Text("异动解读 · "+symbol).font(.title2.bold())
                 Spacer()
-                Button("关闭") { report=false }
+                AndroidCloseButton { report=false }
             }
             if let movement {
                 ScrollView {

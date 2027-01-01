@@ -2,6 +2,16 @@ import SwiftUI
 import AppKit
 import QuartzCore
 
+enum TokenCellReuse {
+    /// The marquee advances one slot at a time in either direction.
+    static func rotation(previous:[String],next:[String]) -> Int {
+        guard previous.count==next.count, previous.count>1, previous != next else { return 0 }
+        if previous.dropFirst().elementsEqual(next.dropLast()) { return 1 }
+        if previous.dropLast().elementsEqual(next.dropFirst()) { return -1 }
+        return 0
+    }
+}
+
 struct TokenMarquee:NSViewRepresentable {
     let rows:[[String]]
     let running:Bool
@@ -28,6 +38,8 @@ final class TokenMarqueeView:NSView {
     private let slot:CGFloat=TokenMotion.slot*TokenMotion.displayScale
     private let rowHeight:CGFloat=70*TokenMotion.displayScale
     private let coinSize:CGFloat=54*TokenMotion.displayScale
+    private var resizing=false
+    private var cellCount:Int { max(2,Int(ceil(bounds.width/slot))+3) }
     override var isFlipped:Bool { true }
 
     init() {
@@ -44,7 +56,31 @@ final class TokenMarqueeView:NSView {
     required init?(coder:NSCoder) { fatalError() }
     override func layout() {
         super.layout()
+        // Width changes within the same cell count only resize the clips.
+        // Keep the Core Animation strips and their current animation alive.
+        if bounds.width>0, bounds.height>0, !strips.isEmpty,
+           strips.count==rows.count, cells.first?.count==cellCount {
+            CATransaction.begin(); CATransaction.setDisableActions(true)
+            fade.frame=bounds
+            let edge=min(0.25,22/max(1,bounds.width))
+            fade.locations=[0,NSNumber(value:Double(edge)),NSNumber(value:Double(1-edge)),1]
+            for (row,strip) in strips.enumerated() {
+                strip.superlayer?.frame=CGRect(x:0,y:CGFloat(row)*rowHeight,width:bounds.width,height:rowHeight)
+            }
+            CATransaction.commit()
+            if !resizing { setAccessibilityChildren(makeAccessibilityChildren()) }
+            return
+        }
         rebuild()
+    }
+    override func viewWillStartLiveResize() {
+        super.viewWillStartLiveResize()
+        resizing=true
+    }
+    override func viewDidEndLiveResize() {
+        super.viewDidEndLiveResize()
+        resizing=false
+        setAccessibilityChildren(makeAccessibilityChildren())
     }
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
@@ -77,11 +113,11 @@ final class TokenMarqueeView:NSView {
         fade.frame=bounds
         let edge=min(0.25,22/max(1,bounds.width))
         fade.locations=[0,NSNumber(value:Double(edge)),NSNumber(value:Double(1-edge)),1]
-        let count=max(2,Int(ceil(bounds.width/slot))+3)
-        if strips.count != 4 || cells.first?.count != count {
+        let count=cellCount
+        if strips.count != rows.count || cells.first?.count != count {
             strips.forEach {$0.removeFromSuperlayer()}
             strips=[]; cells=[]; labels=[]
-            for row in 0..<4 {
+            for row in rows.indices {
                 let clip=CALayer()
                 clip.isGeometryFlipped=true; clip.masksToBounds=true
                 clip.frame=CGRect(x:0,y:CGFloat(row)*rowHeight,width:bounds.width,height:rowHeight)
@@ -100,7 +136,7 @@ final class TokenMarqueeView:NSView {
             }
         }
         let t=time
-        for row in 0..<4 {
+        for row in rows.indices {
             let strip=strips[row], clip=strip.superlayer!
             clip.frame=CGRect(x:0,y:CGFloat(row)*rowHeight,width:bounds.width,height:rowHeight)
             strip.removeAllAnimations()
@@ -109,10 +145,24 @@ final class TokenMarqueeView:NSView {
             let tokens=rows.indices.contains(row) ? rows[row] : []
             let motion=TokenMotion.segment(elapsed:t,reverse:row%2==1,count:tokens.count)
             let base=motion.index, offset=motion.offset*TokenMotion.displayScale
-            var names:[String]=[]
+            let names=(0..<count).map { col in tokens.isEmpty ? "" : tokens[(base+col)%tokens.count] }
+            if labels.indices.contains(row) {
+                let rotation=TokenCellReuse.rotation(previous:labels[row],next:names)
+                if rotation != 0 {
+                    if rotation>0 {
+                        let cell=cells[row].removeFirst(), label=labels[row].removeFirst()
+                        cells[row].append(cell); labels[row].append(label)
+                    } else {
+                        let cell=cells[row].removeLast(), label=labels[row].removeLast()
+                        cells[row].insert(cell,at:0); labels[row].insert(label,at:0)
+                    }
+                    for (col,cell) in cells[row].enumerated() {
+                        cell.frame.origin.x=CGFloat(col)*slot+(slot-coinSize)/2
+                    }
+                }
+            }
             for col in 0..<count {
-                let symbol=tokens.isEmpty ? "" : tokens[(base+col)%tokens.count]
-                names.append(symbol)
+                let symbol=names[col]
                 if !labels.indices.contains(row) || !labels[row].indices.contains(col) || labels[row][col] != symbol {
                     bind(cells[row][col],symbol:symbol)
                 }

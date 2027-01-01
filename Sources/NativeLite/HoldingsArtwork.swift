@@ -3,24 +3,32 @@ import SwiftUI
 struct HoldingShareRow:Identifiable {
     let position:Position
     let quote:Quote?
-    let valueUSD:Decimal?
-    let costUSD:Decimal?
+    let value:Decimal?
+    let cost:Decimal?
     var referencePrice:Decimal? = nil
     var id:String { position.id }
+    var name:String { SecuritySearch.resolvedName(position.symbol,position:position.name,quote:quote?.name) }
     var rate:Decimal? {
-        guard let valueUSD, let costUSD, costUSD>0 else { return nil }
-        return (valueUSD-costUSD)/costUSD*100
+        guard let value, let cost, cost>0 else { return nil }
+        return (value-cost)/cost*100
     }
-    var weight:Decimal { valueUSD ?? 0 }
+    var nativeRate:Decimal? {
+        guard let referencePrice, referencePrice>0, let quote, quote.price>0 else { return nil }
+        return (quote.price-referencePrice)/referencePrice*100
+    }
+    var weight:Decimal? {
+        guard rate != nil, let value, value>0 else { return nil }
+        return value
+    }
 }
 enum HoldingShareLayout {
-    // Android caps the virtual artwork at 8000 px and the bitmap at 16 MP.
-    static func visibleCount(_ count:Int) -> Int { min(max(0,count),120) }
-    static func height(count:Int,hasStage:Bool,hasAmount:Bool,hasTail:Bool) -> CGFloat {
+    // All holdings are rendered. Export resolution is bounded by the bitmap budget.
+    static func visibleCount(_ count:Int) -> Int { max(0,count) }
+    static func height(count:Int,hasStage:Bool,hasAmount:Bool) -> CGFloat {
         let n=max(0,count)
         let ledger:CGFloat = n<=6 ? CGFloat(n)*58+12 :
             CGFloat((n+1)/2)*48+CGFloat(max(0,(n+1)/2-1))*8+24
-        return 191+(hasAmount ? 25 : 0)+(hasStage ? 210 : 8)+37+ledger+75+(hasTail ? 64 : 0)+12
+        return 191+(hasAmount ? 25 : 0)+(hasStage ? 210 : 8)+37+ledger+75+12
     }
     static func scale(height:CGFloat) -> CGFloat {
         guard height.isFinite, height>0 else { return 1 }
@@ -28,25 +36,30 @@ enum HoldingShareLayout {
     }
 }
 enum HoldingShareAnalysis {
-    static func rows(_ positions:[Position],quotes:[String:Quote],fx:FX?,intraday:Bool=false) -> [HoldingShareRow] {
-        func usd(_ value:Decimal,_ currency:Currency) -> Decimal? {
-            currency == .usd ? value : fx?.convert(value,from:currency,to:.usd)
+    static func rows(_ positions:[Position],quotes:[String:Quote],fx:FX?,currency:Currency = .usd,
+                     intraday:Bool=false) -> [HoldingShareRow] {
+        func converted(_ value:Decimal,_ from:Currency) -> Decimal? {
+            if from == currency || value == 0 { return value }
+            return fx?.safeConvert(value,from:from,to:currency)
         }
         return positions.map { p in
             let q=quotes[p.symbol]
-            let reference=intraday ? q?.previousClose.flatMap {$0>0 ? $0 : nil} : (p.shares>0 ? p.cost/p.shares : nil)
-            return HoldingShareRow(position:p,quote:q,valueUSD:q.flatMap {usd(p.shares*$0.price,p.currency)},
-                                   costUSD:reference.flatMap {usd(p.shares*$0,p.currency)},referencePrice:reference)
+            let reference=intraday ? q?.previousClose.flatMap {$0>0 ? $0 : nil}
+                : (p.shares>0 && p.cost>0 ? p.cost/p.shares : nil)
+            let basis:Decimal? = intraday ? reference.map {p.shares*$0} : (p.cost>0 ? p.cost : nil)
+            return HoldingShareRow(position:p,quote:q,value:q.flatMap {converted(p.shares*$0.price,p.currency)},
+                                   cost:basis.flatMap {converted($0,p.currency)},referencePrice:reference)
         }.sorted {
-            if $0.valueUSD == nil && $1.valueUSD != nil { return false }
-            if $0.valueUSD != nil && $1.valueUSD == nil { return true }
-            return $0.weight == $1.weight ? $0.position.symbol<$1.position.symbol : $0.weight>$1.weight
+            if $0.value == nil && $1.value != nil { return false }
+            if $0.value != nil && $1.value == nil { return true }
+            if $0.value == $1.value { return $0.position.symbol<$1.position.symbol }
+            return ($0.value ?? 0) > ($1.value ?? 0)
         }
     }
-    static func summary(_ rows:[HoldingShareRow]) -> (rate:Decimal?,pnlUSD:Decimal?,missing:Int) {
-        let valid=rows.filter {$0.valueUSD != nil && $0.costUSD != nil && ($0.costUSD ?? 0)>0}
-        let cost=valid.reduce(Decimal.zero) {$0+($1.costUSD ?? 0)}
-        let value=valid.reduce(Decimal.zero) {$0+($1.valueUSD ?? 0)}
+    static func summary(_ rows:[HoldingShareRow]) -> (rate:Decimal?,pnl:Decimal?,missing:Int) {
+        let valid=rows.filter {$0.value != nil && $0.cost != nil && ($0.cost ?? 0)>0}
+        let cost=valid.reduce(Decimal.zero) {$0+($1.cost ?? 0)}
+        let value=valid.reduce(Decimal.zero) {$0+($1.value ?? 0)}
         return (cost>0 ? (value-cost)/cost*100 : nil,cost>0 ? value-cost : nil,rows.count-valid.count)
     }
 }
@@ -79,17 +92,14 @@ struct HoldingsSharePanel:View {
     }
     private func share(intraday:Bool) {
         if positions.count == 1,
-           let row=HoldingShareAnalysis.rows(positions,quotes:quotes,fx:fx,intraday:intraday).first,
-           let rate=row.rate {
+           let row=HoldingShareAnalysis.rows(positions,quotes:quotes,fx:fx,currency:currency,intraday:intraday).first,
+           let rate=row.nativeRate {
             let rateText=(rate>=0 ? "+" : "−")+String(format:"%.2f%%",NSDecimalNumber(decimal:absDecimal(rate)).doubleValue)
-            let amount:Decimal? = showAmounts ? row.valueUSD.flatMap { value in row.costUSD.map { value-$0 } } : nil
-            let displayAmount=amount.flatMap { n -> String? in
-                if currency == .usd { return money(n,.usd,signed:true) }
-                return fx.map { money($0.convert(n,from:.usd,to:currency),currency,signed:true) }
-            }
-            let artwork=ReturnArtwork(title:row.position.name,rate:rateText,symbol:row.position.symbol,
-                amount:displayAmount,cost:showAmounts ? row.referencePrice.map {money($0,row.position.currency)} : nil,
-                price:showAmounts ? row.quote.map {quoteMoney($0.price,row.position.currency)} : nil,
+            let amount:Decimal? = showAmounts ? row.value.flatMap { value in row.cost.map { value-$0 } } : nil
+            let displayAmount=amount.map {money($0,currency,signed:true)}
+            let artwork=ReturnArtwork(title:row.name,rate:rateText,symbol:row.position.symbol,
+                amount:displayAmount,cost:row.referencePrice.map {money($0,row.position.currency)},
+                price:row.quote.map {money($0.price,row.position.currency)},
                 rateTitle:"",amountLabel:"未实现盈亏",dark:scheme == .dark,sample:sample,
                 footerLabel:"MyHoldings Watchlist")
             let copied=copyArtwork(artwork)
@@ -114,24 +124,24 @@ struct HoldingsArtwork:View {
     var sample=false
     var intraday=false
     private let rows:[HoldingShareRow]
-    private let summary:(rate:Decimal?,pnlUSD:Decimal?,missing:Int)
+    private let summary:(rate:Decimal?,pnl:Decimal?,missing:Int)
     private let ranked:[HoldingShareRow]
     private let totalWeight:Decimal
     init(positions:[Position],quotes:[String:Quote],fx:FX?,currency:Currency,showAmounts:Bool,dark:Bool,
          sample:Bool=false,intraday:Bool=false) {
         self.positions=positions; self.quotes=quotes; self.fx=fx; self.currency=currency
         self.showAmounts=showAmounts; self.dark=dark; self.sample=sample; self.intraday=intraday
-        let rows=HoldingShareAnalysis.rows(positions,quotes:quotes,fx:fx,intraday:intraday)
+        let rows=HoldingShareAnalysis.rows(positions,quotes:quotes,fx:fx,currency:currency,intraday:intraday)
         self.rows=rows
         self.summary=HoldingShareAnalysis.summary(rows)
-        let ranked=rows.filter {$0.weight>0 && $0.rate != nil}
+        let ranked=rows.filter {$0.weight != nil}
         self.ranked=ranked
-        self.totalWeight=ranked.reduce(0) {$0+$1.weight}
+        self.totalWeight=ranked.reduce(0) {$0+($1.weight ?? 0)}
     }
     private var shownCount:Int { HoldingShareLayout.visibleCount(rows.count) }
     var exportScale:CGFloat {
         let h=HoldingShareLayout.height(count:shownCount,hasStage:!ranked.isEmpty,
-                                        hasAmount:pnl != nil,hasTail:shownCount<rows.count)
+                                        hasAmount:pnl != nil)
         return HoldingShareLayout.scale(height:h)
     }
     private var fg:Color { dark ? Color(white:0.95) : Color(white:0.12) }
@@ -142,24 +152,27 @@ struct HoldingsArtwork:View {
         guard let n else { return "—" }
         return (n>=0 ? "+" : "−")+String(format:"%.2f%%",NSDecimalNumber(decimal:absDecimal(n)).doubleValue)
     }
-    private func color(_ n:Decimal?) -> Color { n.map {Ink.movement($0)} ?? muted }
+    private func color(_ n:Decimal?) -> Color { n.map {$0<0 ? loss : gain} ?? muted }
+    private func pillBackground(_ n:Decimal?) -> Color {
+        guard let n else { return card }
+        return n<0 ? (dark ? Color(red:69/255,green:40/255,blue:42/255) : Color(red:251/255,green:233/255,blue:232/255))
+            : (dark ? Color(red:31/255,green:58/255,blue:46/255) : Color(red:230/255,green:244/255,blue:236/255))
+    }
     private struct Slice:Identifiable {
         let id:String
         let weight:Decimal
         let loss:Bool?
     }
     private var slices:[Slice] {
-        ranked.map {Slice(id:$0.id,weight:$0.weight,loss:($0.rate ?? 0)<0)}
+        ranked.compactMap { row in row.weight.map {Slice(id:row.id,weight:$0,loss:(row.rate ?? 0)<0)} }
     }
     private func share(_ row:HoldingShareRow) -> String {
-        guard totalWeight>0 else { return "—" }
-        return String(format:"%.1f%%",NSDecimalNumber(decimal:row.weight/totalWeight*100).doubleValue)
+        guard totalWeight>0, let weight=row.weight else { return "—" }
+        return String(format:"%.2f%%",NSDecimalNumber(decimal:weight/totalWeight*100).doubleValue)
     }
     private var pnl:String? {
-        guard showAmounts, let n=summary.pnlUSD else { return nil }
-        if currency == .usd { return money(n,.usd,signed:true) }
-        guard let fx else { return nil }
-        return money(fx.convert(n,from:.usd,to:currency),currency,signed:true)
+        guard showAmounts, let n=summary.pnl else { return nil }
+        return money(n,currency,signed:true)
     }
     var body:some View {
         VStack(spacing:0) {
@@ -206,17 +219,17 @@ struct HoldingsArtwork:View {
             }
         }.frame(width:540,height:pnl == nil ? 191 : 216)
     }
-    private var gain:Color { dark ? Color(red:125/255,green:205/255,blue:158/255) : Color(red:20/255,green:142/255,blue:82/255) }
-    private var loss:Color { dark ? Color(red:232/255,green:128/255,blue:122/255) : Color(red:206/255,green:62/255,blue:56/255) }
+    private var gain:Color { dark ? Color(red:137/255,green:213/255,blue:180/255) : Color(red:18/255,green:137/255,blue:79/255) }
+    private var loss:Color { dark ? Color(red:255/255,green:147/255,blue:138/255) : Color(red:204/255,green:59/255,blue:53/255) }
     private struct CoinPlace {
         let x:CGFloat, y:CGFloat, diameter:CGFloat
     }
     private var coinPlaces:([CoinPlace],CoinPlace?) {
         let top=Array(ranked.prefix(5))
-        guard let first=top.first, first.weight>0 else { return ([],nil) }
-        let maxWeight=NSDecimalNumber(decimal:first.weight).doubleValue
+        guard let first=top.first, (first.weight ?? 0)>0 else { return ([],nil) }
+        let maxWeight=NSDecimalNumber(decimal:first.weight ?? 0).doubleValue
         let diameters=top.map { row -> CGFloat in
-            let ratio=max(0,min(1,NSDecimalNumber(decimal:row.weight).doubleValue/maxWeight))
+            let ratio=max(0,min(1,NSDecimalNumber(decimal:row.weight ?? 0).doubleValue/maxWeight))
             return CGFloat((124+126*pow(ratio,0.75))/2)
         }
         let radii=diameters.map {$0/2}
@@ -257,10 +270,12 @@ struct HoldingsArtwork:View {
                 let place=places[i], row=top[i], d=place.diameter
                 ShareCoin(symbol:row.position.symbol,diameter:d,tilt:[-4,-9,8,-14,13][i])
                     .position(x:place.x,y:place.y)
-                Text(rate(row.rate)).font(.system(size:i==0 ? 13 : 11,weight:.semibold))
+                Text(rate(row.rate)).font(.system(size:i==0 ? 13 : 11.5,weight:.medium))
                     .foregroundStyle(i==0 ? (dark ? Color(white:0.08) : .white) : color(row.rate))
-                    .padding(.horizontal,8).frame(height:22)
-                    .background(i==0 ? color(row.rate) : card,in:Capsule())
+                    .lineLimit(1).minimumScaleFactor(0.65)
+                    .frame(width:i==0 ? max(66,18+CGFloat(rate(row.rate).count)*8) : max(56,14+CGFloat(rate(row.rate).count)*7),
+                           height:i==0 ? 22 : 20)
+                    .background(i==0 ? color(row.rate) : pillBackground(row.rate),in:Capsule())
                     .position(x:place.x,y:place.y+d/2+d*18/532+20)
             }
         }.frame(width:540,height:210)
@@ -304,14 +319,13 @@ struct HoldingsArtwork:View {
         }
     }
     private var ledger:some View {
-        let long=rows.count>shownCount
         let shown=Array(rows.prefix(shownCount))
         return VStack(spacing:7) {
             if rows.count<=6 {
                 VStack(spacing:0) {
                     ForEach(shown) { row in
                         HStack(spacing:10) {
-                            ShareCoin(symbol:row.position.symbol,diameter:33,tilt:0)
+                            ShareMiniCoin(symbol:row.position.symbol,diameter:33,dark:dark)
                             VStack(alignment:.leading,spacing:3) {
                                 Text(displayName(row)).font(.system(size:14.5,weight:.bold)).lineLimit(1)
                                 Text(priceLine(row)).font(.system(size:10.5)).foregroundStyle(muted).lineLimit(1)
@@ -338,62 +352,48 @@ struct HoldingsArtwork:View {
                         }
                     }
                 }.padding(12).shareSurface(dark:dark)
-                if long {
-                    let tail=Array(rows.dropFirst(shownCount))
-                    let valid=tail.filter {$0.rate != nil}
-                    let cost=valid.reduce(Decimal.zero) {$0+($1.costUSD ?? 0)}
-                    let amount=valid.reduce(Decimal.zero) {$0+($1.valueUSD ?? 0)-($1.costUSD ?? 0)}
-                    let r=cost>0 ? amount/cost*100 : nil
-                    HStack {
-                        VStack(alignment:.leading,spacing:3) {
-                            Text("其余 \(tail.count) 只长尾持仓").font(.system(size:13,weight:.bold))
-                            Text("盈 \(valid.filter {($0.rate ?? 0)>0}.count) / 亏 \(valid.filter {($0.rate ?? 0)<0}.count)")
-                                .font(.system(size:10)).foregroundStyle(muted)
-                        }
-                        Spacer()
-                        ratePill(r)
-                    }.padding(12).shareSurface(dark:dark)
-                }
+
             }
         }.frame(width:484)
     }
     private func displayName(_ row:HoldingShareRow) -> String {
-        row.position.name == row.position.symbol ? row.position.symbol : row.position.name+" ("+row.position.symbol+")"
+        row.name == row.position.symbol ? row.position.symbol : row.name+" ("+row.position.symbol+")"
     }
     private func priceLine(_ row:HoldingShareRow) -> String {
         let cost=row.referencePrice.map {money($0,row.position.currency)} ?? "—"
-        let price=row.quote.map {quoteMoney($0.price,row.position.currency)} ?? "—"
+        let price=row.quote.map {money($0.price,row.position.currency)} ?? "—"
         return "成本 "+cost+"  ·  现价 "+price
     }
     private func rowAmount(_ row:HoldingShareRow) -> Decimal? {
-        guard let value=row.valueUSD, let cost=row.costUSD else { return nil }
-        return currency == .usd ? value-cost : fx?.convert(value-cost,from:.usd,to:currency)
+        guard let value=row.value, let cost=row.cost else { return nil }
+        return value-cost
     }
     private func ratePill(_ value:Decimal?) -> some View {
         Text(value == nil ? "等待行情" : rate(value)).font(.system(size:11,weight:.semibold))
             .foregroundStyle(color(value)).frame(width:76,height:24)
-            .background(color(value).opacity(0.16),in:Capsule())
+            .background(pillBackground(value),in:Capsule())
     }
     private func weightBar(_ row:HoldingShareRow) -> some View {
         GeometryReader { g in
-            let ratio=NSDecimalNumber(decimal:row.weight/max(ranked.first?.weight ?? 1,1)).doubleValue
+            let top=ranked.first?.weight ?? 0
+            let ratio=top>0 ? NSDecimalNumber(decimal:(row.weight ?? 0)/top).doubleValue : 0
             ZStack(alignment:.leading) {
                 Capsule().fill(muted.opacity(0.2))
-                Capsule().fill(fg.opacity(0.75)).frame(width:g.size.width*min(1,ratio))
+                if ratio>0 { Capsule().fill(fg.opacity(0.75)).frame(width:min(g.size.width,max(3,g.size.width*CGFloat(ratio)))) }
             }
         }
     }
     private func gridCell(_ row:HoldingShareRow) -> some View {
         HStack(spacing:6) {
-            ShareCoin(symbol:row.position.symbol,diameter:24,tilt:0)
+            ShareMiniCoin(symbol:row.position.symbol,diameter:24,dark:dark)
             VStack(alignment:.leading,spacing:3) {
                 Text(displayName(row)).font(.system(size:12,weight:.bold)).lineLimit(1).minimumScaleFactor(0.65)
-                Text(row.rate == nil ? displayName(row) : "占比 "+share(row))
+                Text(row.weight == nil ? row.name : "占比 "+share(row))
                     .font(.system(size:10)).foregroundStyle(muted).lineLimit(1)
             }.frame(maxWidth:.infinity,alignment:.leading)
-            Text(row.rate == nil ? "等待" : rate(row.rate)).font(.system(size:10,weight:.semibold))
-                .foregroundStyle(color(row.rate)).frame(width:68,height:22)
-                .background(color(row.rate).opacity(0.16),in:Capsule())
+            Text(row.rate == nil ? "等待" : rate(row.rate)).font(.system(size:11,weight:.medium))
+                .foregroundStyle(row.rate == nil ? muted : color(row.rate)).frame(width:68,height:22)
+                .background(pillBackground(row.rate),in:Capsule())
         }.padding(.horizontal,7).frame(maxWidth:.infinity,minHeight:48)
             .background(card,in:RoundedRectangle(cornerRadius:10))
     }

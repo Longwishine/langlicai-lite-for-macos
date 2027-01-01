@@ -1,6 +1,62 @@
 import SwiftUI
 import Charts
 
+enum HoldingQuoteSelection {
+    /// Captures the same per-row session prices shown in the holdings list.
+    @MainActor static func quotes(_ positions:[Position],store:PortfolioStore,now:Date=Date()) -> [String:Quote] {
+        var quotes:[String:Quote]=[:]
+        for p in positions {
+            quotes[p.symbol]=store.displayQuote(p.symbol,regularOnly:store.isRowRegular(p.symbol),now:now)
+        }
+        return quotes
+    }
+}
+
+struct HoldingMetrics: Identifiable {
+    let position: Position
+    let name: String
+    let market: Decimal?
+    let pnl: Decimal?
+    let nativePnl: Decimal?
+    let gainBase: Decimal
+    var weight: Decimal?
+    var id: String { position.id }
+}
+
+struct HoldingsSnapshot {
+    let rows: [HoldingMetrics]
+
+    init(state: LedgerState, quotes: [String: Quote], fx: FX?, currency: Currency) {
+        func convert(_ value: Decimal, _ from: Currency) -> Decimal? {
+            if value == 0 || from == currency { return value }
+            return fx?.safeConvert(value,from:from,to:currency)
+        }
+        var items = state.holdings.map { p -> HoldingMetrics in
+            let quote = quotes[p.symbol]
+            let value = quote.map { p.shares * $0.price }
+            let pnl = value.map { $0 - p.cost }
+            return HoldingMetrics(position: p, name: SecuritySearch.resolvedName(p.symbol,position:p.name,quote:quote?.name),
+                                  market: value.flatMap { convert($0, p.currency) },
+                                  pnl: pnl.flatMap { convert($0, p.currency) }, nativePnl: pnl, gainBase: p.cost)
+        }
+        items.sort {
+            if $0.market == $1.market { return $0.id < $1.id }
+            guard let a = $0.market else { return false }
+            guard let b = $1.market else { return true }
+            return a > b
+        }
+        let cash = state.cash.map { convert($0.value, $0.key) }
+        if items.allSatisfy({ $0.market != nil }) && cash.allSatisfy({ $0 != nil }) {
+            let cashTotal = cash.compactMap { $0 }.reduce(Decimal.zero, +)
+            let allocation = items.compactMap(\.market).reduce(max(Decimal.zero, cashTotal)) { $0 + max(0, $1) }
+            if allocation > 0 {
+                for i in items.indices { items[i].weight = items[i].market.map { max(0, $0) / allocation } }
+            }
+        }
+        rows = items
+    }
+}
+
 struct AllocationSlice: Identifiable {
     var id: String
     var name: String
@@ -13,7 +69,9 @@ struct AllocationCard: View {
         .map { Color(red:Double($0.0)/255,green:Double($0.1)/255,blue:Double($0.2)/255) }
     var slices: [AllocationSlice] {
         let d = store.data, target = store.currency
-        func converted(_ n: Decimal,_ c: Currency) -> Decimal? { c == target ? n : d.fx?.convert(n,from:c,to:target) }
+        func converted(_ n: Decimal,_ c: Currency) -> Decimal? {
+            c == target || n == 0 ? n : d.fx?.safeConvert(n,from:c,to:target)
+        }
         var result: [AllocationSlice] = []
         for p in store.state.holdings {
             guard let q = store.valuationQuotes[p.symbol], let value = converted(p.shares*q.price,p.currency) else { return [] }
@@ -170,7 +228,7 @@ enum HoldingsWeatherSamples {
             let base=weekendQuote?.previousClose ?? q.previousClose
             guard let base, base>0 else { return nil }
             let weight=p.shares*q.price
-            let usd=p.currency == .usd ? weight : fx?.convert(weight,from:p.currency,to:.usd)
+            let usd=p.currency == .usd ? weight : fx?.safeConvert(weight,from:p.currency,to:.usd)
             guard let usd, usd>0 else { return nil }
             return (NSDecimalNumber(decimal:(price-base)/base*100).doubleValue,NSDecimalNumber(decimal:usd).doubleValue)
         }
@@ -178,6 +236,7 @@ enum HoldingsWeatherSamples {
 }
 struct HoldingsWeather: View {
     @EnvironmentObject var store: PortfolioStore
+    var wide=false
     @State private var detail = false
     var body: some View {
         let positions = store.state.holdings
@@ -205,38 +264,17 @@ struct HoldingsWeather: View {
                 }
             }
         }.padding(.horizontal,15).padding(.top,14.125).padding(.bottom,19.125)
-            .frame(maxWidth:.infinity,alignment:.leading).surface()
+            .frame(maxWidth:.infinity,minHeight:wide ? 150 : nil,alignment:.topLeading).surface()
             .windowSheet(isPresented:$detail,width:460,height:580) { WeatherDetail(title:"持仓天气",samples:samples,holdings:true) }
             .contentShape(Rectangle()).onTapGesture { detail=true }
     }
 }
 
+/// Compact rows and expanded charts share the same timestamped history cache.
 actor MinuteCache {
-    static let shared = MinuteCache()
-    private var values: [String:([Double],Date)] = [:]
-    private var tasks: [String:Task<[Double],Never>] = [:]
-    func prices(_ symbol: String) async -> [Double] {
-        if let (v,date) = values[symbol], Date().timeIntervalSince(date) < 120 { return v }
-        if let task = tasks[symbol] { return await task.value }
-        let task = Task<[Double],Never> {
-            guard let code = MarketService.code(symbol) else { return [] }
-            let path = currencyForSymbol(symbol) == .usd ? "dayus" : "day"
-            guard let data = try? await MarketService.request("https://proxy.finance.qq.com/ifzqgtimg/appstock/app/\(path)/query?code=\(code)"),
-                  let root = try? JSONSerialization.jsonObject(with:data) as? [String:Any],
-                  let all = root["data"] as? [String:Any], let stock = all[code] as? [String:Any],
-                  let days = stock["data"] as? [[String:Any]] else { return [] }
-            let day = days.sorted { ($0["date"] as? String ?? "") < ($1["date"] as? String ?? "") }.last
-            return (day?["data"] as? [String] ?? []).compactMap { row in
-                let fields = row.split(whereSeparator:{$0.isWhitespace})
-                guard fields.count >= 2, let p = Double(fields[1]), p > 0, p.isFinite else { return nil }
-                return p
-            }
-        }
-        tasks[symbol] = task
-        let result = await task.value
-        tasks[symbol] = nil
-        if !result.isEmpty { values[symbol] = (result,Date()) }
-        return result
+    static let shared=MinuteCache()
+    func prices(_ symbol:String) async -> [Double] {
+        await PortfolioHistory.minutes(symbol,five:false).map(\.close)
     }
 }
 struct MiniTrend: View {
@@ -314,63 +352,208 @@ struct MiniTrend: View {
 
 struct HoldingRow: View {
     @EnvironmentObject var store: PortfolioStore
-    let position: Position
+    @Environment(\.colorScheme) private var scheme
+    @AppStorage("shareAmounts") private var showAmounts=false
+    let metrics: HoldingMetrics
     var compact: Bool
     var showChange=true
     var narrow=false
-    var body: some View {
-        let p = position
-        let regular=store.isRowRegular(p.symbol)
-        let q = store.displayQuote(p.symbol,regularOnly:regular)
-        let change=q.flatMap { quote in quote.previousClose.flatMap {$0>0 ? (quote.price-$0)/$0 : nil} }
-        let sample=change.map {NSDecimalNumber(decimal:$0*100).doubleValue}
-        VStack(alignment:.leading,spacing:8) {
-            HStack(spacing:8) {
-                HStack(spacing:8) {
-                    StockBadge(symbol:p.symbol,size:30)
-                    VStack(alignment:.leading,spacing:2) {
-                        Text(p.name).font(.system(size:14,weight:.bold)).lineLimit(1)
-                        HStack(spacing:3.5) {
-                            Text(p.symbol).font(.system(size:11)).foregroundStyle(Ink.muted)
-                            if let kind=store.compactSession(p.symbol,regularOnly:regular) {
-                                SessionBadge(kind:kind,bare:true)
-                            }
-                        }
+    var open: (() -> Void)? = nil
+
+    private var position:Position { metrics.position }
+    private var quote:Quote? { store.displayQuote(position.symbol,regularOnly:store.isRowRegular(position.symbol)) }
+    private func converted(_ amount:Decimal) -> Decimal? {
+        if position.currency == store.currency { return amount }
+        return store.data.fx?.safeConvert(amount,from:position.currency,to:store.currency)
+    }
+    private var pnl:Decimal? { quote.map {$0.price*position.shares-position.cost} }
+    private var market:Decimal? { quote.flatMap {converted($0.price*position.shares)} }
+    private var weight:Decimal? {
+        guard let old=metrics.market, old>0, let base=metrics.weight, let market else { return nil }
+        return base*max(0,market)/old
+    }
+    private var delta:Decimal? { quote.flatMap { q in q.previousClose.flatMap {$0>0 ? q.price-$0 : nil} } }
+    private var previous:Decimal? { quote?.previousClose.flatMap {$0>0 ? $0 : nil} }
+
+    private func identity(_ size:CGFloat) -> some View {
+        HStack(spacing:10) {
+            StockBadge(symbol:position.symbol,size:size)
+            VStack(alignment:.leading,spacing:2) {
+                Text(metrics.name).font(.system(size:compact ? 14 : 15,weight:.bold)).lineLimit(1)
+                HStack(spacing:3.5) {
+                    Text(position.symbol).font(.system(size:11)).foregroundStyle(Ink.muted)
+                    if compact, let kind=store.compactSession(position.symbol,regularOnly:store.isRowRegular(position.symbol)) {
+                        SessionBadge(kind:kind,bare:true)
                     }
-                }.frame(maxWidth:.infinity,alignment:.leading)
-                if compact {
-                    MiniTrend(symbol:p.symbol,preview:store.preview,sampleChange:sample).frame(width:narrow ? 48 : 60)
                 }
-                VStack(alignment:.trailing,spacing:compact ? 13 : 4) {
-                    Text(q.map { quoteMoney($0.price,p.currency) } ?? "—")
-                        .font(compact ? .custom("HelveticaNeue-Bold",size:13.1) : .system(size:14,weight:.bold))
-                        .lineLimit(1).minimumScaleFactor(0.7)
-                    if compact && !showChange, let q, p.cost>0 {
-                        let pnl=p.shares*q.price-p.cost
-                        let converted=p.currency==store.currency ? pnl : store.data.fx?.convert(pnl,from:p.currency,to:store.currency)
-                        if let converted {
-                            Text(money(converted,store.currency,signed:true)).font(.custom("HelveticaNeue-Bold",size:11.25))
-                                .foregroundStyle(Ink.movement(converted)).lineLimit(1).minimumScaleFactor(0.65)
-                        } else if let previous=q.previousClose, previous>0 {
-                            Text(percent(q.price-previous,previous)).font(.system(size:10,weight:.medium))
-                                .foregroundStyle(Ink.movement(q.price-previous)).padding(.horizontal,5).padding(.vertical,2)
-                                .background(Ink.pill,in:Capsule())
-                        } else { Text("—").font(.caption).foregroundStyle(Ink.muted) }
-                    } else if let q, let prev = q.previousClose {
-                        Text(percent(q.price-prev,prev)).font(.system(size:10,weight:.medium))
-                            .foregroundStyle(Ink.movement(q.price-prev)).padding(.horizontal,5).padding(.vertical,2)
-                            .background(Ink.pill,in:Capsule())
-                    }
-                }.frame(minWidth:60,alignment:.trailing).offset(y:compact ? 6.5 : 0)
             }
-            if !compact {
-                HStack {
-                    Text("\(decimalText(p.shares)) 股 · 成本 \(money(p.average,p.currency))")
-                    Spacer()
-                    if let q { Text(money(p.shares*q.price-p.cost,p.currency,signed:true)).foregroundStyle(Ink.movement(q.price-p.average)) }
-                }.font(.system(size:11)).foregroundStyle(Ink.muted)
-                MiniTrend(symbol:p.symbol,preview:store.preview,sampleChange:sample).frame(height:40)
+        }.frame(maxWidth:.infinity,alignment:.leading).contentShape(Rectangle()).onTapGesture { open?() }
+    }
+    private var priceChange:some View {
+        VStack(alignment:.trailing,spacing:compact ? 10 : 5) {
+            if !compact { Text("最新价").font(.system(size:11)).foregroundStyle(Ink.muted) }
+            Text(quote.map {quoteMoney($0.price,position.currency)} ?? "—")
+                .font(compact ? .custom("HelveticaNeue-Bold",size:13.1) : .system(size:22,weight:.bold))
+                .lineLimit(1).minimumScaleFactor(0.7)
+                .foregroundStyle(compact || delta==nil ? Ink.text : Ink.movement(delta ?? 0))
+            if compact && !showChange, let value=pnl.flatMap(converted) {
+                Text(money(value,store.currency,signed:true)).font(.custom("HelveticaNeue-Bold",size:11.25))
+                    .foregroundStyle(Ink.movement(value)).lineLimit(1).minimumScaleFactor(0.65)
+            } else if let delta, let previous {
+                if !compact { Text("涨跌幅").font(.system(size:11)).foregroundStyle(Ink.muted) }
+                Text((delta>0 ? "+" : "")+percent(delta,previous))
+                    .font(.system(size:compact ? 10 : 18,weight:.semibold))
+                    .foregroundStyle(Ink.movement(delta)).padding(.horizontal,compact ? 5 : 10).padding(.vertical,3)
+                    .background(Ink.pill,in:RoundedRectangle(cornerRadius:9))
+            } else {
+                Text("—").font(.caption).foregroundStyle(Ink.muted)
+            }
+        }.frame(minWidth:60,alignment:.trailing)
+    }
+    @ViewBuilder private var sessionControl:some View {
+        if position.currency == .usd {
+            if let kind=store.compactSession(position.symbol,regularOnly:false), store.advanced {
+                let regular=store.isRowRegular(position.symbol)
+                Button { store.toggleRowRegular(position.symbol) } label: {
+                    HStack(spacing:2) {
+                        SessionBadge(kind:kind,bare:true).frame(width:29,height:24)
+                            .background(!regular ? Ink.pill : .clear,in:RoundedRectangle(cornerRadius:7))
+                        SessionBadge(kind:.regular,bare:true).frame(width:29,height:24)
+                            .background(regular ? Ink.pill : .clear,in:RoundedRectangle(cornerRadius:7))
+                    }.padding(2).controlSurface(radius:9,pill:true)
+                }.buttonStyle(.plain).help(regular ? "使用智能时段" : "只看盘中")
+                    .accessibilityLabel("切换报价时段")
+            } else {
+                SessionBadge(kind:.regular)
+            }
+        }
+    }
+    @ViewBuilder private var shareControl:some View {
+        if let quote, let pnl, position.cost>0 {
+            let rate=(pnl>0 ? "+" : "")+percent(pnl,position.cost)
+            CopyImageButton {
+                ReturnArtwork(title:metrics.name,rate:rate,symbol:position.symbol,
+                    amount:showAmounts ? converted(pnl).map {money($0,store.currency,signed:true)} : nil,
+                    cost:showAmounts ? money(position.average,position.currency) : nil,
+                    price:showAmounts ? quoteMoney(quote.price,position.currency) : nil,
+                    rateTitle:store.state.heldDays(position).map {"已持仓 \($0) 天"} ?? "",
+                    amountLabel:"未实现盈亏",dark:scheme == .dark,
+                    sample:store.preview,footerLabel:"MyHoldings Watchlist")
+            }
+        }
+    }
+    var body: some View {
+        Group {
+            if compact {
+                HStack(spacing:8) {
+                    identity(30)
+                    MiniTrend(symbol:position.symbol,preview:store.preview,
+                        reference:previous.map { NSDecimalNumber(decimal:$0).doubleValue },movement:delta)
+                        .frame(width:narrow ? 48 : 60)
+                    priceChange
+                }
+            } else {
+                VStack(alignment:.leading,spacing:9) {
+                    HStack(spacing:6) { identity(38); sessionControl; shareControl }
+                    HStack(alignment:.bottom,spacing:8) {
+                        VStack(alignment:.leading,spacing:5) {
+                            Text("最新价").font(.system(size:11)).foregroundStyle(Ink.muted)
+                            Text(quote.map {quoteMoney($0.price,position.currency)} ?? "—")
+                                .font(.system(size:22,weight:.bold))
+                                .foregroundStyle(delta.map(Ink.movement) ?? Ink.text)
+                                .lineLimit(1).minimumScaleFactor(0.7)
+                        }.frame(maxWidth:.infinity,alignment:.leading)
+                        VStack(alignment:.trailing,spacing:5) {
+                            Text("涨跌幅").font(.system(size:11)).foregroundStyle(Ink.muted)
+                            Text(delta.flatMap { d in previous.map {(d>0 ? "+" : "")+percent(d,$0)} } ?? "—")
+                                .font(.system(size:18,weight:.bold))
+                                .foregroundStyle(delta.map(Ink.movement) ?? Ink.muted)
+                                .padding(.horizontal,10).padding(.vertical,3)
+                                .background(Ink.pill,in:RoundedRectangle(cornerRadius:9))
+                        }
+                    }.padding(.top,7)
+                    HoldingChart(symbol:position.symbol,currency:position.currency,
+                                 average:position.cost>0 ? position.average : nil)
+                    HoldingMetricPair("持仓市值",market.map {money($0,store.currency)} ?? "—",
+                        "浮动盈亏",pnl.flatMap(converted).map {money($0,store.currency,signed:true)} ?? "—",
+                        rightColor:pnl.map(Ink.movement) ?? Ink.muted)
+                    HoldingMetricPair("仓位占比",weight.map {percent($0,1)} ?? "—",
+                        "盈亏比例",pnl.flatMap {position.cost>0 ? percent($0,position.cost) : nil} ?? "—",
+                        rightColor:pnl.map(Ink.movement) ?? Ink.muted)
+                    HoldingMetricPair("成本",money(position.average,position.currency),
+                        "持股",decimalText(position.shares)+" 股")
+                }
             }
         }.padding(.vertical,8).frame(minHeight:compact ? 64 : nil).contentShape(Rectangle())
+    }
+}
+
+private struct HoldingMetricPair: View {
+    let left: String
+    let leftValue: String
+    let right: String
+    let rightValue: String
+    var rightColor: Color
+    init(_ left:String,_ leftValue:String,_ right:String,_ rightValue:String,rightColor:Color = Ink.text) {
+        self.left=left; self.leftValue=leftValue; self.right=right; self.rightValue=rightValue
+        self.rightColor=rightColor
+    }
+    var body: some View {
+        HStack(spacing:8) {
+            field(left,leftValue,color:Ink.text).frame(maxWidth:.infinity,alignment:.leading)
+            field(right,rightValue,color:rightColor).frame(maxWidth:.infinity,alignment:.trailing)
+        }
+    }
+    private func field(_ title:String,_ value:String,color:Color) -> some View {
+        HStack(spacing:4) {
+            Text(title).foregroundStyle(Ink.muted)
+            Text(value).foregroundStyle(color).fontWeight(.semibold)
+        }.font(.system(size:12)).lineLimit(1).minimumScaleFactor(0.65)
+    }
+}
+
+private struct HoldingChart: View {
+    @EnvironmentObject var store: PortfolioStore
+    let symbol:String
+    let currency:Currency
+    let average:Decimal?
+    @State private var interval = "分时"
+    @State private var bars:[TrendBar] = []
+    @State private var loading = true
+    var body: some View {
+        VStack(alignment:.leading,spacing:5) {
+            StockRangePicker(selection:$interval,currency:currency)
+            if !bars.isEmpty {
+                StockPriceChart(bars:bars,interval:interval,cost:average.map { NSDecimalNumber(decimal:$0).doubleValue },
+                                baseline:baseline,currency:currency).id(interval)
+            } else {
+                Text(loading ? "加载走势…" : "暂无走势")
+                    .font(.caption).foregroundStyle(Ink.muted)
+                    .frame(maxWidth:.infinity,minHeight:160)
+            }
+        }
+        .task(id:interval+"|"+String(store.autoRefresh)+"|"+String(store.preview)) {
+            bars=[]; loading=true
+            guard !store.preview else { loading=false; return }
+            while !Task.isCancelled {
+                let result:[TrendBar]
+                if let key=FinancialRange(interval).historyKey {
+                    result=await PortfolioHistory.candles(symbol,period:key,quoteHint:store.data.quotes[symbol])
+                } else {
+                    result=await PortfolioHistory.minutes(symbol,five:interval=="五日")
+                }
+                guard !Task.isCancelled else { return }
+                if !result.isEmpty { bars=result }
+                loading=false
+                if !store.autoRefresh { return }
+                do { try await Task.sleep(for:.seconds(46)) } catch { return }
+            }
+        }
+    }
+    private var baseline:Double? {
+        guard interval == "分时", let quote=store.data.quotes[symbol], let last=bars.last,
+              ExchangeCalendar.calendar(currency).isDate(quote.sourceTime,inSameDayAs:last.date),
+              let previous=quote.previousClose, previous > 0 else { return nil }
+        return NSDecimalNumber(decimal:previous).doubleValue
     }
 }
