@@ -1,5 +1,16 @@
 import Foundation
 
+/// The full-day change uses session profit when spot prices are active.
+/// A previous-close reference is used for the historical chart otherwise.
+enum PortfolioTrendDayChange {
+    static func resolve(live:Valuation?,previousClose:Double?,last:Double) -> (amount:Decimal,base:Decimal)? {
+        if let live, live.dayComplete, live.opening>0 { return (live.day,live.opening) }
+        guard let previousClose, previousClose.isFinite, previousClose>0, last.isFinite, last>0 else { return nil }
+        let base=Decimal(previousClose)
+        return (Decimal(last)-base,base)
+    }
+}
+
 /// Window policy for portfolio valuations. A point represents a complete valuation
 /// at an observed time. Closed-market inputs retain their earlier observation time.
 enum PortfolioMinuteWindows {

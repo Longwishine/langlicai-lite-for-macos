@@ -423,12 +423,23 @@ struct PortfolioTrend: View {
         guard expected>0 else { return nil }
         return bars.compactMap { $0.valuationInputs?.count }.filter {$0<expected}.min()
     }
+    private var regularSpotFullDay:Bool {
+        guard range=="全天" else { return false }
+        let now=Date()
+        if store.advanced && !store.preview {
+            if WeekendMarket.windowStart(entries:store.data.entries,now:now) != nil { return false }
+            if store.state.holdings.contains(where: { p in
+                p.currency == .usd && store.valuationMark(p.symbol,now:now) != nil
+            }) { return false }
+        }
+        return true
+    }
     private func change(_ visible:[TrendBar],segment:ArraySlice<TrendBar>) -> (amount:Decimal,base:Decimal)? {
         guard let first=segment.first, let last=segment.last, conversionRate>0, segment.count>1 else { return nil }
         if range == "全天" && partialCoverage(visible,expected:store.state.holdings.count)==nil {
-            let v=Valuation.calculate(store.state,quotes:store.data.quotes,fx:store.data.fx,currency:store.currency)
-            let base=v.opening+v.cash
-            if v.dayComplete && base>0 { return (v.day,base) }
+            // Session valuation accounts for buys, sells and cash flows.
+            if let change=PortfolioTrendDayChange.resolve(live:regularSpotFullDay ? store.valuation : nil,
+                previousClose:previousClose,last:last.close*conversionRate) { return change }
         }
         let base=Decimal(first.close*conversionRate)
         guard base>0 else { return nil }

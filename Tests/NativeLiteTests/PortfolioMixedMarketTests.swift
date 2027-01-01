@@ -2,6 +2,18 @@ import XCTest
 @testable import NativeLite
 
 final class PortfolioMixedMarketTests:XCTestCase {
+    func testDayChangeUsesSessionProfitAndFallsBackToPreviousClose() throws {
+        var live=Valuation()
+        live.day=12; live.opening=200
+        let session=try XCTUnwrap(PortfolioTrendDayChange.resolve(live:live,previousClose:180,last:230))
+        XCTAssertEqual(session.amount,12)
+        XCTAssertEqual(session.base,200)
+        live.dayComplete=false
+        let fallback=try XCTUnwrap(PortfolioTrendDayChange.resolve(live:live,previousClose:180,last:230))
+        XCTAssertEqual(fallback.amount,50)
+        XCTAssertEqual(fallback.base,180)
+        XCTAssertNil(PortfolioTrendDayChange.resolve(live:nil,previousClose:.nan,last:230))
+    }
     private func date(_ c:Currency,_ day:Int,_ h:Int,_ m:Int,_ s:Int=0) -> Date {
         ExchangeCalendar.calendar(c).date(from:DateComponents(year:2026,month:11,day:day,hour:h,minute:m,second:s))!
     }
