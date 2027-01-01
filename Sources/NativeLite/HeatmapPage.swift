@@ -313,6 +313,7 @@ struct HeatmapPage: View {
     @State private var magnifying=false
     @State private var fullscreenToolsExpanded=false
     @State private var renderLayout:HeatmapRenderLayout?
+    @State private var gestureLayout=HeatmapGestureSnapshot<HeatmapRenderLayout>()
     @State private var renderCache=HeatmapSnapshotCache<HeatmapRenderSnapshotKey,HeatmapPageRenderSnapshot>()
     @State private var liveResizing=false
     @State private var holdingsEntries:[Entry]?
@@ -813,11 +814,12 @@ struct HeatmapPage: View {
         return GeometryReader { geo in
             // Keep the last layout while the window is dragged. Scale its
             // projection until AppKit reports the final size, then reflow once.
-            let layoutSize=liveResizing ? renderLayout?.key.size ?? geo.size : geo.size
+            let layoutSize=gestureLayout.frozen?.key.size ??
+                (liveResizing ? renderLayout?.key.size ?? geo.size : geo.size)
             let scale=ResizeProjection.scale(from:layoutSize,to:geo.size)
             let layoutPan=ResizeProjection.logicalPan(pan,scale:scale)
             let key=HeatmapLayoutKey(rows:layoutRows,size:layoutSize,precise:precise)
-            let layout=renderLayout?.key == key ? renderLayout! : HeatmapRenderLayout(key:key)
+            let layout=gestureLayout.resolve(renderLayout?.key == key ? renderLayout! : HeatmapRenderLayout(key:key))
             let hit:(CGPoint)->HeatmapRenderTile? = { p in
                 if full && HeatmapToolsLayout.hitRect(in:geo.size,expanded:fullscreenToolsExpanded,zoomed:zoom>1).contains(p) { return nil }
                 return layout.hit(ResizeProjection.logicalPoint(p,scale:scale),zoom:zoom,pan:layoutPan)
@@ -838,7 +840,10 @@ struct HeatmapPage: View {
                         .accessibilityAction { panel = .list }
                         .accessibilityAction(named:Text("查看成分列表")) { panel = .list }
                         .background {
-                            HeatmapPointerEvents(enabled:panel==nil && !interactionsBlocked,click:{ p in
+                            HeatmapPointerEvents(enabled:panel==nil && !interactionsBlocked,tracking:{ active in
+                                if active { gestureLayout.begin(layout) }
+                                else { gestureLayout.end() }
+                            },click:{ p in
                                 if let tile=hit(p) { mapClick(tile) }
                             },preview:{ p in
                                 guard let p, let tile=hit(p) else { hoverState.clear(); return }
@@ -849,7 +854,7 @@ struct HeatmapPage: View {
                         }
                 }
             }
-                .onChange(of:key,initial:true) { _,value in
+                .onChange(of:layout.key,initial:true) { _,value in
                     if renderLayout?.key != value { renderLayout=layout }
                 }
                 .frame(width:geo.size.width,height:geo.size.height,alignment:.topLeading).clipped()

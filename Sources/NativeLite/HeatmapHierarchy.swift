@@ -1,6 +1,20 @@
 import SwiftUI
 import AppKit
 
+/// Keep hit testing and drawing on the same layout until the pointer is released.
+struct HeatmapGestureSnapshot<Value> {
+    private(set) var frozen:Value?
+    mutating func begin(_ value:Value) { if case .none=frozen { frozen=value } }
+    mutating func end() { frozen=nil }
+    func resolve(_ current:@autoclosure () -> Value) -> Value { frozen ?? current() }
+}
+
+enum HeatmapPointerDistance {
+    static func withinClickSlop(_ point:CGPoint,_ down:CGPoint) -> Bool {
+        hypot(point.x-down.x,point.y-down.y)<=8
+    }
+}
+
 enum HeatmapHierarchy {
     static func path(to code:String) -> [String] {
         guard code.count>=2 else { return [] }
@@ -63,30 +77,33 @@ struct HeatmapScrollEvents:NSViewRepresentable {
 /// SwiftUI's magnification or scrolling gestures.
 struct HeatmapPointerEvents:NSViewRepresentable {
     var enabled:Bool
+    var tracking:(Bool)->Void
     var click:(CGPoint)->Void
     var preview:(CGPoint?)->Void
     var menu:(CGPoint)->NSMenu?
     func makeNSView(context:Context) -> EventView {
-        EventView(enabled:enabled,click:click,preview:preview,menu:menu)
+        EventView(enabled:enabled,tracking:tracking,click:click,preview:preview,menu:menu)
     }
     func updateNSView(_ view:EventView,context:Context) {
-        view.enabled=enabled; view.click=click; view.preview=preview; view.menuAt=menu
+        view.enabled=enabled; view.tracking=tracking; view.click=click; view.preview=preview; view.menuAt=menu
         if !enabled { view.cancel() }
     }
     static func dismantleNSView(_ view:EventView,coordinator:()) { view.stop() }
 
     final class EventView:NSView {
         var enabled:Bool
+        var tracking:(Bool)->Void
         var click:(CGPoint)->Void
         var preview:(CGPoint?)->Void
         var menuAt:(CGPoint)->NSMenu?
         private var monitor:Any?
+        private var cancellationObservers:[NSObjectProtocol]=[]
         private var pending:DispatchWorkItem?
         private var down:CGPoint?
         private var held=false
-        init(enabled:Bool,click:@escaping (CGPoint)->Void,preview:@escaping (CGPoint?)->Void,
+        init(enabled:Bool,tracking:@escaping (Bool)->Void,click:@escaping (CGPoint)->Void,preview:@escaping (CGPoint?)->Void,
              menu:@escaping (CGPoint)->NSMenu?) {
-            self.enabled=enabled; self.click=click; self.preview=preview; self.menuAt=menu
+            self.enabled=enabled; self.tracking=tracking; self.click=click; self.preview=preview; self.menuAt=menu
             super.init(frame:.zero)
         }
         required init?(coder:NSCoder) { fatalError() }
@@ -95,9 +112,22 @@ struct HeatmapPointerEvents:NSViewRepresentable {
         override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()
             stop()
-            guard window != nil else { return }
+            guard let window else { return }
+            let center=NotificationCenter.default
+            cancellationObservers.append(center.addObserver(forName:NSWindow.didResignKeyNotification,
+                object:window,queue:.main) { [weak self] _ in
+                    MainActor.assumeIsolated { self?.cancel() }
+                })
+            cancellationObservers.append(center.addObserver(forName:NSApplication.didResignActiveNotification,
+                object:nil,queue:.main) { [weak self] _ in
+                    MainActor.assumeIsolated { self?.cancel() }
+                })
             monitor=NSEvent.addLocalMonitorForEvents(matching:[.leftMouseDown,.leftMouseDragged,.leftMouseUp,.rightMouseDown]) { [weak self] event in
-                guard let self, let window=self.window, event.window===window else { return event }
+                guard let self, let window=self.window else { return event }
+                guard event.window===window else {
+                    if event.type == .leftMouseUp { MainActor.assumeIsolated { self.cancel() } }
+                    return event
+                }
                 let handled=MainActor.assumeIsolated { self.handle(event) }
                 return handled ? nil : event
             }
@@ -111,6 +141,7 @@ struct HeatmapPointerEvents:NSViewRepresentable {
                 cancel()
                 if inside {
                     down=point
+                    tracking(true)
                     let task=DispatchWorkItem { [weak self] in
                         guard let self, self.enabled, let down=self.down else { return }
                         self.held=true; self.preview(down)
@@ -120,10 +151,10 @@ struct HeatmapPointerEvents:NSViewRepresentable {
                 }
             case .leftMouseDragged:
                 if held { preview(inside ? point : nil) }
-                else if let down, hypot(point.x-down.x,point.y-down.y)>8 { pending?.cancel(); pending=nil }
+                else if let down, !HeatmapPointerDistance.withinClickSlop(point,down) { pending?.cancel(); pending=nil }
             case .leftMouseUp:
-                if let down, !held, inside, hypot(point.x-down.x,point.y-down.y)<=8 {
-                    cancel(); click(point)
+                if let down, !held, inside, HeatmapPointerDistance.withinClickSlop(point,down) {
+                    cancel(); click(down)
                 } else { cancel() }
             case .rightMouseDown:
                 if inside, let menu=menuAt(point) {
@@ -136,14 +167,21 @@ struct HeatmapPointerEvents:NSViewRepresentable {
             return false
         }
         func cancel() {
+            let wasTracking=down != nil
             pending?.cancel(); pending=nil; down=nil
             if held { held=false; preview(nil) }
+            if wasTracking { tracking(false) }
         }
         func stop() {
             cancel()
             if let monitor { NSEvent.removeMonitor(monitor); self.monitor=nil }
+            for observer in cancellationObservers { NotificationCenter.default.removeObserver(observer) }
+            cancellationObservers.removeAll()
         }
-        deinit { if let monitor { NSEvent.removeMonitor(monitor) } }
+        deinit {
+            if let monitor { NSEvent.removeMonitor(monitor) }
+            for observer in cancellationObservers { NotificationCenter.default.removeObserver(observer) }
+        }
     }
 }
 

@@ -21,6 +21,8 @@ struct WelcomePanel:View {
         let chart:Bool
     }
     private let releases:[(String,[Highlight])]=[
+        ("0.10.88",[
+            .init(title:"热力图手势",detail:"按住图块时保持位置稳定，松开后继续按最新行情排列。",chart:false)]),
         ("0.10.87",[
             .init(title:"桌面卡片排列",detail:"中等宽度下持仓和自选按两列排列，资产指标保持两行。",chart:false),
             .init(title:"组合图与滚动性能",detail:"校准组合图主市场时间轴，后台加载滚动标志并复用图层。",chart:true)]),
