@@ -164,14 +164,15 @@ struct OverviewPage: View {
         return MetricTile(title:title,value:day.map { money($0,store.currency,signed:true) } ?? "—",
             detail:day.map { percent($0,v.opening)+(v.dayUnavailable>0 ? " · 部分行情缺失" : "") } ?? "",
             color:day.map(Ink.movement) ?? Ink.muted,primary:true,uniform:wide && !split,fillHeight:fillHeight,
-            share:day.map { d in { share(title,money(d,store.currency,signed:true),percent(d,v.opening)) } },
+            share:day.map { d in { share(title,money(d,store.currency,signed:true),percent(d,v.opening),
+                subtitle:v.dayUnavailable>0 ? "部分行情缺失" : "按交易时段与流水计算") } },
             action:{ noticeTitle="收益"; notice = v.dayUnavailable>0 ? "\(v.dayUnavailable) 只证券缺少可用行情，显示已取得的部分收益" : "按交易时段与上次收盘价计算，行情可能延迟。" })
     }
     private func profitTile(_ v:Valuation,fillHeight:Bool=false) -> some View {
         let profit=v.profit, basis=v.cash+v.cost
         return MetricTile(title:"浮动盈亏",value:profit.map { money($0,store.currency,signed:true) } ?? "—",
             detail:profit.map { percent($0,basis) } ?? "",color:profit.map(Ink.movement) ?? Ink.muted,emphasis:true,uniform:wide && !split,fillHeight:fillHeight,
-            share:profit.map { p in { share("浮动盈亏",money(p,store.currency,signed:true),percent(p,basis)) } })
+            share:profit.map { p in { share("浮动盈亏",money(p,store.currency,signed:true),percent(p,basis),subtitle:"持仓未实现盈亏") } })
     }
     private func marketTile(_ v:Valuation,fillHeight:Bool=false) -> some View {
         let total=max(0,v.market)+max(0,v.cash)
@@ -205,9 +206,11 @@ struct OverviewPage: View {
         }
         return "现货估值 · 报价可能延迟"
     }
-    @MainActor func share(_ title: String, _ value: String, _ subtitle: String) {
-        if copyArtwork(ReturnArtwork(title:title,rate:subtitle,amount:shareAmounts ? value : nil,account:true,
-                                     dark:scheme == .dark,sample:store.preview)) {
+    @MainActor func share(_ title: String, _ value: String, _ rateText: String, subtitle: String? = nil) {
+        if copyArtwork(ReturnArtwork(title:title,rate:rateText,amount:shareAmounts ? value : nil,account:true,
+                                     dark:scheme == .dark,sample:store.preview,
+                                     sessionLabel:SessionBadgeKind.overview(entries:store.data.entries,advanced:store.advanced,now:Date())?.rawValue,
+                                     accountSubtitle:subtitle)) {
             notice = nil
         } else { store.error = "复制分享图失败" }
     }

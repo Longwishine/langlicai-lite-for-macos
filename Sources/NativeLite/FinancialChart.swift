@@ -103,6 +103,14 @@ struct FinancialCursorState: Equatable {
     }
 }
 
+/// The minimum portfolio candle body is centered on the open/close midpoint.
+enum FinancialCandleGeometry {
+    static func body(x:CGFloat,openY:CGFloat,closeY:CGFloat,width:CGFloat,stock:Bool) -> CGRect {
+        let height=max(stock ? 0.5 : 1.3,abs(openY-closeY))
+        return CGRect(x:x-width/2,y:(openY+closeY-height)/2,width:width,height:height)
+    }
+}
+
 /// Draws the same fixed time slots, gutters, candles and cursor in compact and full layouts.
 struct FinancialChart:View {
     let bars:[TrendBar]
@@ -271,9 +279,14 @@ private struct FinancialStaticLayer:View, Equatable {
             for (i,b) in plot.bars.enumerated() {
                 let color=tone(b.close-b.open), xx=x(i)
                 line(CGPoint(x:xx,y:y(b.high)),CGPoint(x:xx,y:y(b.low)),color,width:stock ? 0.7 : 0.9)
-                let top=min(y(b.open),y(b.close)), bottom=max(y(b.open),y(b.close))
-                let body=CGRect(x:xx-width/2,y:top,width:width,height:max(stock ? 0.5 : 1.3,bottom-top))
-                context.fill(Path(roundedRect:body,cornerRadius:stock ? 0 : 0.5),with:.color(color))
+                let body:CGRect
+                if stock {
+                    let top=min(y(b.open),y(b.close)), bottom=max(y(b.open),y(b.close))
+                    body=CGRect(x:xx-width/2,y:top,width:width,height:max(0.5,bottom-top))
+                } else {
+                    body=FinancialCandleGeometry.body(x:xx,openY:y(b.open),closeY:y(b.close),width:width,stock:false)
+                }
+                context.fill(Path(body),with:.color(color))
             }
         } else {
             let color=tone((plot.bars.last?.close ?? 0)-(sessionBaseline ?? plot.bars.first?.open ?? 0))
@@ -382,11 +395,13 @@ struct FinancialTooltipPlacement {
         let height=min(max(1,plotRect.height-2*inset),52+CGFloat(detailRows)*29+(hasNote ? 15 : 0))
         let left=plotRect.minX+inset, right=plotRect.maxX-inset
         let top=plotRect.minY+inset, bottom=plotRect.maxY-inset
-        let x:CGFloat
-        if cursor.x+8+width<=right { x=cursor.x+8 }
-        else if cursor.x-8-width>=left { x=cursor.x-8-width }
-        else { x=min(max(left,cursor.x-width/2),max(left,right-width)) }
+        var x=min(max(left,cursor.x-width/2),max(left,right-width))
         let y=cursor.y>plotRect.midY ? top : max(top,bottom-height)
+        // A tall tooltip can cross the midpoint. Keep the cursor visible when possible.
+        if cursor.y>=y && cursor.y<=y+height {
+            if cursor.x+8+width<=right { x=cursor.x+8 }
+            else if cursor.x-8-width>=left { x=cursor.x-8-width }
+        }
         rect=CGRect(x:x,y:y,width:width,height:height)
     }
 }

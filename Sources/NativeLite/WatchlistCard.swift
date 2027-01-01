@@ -486,24 +486,11 @@ struct WatchlistArtwork:View {
                     if single && i<rows.count-1 { ShareCanvas.rule(c,176,ledgerTop+128+CGFloat(i)*116,988,dark) }
                 }
                 ShareCanvas.rule(c,72,footer,1008,dark)
-                t("MyPicks Watchlist",112,footer+56,23,muted,true)
                 t("行情数据仅供参考",1008,footer+56,23,muted,false,1)
             }.frame(width:540,height:height/2)
+            footerBrand
             ArtworkBrandMark(size:30).position(x:51,y:51)
-            HStack(spacing:5) {
-                Image(systemName:"sparkle").font(.system(size:12,weight:.bold))
-                    .frame(width:18,height:18).foregroundStyle(dark ? Color(white:0.12) : .white)
-                    .background(dark ? Color(white:0.95) : Color(white:0.12),in:RoundedRectangle(cornerRadius:4))
-                watchlistTitle("MyPicks Watchlist").font(.system(size:13.5,weight:.bold))
-                Rectangle().fill(Color.gray.opacity(0.4)).frame(width:1,height:13)
-                Text(sinceAdded ? "自选清单 · 加入至今平均涨跌" : "自选清单 · 最新行情平均涨跌")
-                    .font(.system(size:12.7,weight:.bold)).lineLimit(1).minimumScaleFactor(0.65)
-                if filter != "全部" {
-                    Text(filter).font(.system(size:10,weight:.bold)).padding(.horizontal,7).padding(.vertical,3)
-                        .background(Ink.pill,in:RoundedRectangle(cornerRadius:5))
-                }
-            }.foregroundStyle(dark ? Color(white:0.95) : Color(white:0.12))
-                .frame(width:468,height:20,alignment:.leading).position(x:270,y:111)
+            headerTitle
             ForEach([3,4,1,2,0].filter {$0<spots.count},id:\.self) { i in
                 ShareCoin(symbol:ranked[i].symbol,diameter:spots[i].d/2,tilt:[-4,-9,8,-14,13][i],dark:dark)
                     .position(x:spots[i].x/2,y:spots[i].y/2)
@@ -515,5 +502,23 @@ struct WatchlistArtwork:View {
                 ShareCoin(symbol:row.symbol,diameter:single ? 33 : 24,tilt:0,dark:dark).position(x:x/2,y:cy/2)
             }
         }.frame(width:540,height:height/2)
+    }
+    private var footerBrand:some View {
+        HStack(spacing:4.75) {
+            ReturnFooterBadge(kind:.pick,dark:dark).frame(width:14,height:14)
+            watchlistTitle("MyPicks Watchlist").font(.system(size:11.5,weight:.bold))
+                .foregroundStyle(Color(cgColor:ShareCanvas.color(muted)))
+        }.position(x:100,y:footer/2+25)
+    }
+    private var headerTitle:some View {
+        HStack(spacing:5) {
+            Text(sinceAdded ? "自选清单 · 加入至今平均涨跌" : "自选清单 · 最新行情平均涨跌")
+                .font(.system(size:12.7,weight:.bold)).lineLimit(1).minimumScaleFactor(0.65)
+            if filter != "全部" {
+                Text(filter).font(.system(size:10,weight:.bold)).padding(.horizontal,7).padding(.vertical,3)
+                    .background(Ink.pill,in:RoundedRectangle(cornerRadius:5))
+            }
+        }.foregroundStyle(dark ? Color(white:0.95) : Color(white:0.12))
+            .frame(width:468,height:20,alignment:.leading).position(x:270,y:111)
     }
 }

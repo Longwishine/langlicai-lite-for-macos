@@ -109,7 +109,7 @@ struct TrendArtwork:View {
             }
             Rectangle().fill(fg.opacity(0.18)).frame(width:468,height:0.75).position(x:270,y:866)
             HStack(spacing:5) {
-                Image(systemName:"briefcase")
+                ShareWatchlistBadge(kind:.holding,dark:dark).frame(width:14,height:14)
                 watchlistTitle("MyHoldings Watchlist")
             }.font(.system(size:11,weight:.semibold)).foregroundStyle(muted)
                 .frame(width:250,alignment:.leading).position(x:161,y:884)

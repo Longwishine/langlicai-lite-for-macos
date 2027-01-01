@@ -11,6 +11,25 @@ final class FinancialCursorTooltipTests:XCTestCase {
             XCTAssertEqual(placement.columns,3)
         }
     }
+    func testTooltipCentersOnCursorAndClampsAtEdges() {
+        let plot=CGRect(x:5,y:11,width:620,height:160)
+        func placement(_ x:CGFloat) -> CGRect {
+            FinancialTooltipPlacement(plotRect:plot,cursor:CGPoint(x:x,y:40),candle:true,hasNote:false).rect
+        }
+        XCTAssertEqual(placement(310).midX,310,accuracy:0.001)
+        XCTAssertEqual(placement(6).minX,plot.minX+4,accuracy:0.001)
+        XCTAssertEqual(placement(624).maxX,plot.maxX-4,accuracy:0.001)
+    }
+    func testCandleBodyMinimumIsCenteredOnOpenAndClose() {
+        let flat=FinancialCandleGeometry.body(x:20,openY:50,closeY:50,width:4,stock:false)
+        XCTAssertEqual(flat.midY,50,accuracy:0.001)
+        XCTAssertEqual(flat.height,1.3,accuracy:0.001)
+        let thin=FinancialCandleGeometry.body(x:20,openY:50,closeY:50.4,width:4,stock:false)
+        XCTAssertEqual(thin.midY,50.2,accuracy:0.001)
+        let normal=FinancialCandleGeometry.body(x:20,openY:50,closeY:60,width:4,stock:false)
+        XCTAssertEqual(normal.minY,50,accuracy:0.001)
+        XCTAssertEqual(normal.height,10,accuracy:0.001)
+    }
     func testNarrowPlacementReflowsOHLC() {
         let compact=FinancialTooltipPlacement(plotRect:CGRect(x:5,y:11,width:180,height:160),
             cursor:CGPoint(x:90,y:20),candle:true,hasNote:false)

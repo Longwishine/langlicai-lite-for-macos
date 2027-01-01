@@ -1,0 +1,289 @@
+{
+  "entries": [
+    {
+      "symbol": "SPCX",
+      "resource": "ic_spacex_mark"
+    },
+    {
+      "symbol": "BFLR",
+      "resource": "share_bflr"
+    },
+    {
+      "symbol": "FTHM",
+      "resource": "share_fthm"
+    },
+    {
+      "symbol": "HK00001",
+      "resource": "stock_hk00001"
+    },
+    {
+      "symbol": "HK00002",
+      "resource": "stock_hk00002"
+    },
+    {
+      "symbol": "HK00005",
+      "resource": "stock_hk00005"
+    },
+    {
+      "symbol": "HK00011",
+      "resource": "stock_hk00011"
+    },
+    {
+      "symbol": "HK00016",
+      "resource": "stock_hk00016"
+    },
+    {
+      "symbol": "HK00020",
+      "resource": "stock_hk00020"
+    },
+    {
+      "symbol": "HK00027",
+      "resource": "stock_hk00027"
+    },
+    {
+      "symbol": "HK00066",
+      "resource": "stock_hk00066"
+    },
+    {
+      "symbol": "HK00100",
+      "resource": "stock_hk00100"
+    },
+    {
+      "symbol": "HK00101",
+      "resource": "stock_hk00101"
+    },
+    {
+      "symbol": "HK00175",
+      "resource": "stock_hk00175"
+    },
+    {
+      "symbol": "HK00267",
+      "resource": "stock_hk00267"
+    },
+    {
+      "symbol": "HK00388",
+      "resource": "stock_hk00388"
+    },
+    {
+      "symbol": "HK00669",
+      "resource": "stock_hk00669"
+    },
+    {
+      "symbol": "HK00688",
+      "resource": "stock_hk00688"
+    },
+    {
+      "symbol": "HK00700",
+      "resource": "stock_hk00700"
+    },
+    {
+      "symbol": "HK00823",
+      "resource": "stock_hk00823"
+    },
+    {
+      "symbol": "HK00857",
+      "resource": "stock_hk00857"
+    },
+    {
+      "symbol": "HK00883",
+      "resource": "stock_hk00883"
+    },
+    {
+      "symbol": "HK00939",
+      "resource": "stock_hk00939"
+    },
+    {
+      "symbol": "HK00941",
+      "resource": "stock_hk00941"
+    },
+    {
+      "symbol": "HK00981",
+      "resource": "stock_hk00981"
+    },
+    {
+      "symbol": "HK01024",
+      "resource": "stock_hk01024"
+    },
+    {
+      "symbol": "HK01093",
+      "resource": "stock_hk01093"
+    },
+    {
+      "symbol": "HK01177",
+      "resource": "stock_hk01177"
+    },
+    {
+      "symbol": "HK01211",
+      "resource": "stock_hk01211"
+    },
+    {
+      "symbol": "HK01288",
+      "resource": "stock_hk01288"
+    },
+    {
+      "symbol": "HK01299",
+      "resource": "stock_hk01299"
+    },
+    {
+      "symbol": "HK01336",
+      "resource": "stock_hk01336"
+    },
+    {
+      "symbol": "HK01347",
+      "resource": "stock_hk01347"
+    },
+    {
+      "symbol": "HK01398",
+      "resource": "stock_hk01398"
+    },
+    {
+      "symbol": "HK01810",
+      "resource": "stock_hk01810"
+    },
+    {
+      "symbol": "HK01876",
+      "resource": "stock_hk01876"
+    },
+    {
+      "symbol": "HK01919",
+      "resource": "stock_hk01919"
+    },
+    {
+      "symbol": "HK02007",
+      "resource": "stock_hk02007"
+    },
+    {
+      "symbol": "HK02015",
+      "resource": "stock_hk02015"
+    },
+    {
+      "symbol": "HK02020",
+      "resource": "stock_hk02020"
+    },
+    {
+      "symbol": "HK02269",
+      "resource": "stock_hk02269"
+    },
+    {
+      "symbol": "HK02318",
+      "resource": "stock_hk02318"
+    },
+    {
+      "symbol": "HK02331",
+      "resource": "stock_hk02331"
+    },
+    {
+      "symbol": "HK02359",
+      "resource": "stock_hk02359"
+    },
+    {
+      "symbol": "HK02382",
+      "resource": "stock_hk02382"
+    },
+    {
+      "symbol": "HK02388",
+      "resource": "stock_hk02388"
+    },
+    {
+      "symbol": "HK02513",
+      "resource": "stock_hk02513"
+    },
+    {
+      "symbol": "HK02628",
+      "resource": "stock_hk02628"
+    },
+    {
+      "symbol": "HK02888",
+      "resource": "stock_hk02888"
+    },
+    {
+      "symbol": "HK03328",
+      "resource": "stock_hk03328"
+    },
+    {
+      "symbol": "HK03690",
+      "resource": "stock_hk03690"
+    },
+    {
+      "symbol": "HK03750",
+      "resource": "stock_hk03750"
+    },
+    {
+      "symbol": "HK03800",
+      "resource": "stock_hk03800"
+    },
+    {
+      "symbol": "HK03931",
+      "resource": "stock_hk03931"
+    },
+    {
+      "symbol": "HK03968",
+      "resource": "stock_hk03968"
+    },
+    {
+      "symbol": "HK03988",
+      "resource": "stock_hk03988"
+    },
+    {
+      "symbol": "HK06030",
+      "resource": "stock_hk06030"
+    },
+    {
+      "symbol": "HK06082",
+      "resource": "stock_hk06082"
+    },
+    {
+      "symbol": "HK06837",
+      "resource": "stock_hk06837"
+    },
+    {
+      "symbol": "HK09618",
+      "resource": "stock_hk09618"
+    },
+    {
+      "symbol": "HK09633",
+      "resource": "stock_hk09633"
+    },
+    {
+      "symbol": "HK09660",
+      "resource": "stock_hk09660"
+    },
+    {
+      "symbol": "HK09866",
+      "resource": "stock_hk09866"
+    },
+    {
+      "symbol": "HK09868",
+      "resource": "stock_hk09868"
+    },
+    {
+      "symbol": "HK09888",
+      "resource": "stock_hk09888"
+    },
+    {
+      "symbol": "HK09926",
+      "resource": "stock_hk09926"
+    },
+    {
+      "symbol": "HK09961",
+      "resource": "stock_hk09961"
+    },
+    {
+      "symbol": "HK09988",
+      "resource": "stock_hk09988"
+    },
+    {
+      "symbol": "HK09999",
+      "resource": "stock_hk09999"
+    },
+    {
+      "symbol": "WBD",
+      "resource": "stock_wbd"
+    }
+  ],
+  "excluded": {
+    "share_brand_logo_dark": "App brand artwork",
+    "share_brand_qr": "App QR artwork",
+    "stock_spacex": "SPCX/SPACEX use the special vector mark instead of this wordmark"
+  }
+}

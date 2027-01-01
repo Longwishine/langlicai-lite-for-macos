@@ -90,6 +90,9 @@ struct BadgeCatalog {
             let file=name+".png"
             return files.contains(file) ? directory.appendingPathComponent(file) : nil
         }
+        // Match Android's compact orbital X for both SpaceX symbols.
+        if normalized == "SPCX" || normalized == "SPACEX",
+           let url=find("badge_spacex_mark") { return url }
         // TradingView's direct symbol takes precedence over its issuer mark.
         for candidate in candidates {
             if let url=find("tv_"+Self.resourceKey(candidate)) { return url }

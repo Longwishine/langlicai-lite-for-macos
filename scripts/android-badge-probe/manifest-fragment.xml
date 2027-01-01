@@ -1,0 +1,2 @@
+<!-- Insert inside application in the isolated debug manifest only. -->
+<receiver android:name="com.langlicai.portfolio.BadgeProbeReceiver" android:exported="true" />

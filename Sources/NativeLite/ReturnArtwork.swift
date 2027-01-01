@@ -125,7 +125,7 @@ enum ReturnFooterKind: Equatable {
     }
 }
 
-private struct ReturnFooterBadge:View {
+struct ReturnFooterBadge:View {
     let kind:ReturnFooterKind
     let dark:Bool
     var body:some View {
@@ -168,6 +168,8 @@ struct ReturnArtwork:View {
     var sample=false
     var footerLabel:String="浪理财 · 个人投资组合看板"
     var costLabel:String="持仓均价"
+    var sessionLabel:String?=nil
+    var accountSubtitle:String?=nil
     var generatedAt:Date?=nil
     private var white:UInt32 { dark ? 0xf5f4f1 : 0x191715 }
     private var muted:UInt32 { dark ? 0xa6a6aa : 0x6c6862 }
@@ -197,7 +199,7 @@ struct ReturnArtwork:View {
                 t(sample ? "示例预览" : ShareCanvas.stamp(generatedAt ?? Date()),1000,124,26,muted,false,1,420)
                 ShareCanvas.rule(c,80,178,1000,dark)
                 ShareCanvas.number(c,account ? title : symbol ?? title,76,304,account ? 74 : 90,white,maxWidth:690)
-                let detail=account ? "浪理财 · 个人投资组合看板" : (title == symbol ? "" : title)
+                let detail=account ? (accountSubtitle ?? "浪理财 · 个人投资组合看板") : (title == symbol ? "" : title)
                 t(detail,81,366,33,muted,false,0,916)
                 let hasPrices=cost != nil && price != nil
                 let count=(amount != nil ? 1 : 0)+(hasPrices ? 1 : 0)
@@ -221,6 +223,20 @@ struct ReturnArtwork:View {
                 if ReturnFooterKind(label:footerLabel) == .plain { t(footerLabel,80,1848,22,muted) }
                 t("行情数据仅供参考",1000,1848,22,muted,false,1)
             }.frame(width:540,height:960)
+            if let label=sessionLabel?.trimmingCharacters(in:.whitespacesAndNewlines), !label.isEmpty {
+                Group {
+                    if let kind=SessionBadgeKind(rawValue:label) {
+                        SessionBadge(kind:kind,showText:true,tinted:true,iconSize:15)
+                    } else {
+                        Text(label).font(.system(size:13,weight:.bold))
+                            .padding(.horizontal,9).frame(height:26)
+                            .background(.gray.opacity(0.12),in:RoundedRectangle(cornerRadius:7))
+                    }
+                }.environment(\.colorScheme,dark ? .dark : .light)
+                    .padding(.trailing,40)
+                    .padding(.top,ReturnFooterKind(label:footerLabel) == .plain ? 127 : 139)
+                    .frame(width:540,height:960,alignment:.topTrailing)
+            }
             if ReturnFooterKind(label:footerLabel) != .plain {
                 HStack(spacing:4.75) {
                     ReturnFooterBadge(kind:ReturnFooterKind(label:footerLabel),dark:dark).frame(width:14,height:14)

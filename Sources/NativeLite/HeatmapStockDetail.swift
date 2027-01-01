@@ -1,4 +1,17 @@
 import SwiftUI
+
+enum HeatmapHoldingReturnCaption {
+    static func text(opened:Date?,quoted:Date,phase:String,timeZone:TimeZone = .current) -> String {
+        let formatter=DateFormatter()
+        formatter.locale=Locale(identifier:"en_US_POSIX")
+        formatter.timeZone=timeZone
+        formatter.dateFormat="MM-dd HH:mm"
+        let end=formatter.string(from:quoted)
+        let start=opened.flatMap { $0<=quoted ? formatter.string(from:$0) : nil }
+        return ["开仓至今","相对持仓成本",phase,(start.map {$0+" 至 "} ?? "")+end]
+            .filter {!$0.isEmpty}.joined(separator:" · ")
+    }
+}
 import Charts
 import AppKit
 
@@ -153,6 +166,23 @@ struct HeatmapStockDetail:View {
     @ViewBuilder private var quoteStamp:some View {
         if let stampText { Text(stampText).font(.system(size:11)).foregroundStyle(Ink.muted) }
     }
+    private func holdingReturnPhase(_ quote:Quote) -> String {
+        if case .inherited(let name)=book.smartDisposition(for:stock.id) { return name }
+        guard currency == .usd else { return "当前报价" }
+        let phases:[ExchangeCalendar.Phase:String]=[.regular:"盘中",.pre:"盘前",.post:"盘后",.night:"夜盘",.closed:"休市"]
+        return phases[ExchangeCalendar.phase(quote.sourceTime)] ?? "当前报价"
+    }
+    @ViewBuilder private var holdingReturnStamp:some View {
+        if period=="开仓至今" {
+            if let position, let quote=current, position.cost>0 {
+                Text(HeatmapHoldingReturnCaption.text(opened:store.state.openedAt[position.id],
+                    quoted:quote.sourceTime,phase:holdingReturnPhase(quote)))
+                    .font(.system(size:11)).foregroundStyle(Ink.muted)
+            } else {
+                Text("暂无区间数据").font(.system(size:11)).foregroundStyle(Ink.muted)
+            }
+        }
+    }
     var body:some View {
         TimelineView(.periodic(from:.now,by:15)) { _ in detailContent }
     }
@@ -180,6 +210,7 @@ struct HeatmapStockDetail:View {
                         }.buttonStyle(.plain)
                     }
                     quoteStamp
+                    holdingReturnStamp
                     HStack {
                         metric(period=="1D" ? "今日涨跌" : period,shownChange.map {String(format:"%+.2f%%",$0)} ?? "—",color:shownChange.map {$0>=0 ? Ink.up : Ink.down} ?? Ink.muted)
                         metric(period=="1D" ? "涨跌额" : "今日涨跌额",priceChange.map {($0>0 ? "+" : "")+price($0)} ?? "—",color:tint)

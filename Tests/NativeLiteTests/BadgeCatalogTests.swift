@@ -1,8 +1,29 @@
 import XCTest
 import AppKit
+import CryptoKit
 @testable import NativeLite
 
 final class BadgeCatalogTests:XCTestCase {
+    func testAndroidRenderedBadgeAssets() throws {
+        struct Manifest:Decodable {
+            struct Asset:Decodable { let symbol:String; let file:String; let sha256:String }
+            let assets:[Asset]
+        }
+        let url=try XCTUnwrap(Bundle.module.url(forResource:"android-badge-assets",withExtension:"json",subdirectory:"Fixtures"))
+        let manifest=try JSONDecoder().decode(Manifest.self,from:Data(contentsOf:url))
+        XCTAssertEqual(manifest.assets.count,70)
+        for asset in manifest.assets {
+            let image=try XCTUnwrap(BadgeCatalog.bundled.url(for:asset.symbol),asset.symbol)
+            XCTAssertEqual(image.lastPathComponent,asset.file,asset.symbol)
+            let bytes=try Data(contentsOf:image)
+            let hash=SHA256.hash(data:bytes).map {String(format:"%02x",$0)}.joined()
+            XCTAssertEqual(hash,asset.sha256,asset.symbol)
+            let bitmap=try XCTUnwrap(NSBitmapImageRep(data:bytes),asset.symbol)
+            XCTAssertEqual(bitmap.pixelsWide,512,asset.symbol)
+            XCTAssertEqual(bitmap.pixelsHigh,512,asset.symbol)
+        }
+        XCTAssertEqual(BadgeCatalog.bundled.url(for:"SPACEX")?.lastPathComponent,"badge_spacex_mark.png")
+    }
     func testBundledSecurityAndCybersecurityArtwork() throws {
         let catalog=BadgeCatalog.bundled
         for symbol in ["NET","CRWD","PANW","CHKP","S","TENB","CFLT","DDOG","300188"] {
