@@ -18,7 +18,7 @@ enum AndroidSegmentMetrics {
 
 /// Draws the same simple line icons used by the in-app Android controls.
 enum AndroidControlSymbol:Equatable {
-    case close, expand, collapse, check, down
+    case close, expand, collapse, check, down, star, list, reload, settings
     func path(in rect:CGRect) -> Path {
         var p=Path()
         func line(_ points:[CGPoint]) {
@@ -44,6 +44,30 @@ enum AndroidControlSymbol:Equatable {
             line([CGPoint(x:4,y:12),CGPoint(x:10,y:18),CGPoint(x:20,y:6)])
         case .down:
             line([CGPoint(x:6.5,y:9),CGPoint(x:12,y:14.5),CGPoint(x:17.5,y:9)])
+        case .star:
+            line([CGPoint(x:12,y:2.6),CGPoint(x:15,y:8.7),CGPoint(x:21.7,y:9.65),
+                  CGPoint(x:16.85,y:14.4),CGPoint(x:18,y:21),CGPoint(x:12,y:17.9),
+                  CGPoint(x:6,y:21),CGPoint(x:7.15,y:14.4),CGPoint(x:2.3,y:9.65),CGPoint(x:9,y:8.7)])
+            p.closeSubpath()
+        case .list:
+            for y:CGFloat in [5.5,12,18.5] {
+                line([CGPoint(x:3.5,y:y),CGPoint(x:4.5,y:y)])
+                line([CGPoint(x:9,y:y),CGPoint(x:21,y:y)])
+            }
+        case .reload:
+            line([CGPoint(x:20.5,y:5),CGPoint(x:20.5,y:10),CGPoint(x:15.5,y:10)])
+            p.move(to:CGPoint(x:20,y:9))
+            p.addCurve(to:CGPoint(x:12.15,y:3.6),control1:CGPoint(x:18.9,y:5.8),control2:CGPoint(x:15.7,y:3.6))
+            p.addCurve(to:CGPoint(x:3.75,y:12),control1:CGPoint(x:7.5,y:3.6),control2:CGPoint(x:3.75,y:7.35))
+            p.addCurve(to:CGPoint(x:12.15,y:20.4),control1:CGPoint(x:3.75,y:16.65),control2:CGPoint(x:7.5,y:20.4))
+            p.addCurve(to:CGPoint(x:20,y:15),control1:CGPoint(x:15.7,y:20.4),control2:CGPoint(x:18.9,y:18.2))
+        case .settings:
+            line([CGPoint(x:3,y:7),CGPoint(x:6,y:7)])
+            line([CGPoint(x:12,y:7),CGPoint(x:21,y:7)])
+            line([CGPoint(x:3,y:17),CGPoint(x:12,y:17)])
+            line([CGPoint(x:18,y:17),CGPoint(x:21,y:17)])
+            p.addEllipse(in:CGRect(x:6,y:4,width:6,height:6))
+            p.addEllipse(in:CGRect(x:12,y:14,width:6,height:6))
         }
         return p.applying(CGAffineTransform(scaleX:rect.width/24,y:rect.height/24))
             .applying(CGAffineTransform(translationX:rect.minX,y:rect.minY))
@@ -53,10 +77,13 @@ enum AndroidControlSymbol:Equatable {
 struct AndroidControlIcon:View {
     let symbol:AndroidControlSymbol
     var size:CGFloat=22
+    var color:Color=Ink.text
+    var filled=false
     var body:some View {
         Canvas { context, canvas in
             let path=symbol.path(in:CGRect(origin:.zero,size:canvas))
-            context.stroke(path,with:.color(Ink.text),
+            if filled { context.fill(path,with:.color(color)) }
+            context.stroke(path,with:.color(color),
                 style:StrokeStyle(lineWidth:size*(symbol == .down ? 2.4 : 1.85)/24,
                                   lineCap:.round,lineJoin:.round))
         }.frame(width:size,height:size).accessibilityHidden(true)

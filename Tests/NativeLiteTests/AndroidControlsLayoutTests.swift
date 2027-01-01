@@ -20,7 +20,7 @@ final class AndroidControlsLayoutTests:XCTestCase {
     }
     func testGlyphsStayInsideTheirDrawingBounds() {
         let rect=CGRect(x:10,y:20,width:22,height:22)
-        for symbol in [AndroidControlSymbol.close,.expand,.collapse,.check,.down] {
+        for symbol in [AndroidControlSymbol.close,.expand,.collapse,.check,.down,.star,.list,.reload,.settings] {
             let bounds=symbol.path(in:rect).boundingRect
             XCTAssertFalse(bounds.isNull)
             XCTAssertTrue(rect.contains(bounds))

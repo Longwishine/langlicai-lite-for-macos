@@ -666,7 +666,7 @@ struct HeatmapPage: View {
                 .background(Ink.pill,in:RoundedRectangle(cornerRadius:15))
               if scope != "持仓" {
               Button { periodMenu=false; panel = .settings } label:{
-                  Image(systemName:"slider.horizontal.3").font(.system(size:20)).frame(width:39,height:41)
+                  AndroidControlIcon(symbol:.settings,size:LiteContentLayout.androidPoints(22)).frame(width:39,height:41)
                       .contentShape(Rectangle())
               }.help("显示设置").accessibilityLabel("显示设置")
               }
@@ -699,22 +699,23 @@ struct HeatmapPage: View {
                 .frame(maxWidth:.infinity)
             Group {
                 if let badge { SessionBadge(kind:badge,bare:true,tinted:true,iconSize:12) }
-                else { Image(systemName:icon).font(.system(size:10,weight:.medium)).foregroundStyle(Ink.muted) }
+                else if icon=="arrow.clockwise" { AndroidControlIcon(symbol:.reload,size:LiteContentLayout.androidPoints(12),color:Ink.muted) }
+                else { AndroidControlIcon(symbol:.down,size:LiteContentLayout.androidPoints(12),color:Ink.muted) }
             }.frame(width:20)
         }.padding(.trailing,4).frame(maxHeight:.infinity).contentShape(Rectangle())
     }
     var mapFooter:some View {
         let statusText=footerStatus
         return HStack(spacing:0) {
-                if zoom>1 { Button { resetZoom() } label:{ footerIcon("arrow.counterclockwise") }.help("复位") }
+                if zoom>1 { Button { resetZoom() } label:{ footerIcon("arrow.counterclockwise") }.help("复位").accessibilityLabel("复位") }
                 Button {
                     if store.data.watchlist.isEmpty { panel = .stars }
                     else { highlight.toggle() }
-                } label:{ footerIcon(highlight ? "star.fill" : "star") }.help("高亮自选，长按管理自选")
+                } label:{ footerIcon(highlight ? "star.fill" : "star") }.help("高亮自选，长按管理自选").accessibilityLabel("个人收藏")
                     .onLongPressGesture { panel = .stars }
                     .contextMenu { Button("管理自选") { panel = .stars } }
-                Button { panel = .list } label:{ footerIcon("list.bullet") }.help("搜索成分股")
-                Button { Task { await reload(force:true) } } label:{ footerIcon("arrow.clockwise") }.help("刷新行情")
+                Button { panel = .list } label:{ footerIcon("list.bullet") }.help("搜索成分股").accessibilityLabel("列表")
+                Button { Task { await reload(force:true) } } label:{ footerIcon("arrow.clockwise") }.help("刷新行情").accessibilityLabel("刷新")
                 Button {
                     if quotes.isEmpty { shareNotice="暂无可分享的热力图数据" }
                     else {
@@ -782,7 +783,10 @@ struct HeatmapPage: View {
     private func footerIcon(_ name:String) -> some View {
         Group {
             if name=="square.and.arrow.up" { ShareGlyph(size:LiteContentLayout.androidPoints(22)) }
-            else { Image(systemName:name).font(.system(size:LiteContentLayout.androidPoints(22))) }
+            else {
+                let symbol:AndroidControlSymbol = name.hasPrefix("star") ? .star : name=="list.bullet" ? .list : name=="arrow.clockwise" ? .reload : .collapse
+                AndroidControlIcon(symbol:symbol,size:LiteContentLayout.androidPoints(22),filled:name=="star.fill")
+            }
         }.frame(width:HeatmapFooterLayout.buttonWidth(availableWidth),height:LiteContentLayout.androidPoints(44))
             .contentShape(Rectangle())
     }
