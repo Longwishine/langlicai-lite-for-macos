@@ -40,6 +40,7 @@ struct HeatmapRenderSnapshotKey:Equatable {
     let route:[String]
     let favorites:[String]
     let holdings:[HeatmapCatalogIdentity]
+    var displayMode:String=""
 }
 
 struct HeatmapFXIdentity:Equatable {
@@ -773,6 +774,7 @@ struct HeatmapPage: View {
     }
     private var renderRows:[HeatmapRenderRow] {
         let favorites=Set(store.data.watchlist)
+        let modeReady=book.matchesDisplayMode(displayModeKey)
         return visible.compactMap { stock in
             let weight=book.weights[stock.id] ?? 0
             if scope=="持仓" && (!weight.isFinite || weight<=0) { return nil }
@@ -783,7 +785,7 @@ struct HeatmapPage: View {
             case 4: groupTitle=stock.group
             default: groupTitle=stock.leaf
             }
-            let value=change(stock.id).flatMap {$0.isFinite ? $0 : nil}
+            let value=modeReady ? change(stock.id).flatMap {$0.isFinite ? $0 : nil} : nil
             let layout=HeatmapLayoutRow(stock:stock,weight:weight,section:group,sectionTitle:groupTitle)
             return HeatmapRenderRow(layout:layout,value:value,capitalization:(quotes[stock.id] ?? book.regularQuotes[stock.id])?.capitalization,
                                     favorite:favorites.contains(stock.id))
@@ -810,10 +812,12 @@ struct HeatmapPage: View {
     private var renderSnapshot:HeatmapPageRenderSnapshot {
         let snapshotKey=HeatmapRenderSnapshotKey(scope:scope,period:period,grouping:grouping,
             area:area,precise:precise,route:route,favorites:store.data.watchlist,
-            holdings:scope=="持仓" ? holdingsCatalog.map(HeatmapCatalogIdentity.init) : [])
+            holdings:scope=="持仓" ? holdingsCatalog.map(HeatmapCatalogIdentity.init) : [],displayMode:displayModeKey)
         return renderCache.value(for:snapshotKey) {
             let rows=renderRows
-            let footer=HeatmapFooterStatistics(symbols:visible.map(\.id),quotes:quotes,change:change)
+            let ready=book.matchesDisplayMode(displayModeKey)
+            let footer=HeatmapFooterStatistics(symbols:visible.map(\.id),quotes:ready ? quotes : [:],
+                change:{ ready ? change($0) : nil })
             return HeatmapPageRenderSnapshot(layoutRows:rows.map(\.layout),values:HeatmapRenderValues(rows),footer:footer)
         }
     }
@@ -836,7 +840,9 @@ struct HeatmapPage: View {
                 return layout.hit(ResizeProjection.logicalPoint(p,scale:scale),zoom:zoom,pan:layoutPan)
             }
             ZStack(alignment:.topLeading) {
-                if quotes.isEmpty && !store.preview {
+                // Keep the treemap visible while a mode is waiting for its
+                // first quote. Missing values are drawn in the neutral color.
+                if layoutRows.isEmpty {
                     Button { Task { await reload(force:true) } } label: {
                         if loading { ProgressView() }
                         else { Text(scope=="持仓" && catalog.isEmpty ? "暂无持仓" : "行情暂不可用，点按重试").foregroundStyle(Ink.muted) }

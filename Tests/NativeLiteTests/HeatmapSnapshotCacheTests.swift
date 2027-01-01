@@ -2,6 +2,17 @@ import XCTest
 @testable import NativeLite
 
 final class HeatmapSnapshotCacheTests:XCTestCase {
+    func testUnpricedRowsKeepGeometryAndHaveNoReturnColor() {
+        let stock=CatalogStock(id:"AAPL",name:"苹果",group:"科技")
+        let row=HeatmapLayoutRow(stock:stock,weight:100,section:"45",sectionTitle:"科技")
+        let values=HeatmapRenderValues([HeatmapRenderRow(layout:row,value:nil,capitalization:100,favorite:false)])
+        let layout=HeatmapRenderLayout(key:HeatmapLayoutKey(rows:[row],
+            size:CGSize(width:800,height:500),precise:true))
+        XCTAssertNil(values.rows["AAPL"]?.value)
+        XCTAssertEqual(values.rows["AAPL"]?.percent,"—")
+        XCTAssertNil(values.groups["45"])
+        XCTAssertTrue(layout.tiles.contains { $0.id=="AAPL" && $0.rect.width>0 && $0.rect.height>0 })
+    }
     func testRenderSnapshotFormatsStockAndGroupChangesOnce() {
         let stocks=[CatalogStock(id:"AAPL",name:"苹果",group:"科技"),CatalogStock(id:"MSFT",name:"微软",group:"科技")]
         let rows=stocks.enumerated().map { i,stock in
@@ -48,6 +59,9 @@ final class HeatmapSnapshotCacheTests:XCTestCase {
             _=cache.value(for:input) { builds+=1; return builds }
         }
         XCTAssertEqual(builds,keys.count)
+        var regular=key(), smart=key()
+        regular.displayMode="regular"; smart.displayMode="smart"
+        XCTAssertNotEqual(regular,smart)
     }
 
     func testFXIdentityDetectsRateChangesEvenWithSameTimestamp() {

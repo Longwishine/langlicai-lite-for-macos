@@ -94,6 +94,7 @@ private final class HeatmapSelectionClock {
     private var displayMode:String?
     private var readySymbols:Set<String>?
     private var previewMode=false
+    func matchesDisplayMode(_ key:String) -> Bool { displayMode==key }
     // Cache metadata is not published. It survives a tab change without
     // invalidating the rest of the application.
     var cachedRegularScope=""

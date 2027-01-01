@@ -7,6 +7,8 @@ final class HeatmapQuoteBookTests:XCTestCase {
         let now=date(6,1,16,1)
         book.prepareRegularCache(scope:"美股",preview:false)
         book.beginDisplayMode("美股|1D|regular|live",smart:false)
+        XCTAssertTrue(book.matchesDisplayMode("美股|1D|regular|live"))
+        XCTAssertFalse(book.matchesDisplayMode("美股|1D|smart|live"))
         book.applyRegular(["AAPL":quote(date(6,1,16,0))],now:now)
         book.cachedRegularAt=now
         XCTAssertFalse(book.quotes.isEmpty)

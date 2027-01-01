@@ -21,6 +21,8 @@ struct WelcomePanel:View {
         let chart:Bool
     }
     private let releases:[(String,[Highlight])]=[
+        ("0.10.139",[
+            .init(title:"热力图灰色占位",detail:"切换时段时保留矩形布局，未获取的行情以灰色显示。",chart:false)]),
         ("0.10.138",[
             .init(title:"图表悬停状态",detail:"切换 K 线周期后，鼠标移动时才显示图表提示。",chart:true)]),
         ("0.10.137",[
