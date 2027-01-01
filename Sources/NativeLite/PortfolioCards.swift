@@ -274,11 +274,42 @@ struct HoldingsWeather: View {
     }
 }
 
-/// Compact rows and expanded charts share the same timestamped history cache.
+/// Limits compact-list requests without delaying portfolio or detail charts.
+actor MinuteRequestLimiter {
+    private let limit:Int
+    private var active=0
+    private var waiting:[CheckedContinuation<Void,Never>]=[]
+    init(limit:Int) { self.limit=max(1,limit) }
+    private func acquire() async {
+        if active<limit { active+=1; return }
+        await withCheckedContinuation { waiting.append($0) }
+    }
+    private func release() {
+        if !waiting.isEmpty { waiting.removeFirst().resume() }
+        else { active-=1 }
+    }
+    func run<T:Sendable>(_ operation:@Sendable () async -> T) async -> T {
+        await acquire()
+        defer { release() }
+        return await operation()
+    }
+}
+
+/// Compact rows share in-flight requests with each other and the history cache.
 actor MinuteCache {
     static let shared=MinuteCache()
+    private let limiter=MinuteRequestLimiter(limit:6)
+    private var running:[String:Task<[Double],Never>]=[:]
     func prices(_ symbol:String) async -> [Double] {
-        await PortfolioHistory.minutes(symbol,five:false).map(\.close)
+        if let task=running[symbol] { return await task.value }
+        let limiter=self.limiter
+        let task=Task {
+            await limiter.run { await PortfolioHistory.minutes(symbol,five:false).map(\.close) }
+        }
+        running[symbol]=task
+        let result=await task.value
+        running[symbol]=nil
+        return result
     }
 }
 

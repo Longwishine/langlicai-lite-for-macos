@@ -286,7 +286,7 @@ struct HoldingsPage: View {
                     .background(Ink.cardLow,in:RoundedRectangle(cornerRadius:15))
             }
             if compact && !ranked.isEmpty {
-                VStack(spacing:0) {
+                LazyVStack(spacing:0) {
                     if wide {
                         HStack(spacing:12) { tableHeader; tableHeader }
                     } else { tableHeader }

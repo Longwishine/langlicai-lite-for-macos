@@ -89,7 +89,7 @@ struct WatchlistCard: View {
                     if filter == 1 { filter=0 } else { searching=true }
                 }
             } else if compact {
-                VStack(spacing:0) {
+                LazyVStack(spacing:0) {
                     if wide && visible.count >= 2 {
                         HStack(spacing:0) { tableHeader; tableHeader }
                         Divider()

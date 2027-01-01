@@ -21,6 +21,8 @@ struct WelcomePanel:View {
         let chart:Bool
     }
     private let releases:[(String,[Highlight])]=[
+        ("0.10.101",[
+            .init(title:"紧凑分时加载",detail:"列表按需创建，限制分时请求并发并合并重复标的请求。",chart:true)]),
         ("0.10.100",[
             .init(title:"流水列表性能",detail:"流水筛选结果按账本变化更新，复用金额格式器以减少滚动开销。",chart:false)]),
         ("0.10.99",[
