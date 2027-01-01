@@ -3,12 +3,12 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 app="$PWD/dist/浪理财Lite 原生.app"
 version=$(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' "$app/Contents/Info.plist")
-bash scripts/release-assets.sh --skip-build >/dev/null
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
+RELEASE_OUTPUT_DIR="$tmp/release" RELEASE_ZIP_ONLY=1 bash scripts/release-assets.sh --skip-build >/dev/null
 mkdir -p "$tmp/old" "$tmp/new"
 helper="$app/Contents/Helpers/NativeLiteUpdater"
-archive="$PWD/dist/release/LangLiCai-Lite-Native-${version}-macOS.zip"
+archive="$tmp/release/LangLiCai-Lite-Native-${version}-macOS.zip"
 (cd "$(dirname "$archive")" && shasum -a 256 -c "$(basename "$archive").sha256")
 python3 - "$(dirname "$archive")/native-manifest.json" "$archive" "$version" <<'PY'
 import hashlib,json,os,sys
