@@ -21,6 +21,8 @@ struct WelcomePanel:View {
         let chart:Bool
     }
     private let releases:[(String,[Highlight])]=[
+        ("0.10.109",[
+            .init(title:"分钟行情解析",detail:"按交易所日期批量解析分钟时间，减少日期格式器开销。",chart:true)]),
         ("0.10.108",[
             .init(title:"交易日历性能",detail:"复用交易所每日开市判断与收盘时间，减少分时解析和行情刷新开销。",chart:true)]),
         ("0.10.107",[

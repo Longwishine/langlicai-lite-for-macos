@@ -49,15 +49,14 @@ enum IndexSeries {
                       let root=try? JSONSerialization.jsonObject(with:data) as? [String:Any],
                       let all=root["data"] as? [String:Any], let stock=all[code] as? [String:Any],
                       let days=stock["data"] as? [[String:Any]] else { return IndexSeriesResult() }
-                let f=DateFormatter(); f.locale=Locale(identifier:"en_US_POSIX")
-                f.timeZone=TimeZone(identifier:code.hasPrefix("us.") ? "America/New_York" : "Asia/Shanghai")
-                f.dateFormat="yyyyMMdd HHmm"
+                let calendar=ExchangeCalendar.calendar(chartMarket(id))
                 let latest=days.sorted { ($0["date"] as? String ?? "") > ($1["date"] as? String ?? "") }
                 let bars=latest.prefix(period == "five" ? 5 : 1).flatMap { day -> [TrendBar] in
-                    guard let date=day["date"] as? String, let rows=day["data"] as? [String] else { return [] }
+                    guard let date=day["date"] as? String, let rows=day["data"] as? [String],
+                          let parser=ExchangeMinuteParser(date:date,calendar:calendar) else { return [] }
                     return rows.compactMap { row in
                         let parts=row.split(separator:" ")
-                        guard parts.count>=2, let time=f.date(from:date+" "+parts[0]), let price=Double(parts[1]), price>0 else { return nil }
+                        guard parts.count>=2, let time=parser.time(parts[0]), let price=Double(parts[1]), price.isFinite, price>0 else { return nil }
                         return TrendBar(date:time,open:price,high:price,low:price,close:price)
                     }
                 }.sorted {$0.date<$1.date}

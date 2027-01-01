@@ -166,19 +166,20 @@ enum PortfolioHistory {
               let all=root["data"] as? [String:Any], let stock=all[code] as? [String:Any],
               let days=stock["data"] as? [[String:Any]] else { return [] }
         let c=currencyForSymbol(symbol), cal=ExchangeCalendar.calendar(c)
-        let fmt=DateFormatter(); fmt.locale=Locale(identifier:"en_US_POSIX"); fmt.timeZone=cal.timeZone; fmt.dateFormat="yyyyMMdd HHmm"
+        let now=Date()
         var points: [TrendBar]=[]
         for day in days {
-            guard let date=day["date"] as? String, let rows=day["data"] as? [String] else { continue }
+            guard let date=day["date"] as? String, let rows=day["data"] as? [String],
+                  let parser=ExchangeMinuteParser(date:date,calendar:cal), let anchor=parser.time("1200"),
+                  let session=LiveTrendSampling.session(anchor,c) else { continue }
+            let closeMinute=cal.component(.hour,from:session.close)*60+cal.component(.minute,from:session.close)
             for row in rows {
                 let f=row.split(whereSeparator:{$0.isWhitespace})
-                guard f.count>=2, let stamp=fmt.date(from:date+" "+f[0]), stamp<=Date(),
+                guard f.count>=2, let stamp=parser.time(f[0]), stamp<=now, let hhmm=Int(f[0]),
                       let price=Double(f[1]), price>0, price.isFinite else { continue }
-                let m=cal.component(.hour,from:stamp)*60+cal.component(.minute,from:stamp)
-                let close=ExchangeCalendar.close(stamp,c)
-                let closeMinute=cal.component(.hour,from:close)*60+cal.component(.minute,from:close)
+                let m=(hhmm/100)*60+hhmm%100
                 let boundary=m==closeMinute || (c == .cny && m==690) || (c == .hkd && m==720)
-                if ExchangeCalendar.tradingDay(stamp,c) && (LiveTrendSampling.regular(stamp,c) || boundary) {
+                if session.contains(stamp) || boundary {
                     points.append(TrendBar(date:stamp,open:price,high:price,low:price,close:price,source:"腾讯"))
                 }
             }
