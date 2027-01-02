@@ -2,6 +2,29 @@ import XCTest
 @testable import NativeLite
 
 final class HoldingsSnapshotTests: XCTestCase {
+    func testScrolledOrderSurvivesQuoteUpdatesAndAddsNewPositions() {
+        var state=LedgerState()
+        let a=Position(symbol:"AAPL",name:"",currency:.usd,shares:1,cost:10)
+        let b=Position(symbol:"MSFT",name:"",currency:.usd,shares:1,cost:10)
+        let c=Position(symbol:"NVDA",name:"",currency:.usd,shares:1,cost:10)
+        state.positions=[a.id:a,b.id:b,c.id:c]
+        let rows=HoldingsSnapshot(state:state,quotes:[
+            "AAPL":quote("AAPL","Apple",10),"MSFT":quote("MSFT","Microsoft",30),
+            "NVDA":quote("NVDA","Nvidia",20)],fx:nil,currency:.usd).rows
+        let previous=[a.id,b.id,"removed"]
+        XCTAssertEqual(HoldingDisplayOrder.resolve(rows,previous:previous,atTop:false).map(\.id),[a.id,b.id,c.id])
+        XCTAssertEqual(HoldingDisplayOrder.resolve(rows,previous:previous,atTop:true).map(\.id),[b.id,c.id,a.id])
+    }
+    func testEqualValuesSortBySymbolBeforeCurrency() {
+        var state=LedgerState()
+        let a=Position(symbol:"ZZZ",name:"",currency:.cny,shares:1,cost:10)
+        let b=Position(symbol:"AAA",name:"",currency:.usd,shares:1,cost:10)
+        state.positions=[a.id:a,b.id:b]
+        let fx=FX(cny:7,hkd:8,sourceTime:Date())
+        let rows=HoldingsSnapshot(state:state,quotes:["ZZZ":quote("ZZZ","",70),"AAA":quote("AAA","",10)],
+                                  fx:fx,currency:.usd).rows
+        XCTAssertEqual(rows.map(\.position.symbol),["AAA","ZZZ"])
+    }
     private func quote(_ symbol: String, _ name: String, _ price: Decimal) -> Quote {
         Quote(symbol:symbol,name:name,price:price,previousClose:nil,sourceTime:Date(),fetchedAt:Date())
     }

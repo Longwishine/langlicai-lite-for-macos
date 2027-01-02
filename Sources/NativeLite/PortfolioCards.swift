@@ -40,7 +40,9 @@ struct HoldingsSnapshot {
                                   pnl: pnl.flatMap { convert($0, p.currency) }, nativePnl: pnl, gainBase: p.cost)
         }
         items.sort {
-            if $0.market == $1.market { return $0.id < $1.id }
+            if $0.market == $1.market {
+                return $0.position.symbol == $1.position.symbol ? $0.id < $1.id : $0.position.symbol < $1.position.symbol
+            }
             guard let a = $0.market else { return false }
             guard let b = $1.market else { return true }
             return a > b

@@ -238,18 +238,30 @@ struct QuoteRow: View {
         }.foregroundStyle(Ink.text).padding(.vertical,5).contentShape(Rectangle())
     }
 }
+enum HoldingDisplayOrder {
+    static func resolve(_ ranked:[HoldingMetrics],previous:[String],atTop:Bool) -> [HoldingMetrics] {
+        guard !atTop, !previous.isEmpty else { return ranked }
+        let byID=Dictionary(uniqueKeysWithValues:ranked.map {($0.id,$0)})
+        let known=Set(previous)
+        return previous.compactMap {byID[$0]} + ranked.filter {!known.contains($0.id)}
+    }
+}
+
 struct HoldingsPage: View {
     @EnvironmentObject var store: PortfolioStore
     var open: (String)->Void
     var share: ([Position])->Void
     var allocation: ([AllocationSlice])->Void
     var wide=false
+    var atTop=true
+    @State private var holdingOrder:[String]=[]
     @AppStorage("holdingsCompact") private var compact = true
     @AppStorage("holdingsCompactShowChange") private var showChange = false
     var body: some View {
         let snapshot = HoldingsSnapshot(state: store.state, quotes: HoldingQuoteSelection.quotes(store.state.holdings,store:store),
                                         fx: store.data.fx, currency: store.currency)
-        let ranked = snapshot.rows
+        let ranked = HoldingDisplayOrder.resolve(snapshot.rows,previous:holdingOrder,atTop:atTop)
+        Group {
         HStack {
             Text("明细").font(NativeTypography.heading(23)).frame(height:30,alignment:.leading)
                 .offset(y:1.5)
@@ -288,7 +300,7 @@ struct HoldingsPage: View {
             if compact && !ranked.isEmpty {
                 LazyVStack(spacing:0) {
                     if wide {
-                        HStack(spacing:12) { tableHeader; tableHeader }
+                        HStack(spacing:0) { tableHeader; Divider().frame(height:34); tableHeader }
                     } else { tableHeader }
                     Divider()
                     if wide {
@@ -332,6 +344,13 @@ struct HoldingsPage: View {
                 }
             }
         }.padding(16).frame(maxWidth:.infinity,alignment:.leading).surface()
+        }
+        .onChange(of:snapshot.rows.map(\.id),initial:true) { _,ids in
+            if atTop || holdingOrder.isEmpty { holdingOrder=ids }
+        }
+        .onChange(of:atTop) { _,top in
+            if top || holdingOrder.isEmpty { holdingOrder=snapshot.rows.map(\.id) }
+        }
     }
     private func holdingCard(_ row:HoldingMetrics) -> some View {
         HoldingRow(metrics:row,compact:false,open:{ open(row.position.symbol) })

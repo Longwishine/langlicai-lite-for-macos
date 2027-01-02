@@ -2,6 +2,12 @@ import SwiftUI
 import UpdateSupport
 import AppKit
 
+private let mainScrollSpace="lite-main-scroll"
+private struct HoldingsAtTopPreference:PreferenceKey {
+    static let defaultValue=true
+    static func reduce(value:inout Bool,nextValue:()->Bool) { value = value && nextValue() }
+}
+
 enum LitePage: Int, CaseIterable {
     case overview, holdings, market, heatmap, news, data
     var title: String { ["总览","明细","市场","热力图","市场消息","数据"][rawValue] }
@@ -113,6 +119,7 @@ struct LiteRoot: View {
     @State private var lastNewsRetap:Date = .distantPast
     @State private var newsReset=0
     @State private var showWelcome=false
+    @State private var holdingsAtTop=true
     @Environment(\.colorScheme) private var scheme
     @Environment(\.scenePhase) private var scenePhase
     var body: some View {
@@ -148,7 +155,7 @@ struct LiteRoot: View {
                                                      watchlistWide:LiteContentLayout.isWatchlistSplit(contentWidth,windowWidth:geo.size.width),
                                                      openWatchlist:{ sheet = .watchlistSymbol($0) })
                         case .holdings: HoldingsPage(open:{ sheet = .symbol($0) },share:{ sheet = .holdingsShare($0) },
-                            allocation:{ sheet = .allocation($0) },wide:LiteContentLayout.isCardSplit(contentWidth))
+                            allocation:{ sheet = .allocation($0) },wide:LiteContentLayout.isCardSplit(contentWidth),atTop:holdingsAtTop)
                         case .market: MarketPage(open:{ sheet = .symbol($0) },wide:contentWidth>=LiteContentLayout.desktopWidth)
                         case .heatmap: EmptyView()
                         case .news: EmptyView()
@@ -163,6 +170,18 @@ struct LiteRoot: View {
                     .padding(.top,heatmapFull && page == .heatmap ? 0 : 14)
                     .padding(.bottom,heatmapFull && page == .heatmap ? 0 : 96)
                     .frame(maxWidth:.infinity)
+                    .background {
+                        if page == .holdings {
+                            GeometryReader { proxy in
+                                Color.clear.preference(key:HoldingsAtTopPreference.self,
+                                    value:proxy.frame(in:.named(mainScrollSpace)).minY >= -0.5)
+                            }.allowsHitTesting(false)
+                        }
+                    }
+                }
+                .coordinateSpace(name:mainScrollSpace)
+                .onPreferenceChange(HoldingsAtTopPreference.self) { top in
+                    if holdingsAtTop != top { holdingsAtTop=top }
                 }
                 .id(page == .data ? dataSection : page.title)
                 .allowsHitTesting(!portfolioTrendPresentation.isExpanded)
