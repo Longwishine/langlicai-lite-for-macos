@@ -877,7 +877,7 @@ struct HeatmapPage: View {
                         .accessibilityAction { panel = .list }
                         .accessibilityAction(named:Text("查看成分列表")) { panel = .list }
                         .background {
-                            HeatmapPointerEvents(enabled:panel==nil && !interactionsBlocked,tracking:{ active in
+                            HeatmapPointerEvents(enabled:panel==nil && !explainSmart && !periodMenu && !interactionsBlocked,tracking:{ active in
                                 if active { gestureLayout.begin(layout) }
                                 else { gestureLayout.end() }
                             },click:{ p in
@@ -900,6 +900,7 @@ struct HeatmapPage: View {
                         .allowsHitTesting(false)
                 }
                 .simultaneousGesture(MagnifyGesture().onChanged { value in
+                    guard panel==nil, !explainSmart, !periodMenu, !interactionsBlocked else { return }
                     if !magnifying {
                         magnifying=true; zoomStart=zoom; zoomPanStart=pan
                     }
@@ -912,7 +913,7 @@ struct HeatmapPage: View {
                     magnifying=false; zoomStart=zoom; zoomPanStart=pan; panStart=pan
                 })
                 .simultaneousGesture(DragGesture(minimumDistance:8).onChanged { value in
-                    guard zoom>1, !magnifying else { return }
+                    guard zoom>1, !magnifying, panel==nil, !explainSmart, !periodMenu, !interactionsBlocked else { return }
                     pan=bounded(CGSize(width:panStart.width+value.translation.width,height:panStart.height+value.translation.height),
                                 size:geo.size,scale:zoom)
                 }.onEnded { _ in
@@ -922,7 +923,8 @@ struct HeatmapPage: View {
                     HeatmapScrollEvents(handle:{ delta,point,command in
                         let size=geo.size
                         // Leave wheel and trackpad events to the active panel.
-                        guard panel==nil, !interactionsBlocked, size.width>0, size.height>0 else { return false }
+                        guard panel==nil, !explainSmart, !periodMenu, !interactionsBlocked,
+                              size.width>0, size.height>0 else { return false }
                         if command {
                             let next=min(10,max(1,zoom*exp(delta.height*0.012)))
                             pan=HeatmapPageViewport.zoomPan(pan,from:zoom,to:next,at:point,size:size)
@@ -933,8 +935,9 @@ struct HeatmapPage: View {
                         } else { return false }
                         return true
                     },key:{ code,flags in
-                        guard panel==nil, !interactionsBlocked else { return false }
+                        guard panel==nil, !explainSmart, !interactionsBlocked else { return false }
                         if code==53 && periodMenu { periodMenu=false; return true }
+                        guard !periodMenu else { return false }
                         if code==3 && flags.contains([.command,.shift]) && full { full=false; return true }
                         guard code==53 else { return false }
                         if full { full=false; return true }
@@ -946,9 +949,13 @@ struct HeatmapPage: View {
                 .onChange(of:geo.size) { old,size in
                     let resized=HeatmapPageViewport.resized(pan,from:old,to:size,scale:zoom)
                     if pan != resized { pan=resized }
-                    if panStart != resized { panStart=resized }
-                    if zoomPanStart != resized { zoomPanStart=resized }
-                    if zoomStart != zoom { zoomStart=zoom }
+                    if magnifying {
+                        zoomPanStart=HeatmapPageViewport.resized(zoomPanStart,from:old,to:size,scale:zoomStart)
+                    } else {
+                        if panStart != resized { panStart=resized }
+                        if zoomPanStart != resized { zoomPanStart=resized }
+                        if zoomStart != zoom { zoomStart=zoom }
+                    }
                 }
                 .overlay(alignment:.topTrailing) {
                     if full {

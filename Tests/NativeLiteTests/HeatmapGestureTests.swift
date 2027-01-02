@@ -34,4 +34,12 @@ final class HeatmapGestureTests:XCTestCase {
         gate.end()
         XCTAssertEqual(gate.resolve(4),4)
     }
+    func testDragReturningToStartDoesNotBecomeClick() {
+        let start=CGPoint(x:10,y:10)
+        var path=HeatmapClickPath(start:start)
+        XCTAssertTrue(path.permitsClick(at:start))
+        path.update(CGPoint(x:19,y:10))
+        path.update(start)
+        XCTAssertFalse(path.permitsClick(at:start))
+    }
 }

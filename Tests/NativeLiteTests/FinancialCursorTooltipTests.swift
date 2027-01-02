@@ -2,6 +2,18 @@ import XCTest
 @testable import NativeLite
 
 final class FinancialCursorTooltipTests:XCTestCase {
+    func testIntradayTooltipUsesRangePrecisionAndAxisRemainsInteractive() throws {
+        let date=try XCTUnwrap(Calendar.current.date(from:DateComponents(year:2026,month:12,day:7,hour:10,minute:5,second:15)))
+        let bar=TrendBar(date:date,open:100,high:100,low:100,close:100)
+        for (range,stamp):(FinancialRange,String) in [(.minutes5,"10:05:15"),(.hour,"10:05"),(.day,"10:05"),(.fiveDays,"12/07 10:05")] {
+            let plot=FinancialPlot(bars:[bar],range:range,markets:[.usd])
+            XCTAssertEqual(FinancialTooltipContent(bar:bar,plot:plot,range:range).date,stamp)
+        }
+        let rect=CGRect(x:5,y:10,width:100,height:80), axis=CGPoint(x:115,y:95)
+        XCTAssertTrue(FinancialHoverGeometry.accepts(axis,plotRect:rect,range:.day))
+        XCTAssertFalse(FinancialHoverGeometry.accepts(axis,plotRect:rect,range:.daily))
+        XCTAssertFalse(FinancialHoverGeometry.accepts(CGPoint(x:CGFloat.nan,y:0),plotRect:rect,range:.day))
+    }
     func testCachedLabelsKeepExchangeTimeZonesSeparate() {
         let date=Date(timeIntervalSince1970:1_780_321_800)
         let us=ExchangeCalendar.calendar(.usd).timeZone, hk=ExchangeCalendar.calendar(.hkd).timeZone

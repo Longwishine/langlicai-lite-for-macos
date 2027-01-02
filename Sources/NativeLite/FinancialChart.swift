@@ -109,6 +109,14 @@ private struct FinancialLayout {
     func fraction(_ x:CGFloat) -> Double { Double((x-rect.minX)/max(1,rect.width)) }
 }
 
+enum FinancialHoverGeometry {
+    static func accepts(_ point:CGPoint,plotRect:CGRect,range:FinancialRange) -> Bool {
+        // A line chart's axes and padding belong to the same interactive view.
+        // The nearest-point lookup clamps to the first or last observation.
+        range.candle ? plotRect.contains(point) : point.x.isFinite && point.y.isFinite
+    }
+}
+
 /// Keeps a pinned cursor and an active horizontal drag mutually exclusive.
 struct FinancialCursorState: Equatable {
     private(set) var pinnedDate:Date?
@@ -177,7 +185,8 @@ struct FinancialChart:View {
         return baseline
     }
     private func select(_ point:CGPoint,layout:FinancialLayout,plot:FinancialPlot) {
-        guard layout.rect.contains(point), let i=plot.nearest(layout.fraction(point.x)) else { return }
+        guard FinancialHoverGeometry.accepts(point,plotRect:layout.rect,range:plot.range),
+              let i=plot.nearest(layout.fraction(point.x)) else { return }
         if selected?.date != plot.bars[i].date { selected=plot.bars[i] }
     }
     var body:some View {
@@ -206,7 +215,8 @@ struct FinancialChart:View {
                 }
             }
             .simultaneousGesture(SpatialTapGesture().onEnded { tap in
-                guard layout.rect.contains(tap.location),let i=plot.nearest(layout.fraction(tap.location.x)) else { return }
+                guard FinancialHoverGeometry.accepts(tap.location,plotRect:layout.rect,range:range),
+                      let i=plot.nearest(layout.fraction(tap.location.x)) else { return }
                 let bar=plot.bars[i]
                 selected=cursor.tap(bar.date)==nil ? nil : bar
             })
@@ -441,7 +451,8 @@ struct FinancialTooltipContent {
     init(bar:TrendBar,plot:FinancialPlot,range:FinancialRange,currency:Currency?=nil) {
         let pattern=range == .monthly ? "yyyy-MM" :
             range == .weekly || range == .daily ? "yyyy-MM-dd" :
-            range.candle ? "yyyy-MM-dd HH:mm" : "MM/dd HH:mm"
+            range.candle ? "yyyy-MM-dd HH:mm" : range == .minutes5 ? "HH:mm:ss" :
+            range == .hour || range == .day ? "HH:mm" : "MM/dd HH:mm"
         let stamp=plot.label(bar.date,pattern:pattern)
         date=range == .weekly ? "周起 "+stamp : stamp
         title=range.candle ? "收盘估值" : "组合估值"

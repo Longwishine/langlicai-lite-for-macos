@@ -15,6 +15,17 @@ enum HeatmapPointerDistance {
     }
 }
 
+struct HeatmapClickPath {
+    let start:CGPoint
+    private(set) var exceededSlop=false
+    mutating func update(_ point:CGPoint) {
+        if !HeatmapPointerDistance.withinClickSlop(point,start) { exceededSlop=true }
+    }
+    func permitsClick(at point:CGPoint) -> Bool {
+        !exceededSlop && HeatmapPointerDistance.withinClickSlop(point,start)
+    }
+}
+
 enum HeatmapHierarchy {
     static func path(to code:String) -> [String] {
         guard code.count>=2 else { return [] }
@@ -85,8 +96,14 @@ struct HeatmapPointerEvents:NSViewRepresentable {
         EventView(enabled:enabled,tracking:tracking,click:click,preview:preview,menu:menu)
     }
     func updateNSView(_ view:EventView,context:Context) {
+        let wasEnabled=view.enabled
         view.enabled=enabled; view.tracking=tracking; view.click=click; view.preview=preview; view.menuAt=menu
-        if !enabled { view.cancel() }
+        if wasEnabled && !enabled {
+            DispatchQueue.main.async { [weak view] in
+                guard let view, !view.enabled else { return }
+                view.cancel()
+            }
+        }
     }
     static func dismantleNSView(_ view:EventView,coordinator:()) { view.stop() }
 
@@ -101,6 +118,7 @@ struct HeatmapPointerEvents:NSViewRepresentable {
         private var pending:DispatchWorkItem?
         private var down:CGPoint?
         private var held=false
+        private var clickPath:HeatmapClickPath?
         init(enabled:Bool,tracking:@escaping (Bool)->Void,click:@escaping (CGPoint)->Void,preview:@escaping (CGPoint?)->Void,
              menu:@escaping (CGPoint)->NSMenu?) {
             self.enabled=enabled; self.tracking=tracking; self.click=click; self.preview=preview; self.menuAt=menu
@@ -141,6 +159,7 @@ struct HeatmapPointerEvents:NSViewRepresentable {
                 cancel()
                 if inside {
                     down=point
+                    clickPath=HeatmapClickPath(start:point)
                     tracking(true)
                     let task=DispatchWorkItem { [weak self] in
                         guard let self, self.enabled, let down=self.down else { return }
@@ -151,9 +170,11 @@ struct HeatmapPointerEvents:NSViewRepresentable {
                 }
             case .leftMouseDragged:
                 if held { preview(inside ? point : nil) }
-                else if let down, !HeatmapPointerDistance.withinClickSlop(point,down) { pending?.cancel(); pending=nil }
+                else if let down, !HeatmapPointerDistance.withinClickSlop(point,down) {
+                    clickPath?.update(point); pending?.cancel(); pending=nil
+                }
             case .leftMouseUp:
-                if let down, !held, inside, HeatmapPointerDistance.withinClickSlop(point,down) {
+                if let down, !held, inside, clickPath?.permitsClick(at:point)==true {
                     cancel(); click(down)
                 } else { cancel() }
             case .rightMouseDown:
@@ -168,7 +189,7 @@ struct HeatmapPointerEvents:NSViewRepresentable {
         }
         func cancel() {
             let wasTracking=down != nil
-            pending?.cancel(); pending=nil; down=nil
+            pending?.cancel(); pending=nil; down=nil; clickPath=nil
             if held { held=false; preview(nil) }
             if wasTracking { tracking(false) }
         }
