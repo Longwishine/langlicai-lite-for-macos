@@ -12,7 +12,7 @@
 
 <p align="center">
   <a href="https://github.com/Longwishine/langlicai-lite-for-macos/actions/workflows/macos.yml"><img src="https://github.com/Longwishine/langlicai-lite-for-macos/actions/workflows/macos.yml/badge.svg" alt="macOS checks" /></a>
-  <a href="https://github.com/Longwishine/langlicai-lite-for-macos/releases/latest"><img src="https://img.shields.io/github/v/release/Longwishine/langlicai-lite-for-macos?include_prereleases&label=Release&color=3478F6" alt="Latest Release" /></a>
+  <a href="https://github.com/Longwishine/langlicai-lite-for-macos/releases/tag/v2.0.0-alpha.8"><img src="https://img.shields.io/github/v/release/Longwishine/langlicai-lite-for-macos?include_prereleases&label=Release&color=3478F6" alt="Latest Release" /></a>
   <img src="https://img.shields.io/badge/Platform-macOS%2014.0%2B-blue" alt="macOS 14+" />
   <img src="https://img.shields.io/badge/Architecture-Apple%20Silicon%20(arm64)-success" alt="Apple Silicon arm64" />
   <img src="https://img.shields.io/badge/Runtime-Android%2014%20%2B%20scrcpy%205.2-34C759" alt="Android 14 + scrcpy 5.2" />
@@ -20,6 +20,15 @@
 </p>
 
 ---
+
+## 下载与版本
+
+| 版本 | 当前发布 | 适用环境 |
+| --- | --- | --- |
+| 纯原生 macOS | [下载 0.10.196 DMG](https://github.com/Longwishine/langlicai-lite-for-macos/releases/download/native-v0.10.196/LangLiCai-Lite-Native-0.10.196-macOS.dmg) · [发布详情](https://github.com/Longwishine/langlicai-lite-for-macos/releases/tag/native-v0.10.196) | macOS 14+，Apple Silicon / Intel，无需 Android 沙盒 |
+| Android 沙盒容器 | [2.0.0-alpha.8 发布](https://github.com/Longwishine/langlicai-lite-for-macos/releases/tag/v2.0.0-alpha.8) | Apple Silicon，需配置 Android Runtime |
+
+两个版本独立安装、独立保存账本。原生版的 ZIP 与校验文件也在对应发布页，供应用内更新使用。
 
 ## 📸 实机演示
 
@@ -66,7 +75,7 @@
 
 | 安装包 | 适用架构 | 运行环境 | 下载通道 |
 | --- | --- | --- | --- |
-| **`浪理财Lite-*-macOS.dmg`**<br />`LangLiCai-Lite-*-macOS.dmg` | Apple Silicon（M1 ~ M4） | macOS 14.0 (Sonoma) 及以上 | [**GitHub Releases 立即下载**](https://github.com/Longwishine/langlicai-lite-for-macos/releases/latest) |
+| **`浪理财Lite-*-macOS.dmg`**<br />`LangLiCai-Lite-*-macOS.dmg` | Apple Silicon（ARM64） | macOS 14.0 (Sonoma) 及以上 | [**GitHub Releases 立即下载**](https://github.com/Longwishine/langlicai-lite-for-macos/releases/tag/v2.0.0-alpha.8) |
 
 > **安装提示**：双击打开 DMG 磁盘镜像，将 `浪理财Lite.app` 拖入 `/Applications`（应用程序目录）即可使用。首次启动时，若宿主尚未安装 Android SDK / `scrcpy`，应用内置环境自检面板会引导一键执行 `setup-runtime.sh` 完成依赖安装、AVD 创建与最新 APK 缓存。
 
