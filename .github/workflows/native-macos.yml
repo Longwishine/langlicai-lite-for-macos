@@ -59,7 +59,15 @@ jobs:
           dmg="release/LangLiCai-Lite-Native-$version-macOS.dmg"
           test -f "$archive"
           test -f "$dmg"
-          existing=$(gh api "repos/$GH_REPO/git/ref/tags/$tag" --jq '.object.sha' 2>/dev/null || true)
+          error_file="$RUNNER_TEMP/native-tag-check-error"
+          if existing=$(gh api "repos/$GH_REPO/git/ref/tags/$tag" --jq '.object.sha' 2>"$error_file"); then
+            :
+          elif grep -q 'HTTP 404' "$error_file"; then
+            existing=""
+          else
+            cat "$error_file" >&2
+            exit 1
+          fi
           if [[ -n "$existing" && "$existing" != "$TARGET_SHA" ]]; then
             echo "Tag already points to another commit" >&2
             exit 1
