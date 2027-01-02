@@ -26,6 +26,12 @@ final class NightEvidenceTests:XCTestCase {
         let empty:[String:Any]=["sessionQuote":["night":["type":"3","tradeSection":"NIGHT","price":"--","timestamp":0]],
                                 "detailInfos":[]]
         XCTAssertTrue(NightEvidencePolicy.baiduNoTrade(data:empty))
+        let strings:[String:Any]=["sessionQuote":["night":["type":3,"tradeSection":"NIGHT","price":"--","timestamp":"0"]],
+                                  "detailInfos":[]]
+        XCTAssertTrue(NightEvidencePolicy.baiduNoTrade(data:strings))
+        let boolean:[String:Any]=["sessionQuote":["night":["type":"3","tradeSection":"NIGHT","price":"--","timestamp":false]],
+                                  "detailInfos":[]]
+        XCTAssertFalse(NightEvidencePolicy.baiduNoTrade(data:boolean))
         XCTAssertFalse(NightEvidencePolicy.baiduNoTrade(data:["detailInfos":[]]))
         var incomplete=empty; incomplete["detailInfos"]=[["price":"10"]]
         XCTAssertFalse(NightEvidencePolicy.baiduNoTrade(data:incomplete))

@@ -1,4 +1,5 @@
 import Foundation
+import CoreFoundation
 
 enum NightEvidenceSource:String,Codable,Hashable {
     case baidu, eastmoney, boats, tencent
@@ -46,10 +47,16 @@ actor NightEvidenceCollector {
 
 enum NightEvidencePolicy {
     static func baiduNoTrade(data:[String:Any]) -> Bool {
+        func scalar(_ value:Any?) -> String? {
+            if let text=value as? String { return text }
+            if let number=value as? NSNumber,
+               CFGetTypeID(number) != CFBooleanGetTypeID() { return number.stringValue }
+            return nil
+        }
         guard let sessions=data["sessionQuote"] as? [String:Any], let night=sessions["night"] as? [String:Any],
-              night["type"] as? String=="3",
+              scalar(night["type"])=="3",
               night["tradeSection"] as? String=="NIGHT",
-              night["price"] as? String=="--", (night["timestamp"] as? NSNumber)?.int64Value==0,
+              night["price"] as? String=="--", scalar(night["timestamp"])=="0",
               let details=data["detailInfos"] as? [Any], details.isEmpty else { return false }
         return true
     }
