@@ -37,17 +37,20 @@ struct NewsPreferences: Codable {
         if blockedMedia.contains("腾讯自选股") && source.hasPrefix("自选股") { return false }
         return !blockedWords.contains { text.contains(Self.key($0)) }
     }
+    private static let holdingAliases:[String:[String]] = {
+        guard let url=NativeResources.bundle.url(forResource:"holding_news_aliases",withExtension:"json"),
+              let data=try? Data(contentsOf:url),
+              let aliases=try? JSONDecoder().decode([String:[String]].self,from:data) else { return [:] }
+        return aliases
+    }()
     static func words(_ position:Position) -> [String] {
-        ([position.symbol,position.name] + (SecuritySearch.aliases[position.symbol] ?? [])).filter {!$0.isEmpty}.uniqued()
+        let symbol=position.symbol.uppercased()
+        return ([position.symbol] + (holdingAliases[symbol] ?? []) +
+                [SecuritySearch.displayName(symbol) ?? "",position.name])
+            .filter {!$0.isEmpty}.uniqued()
     }
     static func matches(_ text:String, word:String) -> Bool {
-        let w=word.trimmingCharacters(in:.whitespacesAndNewlines)
-        guard !w.isEmpty else { return false }
-        if w.unicodeScalars.allSatisfy({$0.isASCII && CharacterSet.alphanumerics.contains($0)}) && w.count<=5 {
-            let pattern="(?i)(?<![A-Z0-9])"+NSRegularExpression.escapedPattern(for:w)+"(?![A-Z0-9])"
-            return text.range(of:pattern,options:.regularExpression) != nil
-        }
-        return text.localizedCaseInsensitiveContains(w)
+        NewsMatcher(words:[word]).matches(text)
     }
     func follows(_ item:NewsItem, positions:[Position]) -> Bool {
         if let s=item.symbol, positions.contains(where:{$0.symbol==s}), !suppressed.contains(Self.key(s)) { return true }
@@ -55,24 +58,41 @@ struct NewsPreferences: Codable {
         return words.contains { Self.matches(item.title,word:$0) }
     }
     func matcher(positions:[Position]) -> NewsMatcher {
-        let words=(Array(custom)+positions.flatMap(Self.words)).filter {!suppressed.contains(Self.key($0))}
-        return NewsMatcher(words:words)
+        let automatic=positions.flatMap(Self.words).filter {!suppressed.contains(Self.key($0))}
+        return NewsMatcher(words:Array(custom)+automatic)
     }
 }
+/// Shared Android normalization and ticker boundaries keep ordinary words such
+/// as "on" and "app" from being interpreted as held securities.
 struct NewsMatcher {
-    private var plain:[String]=[]
-    private var patterns:[NSRegularExpression]=[]
+    private final class Node {
+        var children:[Character:Node]=[:]
+        var word:String?
+    }
+    private let root=Node()
     init(words:[String]) {
-        for word in words.uniqued() where !word.isEmpty {
-            if word.unicodeScalars.allSatisfy({$0.isASCII && CharacterSet.alphanumerics.contains($0)}) && word.count<=5 {
-                let pattern="(?i)(?<![A-Z0-9])"+NSRegularExpression.escapedPattern(for:word)+"(?![A-Z0-9])"
-                if let regex=try? NSRegularExpression(pattern:pattern) { patterns.append(regex) }
-            } else { plain.append(word) }
+        for raw in words {
+            let word=NewsTickerDirectory.normalize(raw).uppercased()
+            guard word.count>=2 || (word.count==1 && word.first?.asciiValue.map { (65...90).contains($0) } == true) else { continue }
+            var node=root
+            for c in word {
+                if node.children[c]==nil { node.children[c]=Node() }
+                node=node.children[c]!
+            }
+            node.word=word
         }
     }
     func matches(_ text:String) -> Bool {
-        if plain.contains(where:{text.localizedCaseInsensitiveContains($0)}) { return true }
-        let range=NSRange(text.startIndex..<text.endIndex,in:text)
-        return patterns.contains {$0.firstMatch(in:text,range:range) != nil}
+        let original=Array(NewsTickerDirectory.normalize(text))
+        let upper=Array(String(original).uppercased())
+        guard original.count==upper.count else { return false }
+        for i in upper.indices {
+            var node=root, j=i
+            while j<upper.count, let next=node.children[upper[j]] {
+                node=next; j+=1
+                if let word=node.word, NewsTickerDirectory.accept(original,upper,i,j,word) { return true }
+            }
+        }
+        return false
     }
 }

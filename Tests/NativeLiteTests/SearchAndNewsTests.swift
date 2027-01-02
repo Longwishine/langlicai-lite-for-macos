@@ -39,7 +39,7 @@ final class SearchAndNewsTests: XCTestCase {
     }
     func testNewsRules() {
         let position=Position(symbol:"HK00700",name:"腾讯控股",currency:.hkd,shares:1,cost:100)
-        let item=NewsItem(id:"test",title:"腾讯发布业绩",source:"华尔街见闻",url:URL(string:"https://example.com")!,date:Date(),symbol:nil)
+        let item=NewsItem(id:"test",title:"腾讯控股发布业绩",source:"华尔街见闻",url:URL(string:"https://example.com")!,date:Date(),symbol:nil)
         var rules=NewsPreferences()
         XCTAssertTrue(rules.follows(item,positions:[position]))
         rules.blockedWords.insert("业绩")

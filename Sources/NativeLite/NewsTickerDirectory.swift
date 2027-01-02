@@ -46,14 +46,21 @@ enum NewsTickerDirectory {
         }
     }
     private static let common=Set("ON NOW WELL SO LOW FAST IT ALL A I AI BE AT CAN ARE FOR OR IN IS BY TO AN GO OPEN CAT APP COST SHOP ARM DE MA GE T O V C F".split(separator:" ").map(String.init))
-    private static func normalize(_ raw:String) -> String {
+    private static let whitespace=try! NSRegularExpression(pattern:#"[\s\u00a0]+"#)
+    private static let dashes=try! NSRegularExpression(pattern:"[–‑—]")
+    private static let hongKong=try! NSRegularExpression(pattern:#"(?<![a-z0-9])(?:HK(?:EX)?[.: ]*([0-9]{1,5})|([0-9]{1,5})[.]HK)(?![a-z0-9])"#,options:.caseInsensitive)
+    private static let mainland=try! NSRegularExpression(pattern:#"(?<![a-z0-9])(?:SH|SZ|BJ)[.: ]?([0-9]{6})(?![a-z0-9])"#,options:.caseInsensitive)
+    private static let shareClass=try! NSRegularExpression(pattern:#"(?<![a-z0-9])(BRK|BF)[ /-]([AB])(?![a-z0-9])"#,options:.caseInsensitive)
+    static func normalize(_ raw:String) -> String {
         var text=raw.precomposedStringWithCompatibilityMapping
-            .replacingOccurrences(of:"[–‑—]",with:"-",options:.regularExpression)
-            .replacingOccurrences(of:"’",with:"'").replacingOccurrences(of:"\u{200B}",with:"")
-            .replacingOccurrences(of:"[\\s\\u00a0]+",with:" ",options:.regularExpression)
-            .trimmingCharacters(in:.whitespacesAndNewlines)
-        func replace(_ pattern:String,_ transform:([String])->String) {
-            guard let re=try? NSRegularExpression(pattern:pattern,options:.caseInsensitive) else { return }
+        func replaceFixed(_ regex:NSRegularExpression,_ replacement:String) {
+            text=regex.stringByReplacingMatches(in:text,range:NSRange(location:0,length:(text as NSString).length),withTemplate:replacement)
+        }
+        replaceFixed(dashes,"-")
+        text=text.replacingOccurrences(of:"’",with:"'").replacingOccurrences(of:"\u{200B}",with:"")
+        replaceFixed(whitespace," ")
+        text=text.trimmingCharacters(in:.whitespacesAndNewlines)
+        func replace(_ re:NSRegularExpression,_ transform:([String])->String) {
             let ns=text as NSString
             for match in re.matches(in:text,range:NSRange(location:0,length:ns.length)).reversed() {
                 let fields=(0..<match.numberOfRanges).map { i -> String in
@@ -62,19 +69,19 @@ enum NewsTickerDirectory {
                 text=(text as NSString).replacingCharacters(in:match.range,with:transform(fields))
             }
         }
-        replace(#"(?<![a-z0-9])(?:HK(?:EX)?[.: ]*([0-9]{1,5})|([0-9]{1,5})[.]HK)(?![a-z0-9])"#) {
+        replace(hongKong) {
             let digits=$0[1].isEmpty ? $0[2] : $0[1]
             return "HK"+String(repeating:"0",count:5-digits.count)+digits
         }
-        replace(#"(?<![a-z0-9])(?:SH|SZ|BJ)[.: ]?([0-9]{6})(?![a-z0-9])"#) {$0[1]}
-        replace(#"(?<![a-z0-9])(BRK|BF)[ /-]([AB])(?![a-z0-9])"#) {$0[1]+"."+$0[2]}
+        replace(mainland) {$0[1]}
+        replace(shareClass) {$0[1]+"."+$0[2]}
         return text
     }
     private static func ascii(_ c:Character) -> Bool {
         guard let n=c.asciiValue else { return false }
         return (65...90).contains(n) || (48...57).contains(n)
     }
-    private static func accept(_ original:[Character],_ upper:[Character],_ start:Int,_ end:Int,_ word:String) -> Bool {
+    static func accept(_ original:[Character],_ upper:[Character],_ start:Int,_ end:Int,_ word:String) -> Bool {
         if start>0 && ascii(upper[start]) && ascii(upper[start-1]) { return false }
         if end<upper.count && ascii(upper[end-1]) && ascii(upper[end]) { return false }
         if word.count==1 || common.contains(word) {

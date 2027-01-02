@@ -1,0 +1,122 @@
+[
+  {
+    "word": "ON",
+    "text": "on the market",
+    "matches": false
+  },
+  {
+    "word": "ON",
+    "text": "ON 发布财报",
+    "matches": false
+  },
+  {
+    "word": "ON",
+    "text": "$ON rises",
+    "matches": true
+  },
+  {
+    "word": "ON",
+    "text": "NYSE:ON",
+    "matches": true
+  },
+  {
+    "word": "APP",
+    "text": "the APP update",
+    "matches": false
+  },
+  {
+    "word": "APP",
+    "text": "APP股上涨",
+    "matches": true
+  },
+  {
+    "word": "AI",
+    "text": "AI technology",
+    "matches": false
+  },
+  {
+    "word": "AI",
+    "text": "$AI rises",
+    "matches": true
+  },
+  {
+    "word": "ARM",
+    "text": "Arm announces chips",
+    "matches": true
+  },
+  {
+    "word": "V",
+    "text": "Vanguard funds",
+    "matches": false
+  },
+  {
+    "word": "V",
+    "text": "V.US rises",
+    "matches": true
+  },
+  {
+    "word": "SHOP",
+    "text": "SHOP rises",
+    "matches": true
+  },
+  {
+    "word": "SHOP",
+    "text": "shop online",
+    "matches": false
+  },
+  {
+    "word": "AAPL",
+    "text": "AAPL.OQ earnings",
+    "matches": true
+  },
+  {
+    "word": "AAPL",
+    "text": "XAAPLZ",
+    "matches": false
+  },
+  {
+    "word": "Apple",
+    "text": "Apple earnings",
+    "matches": true
+  },
+  {
+    "word": "苹果",
+    "text": "苹果发布财报",
+    "matches": true
+  },
+  {
+    "word": "腾讯控股",
+    "text": "腾讯控股公布业绩",
+    "matches": true
+  },
+  {
+    "word": "HK00700",
+    "text": "HK 700 公布业绩",
+    "matches": true
+  },
+  {
+    "word": "600519",
+    "text": "SH600519 公布业绩",
+    "matches": true
+  },
+  {
+    "word": "BRK.B",
+    "text": "BRK/B earnings",
+    "matches": true
+  },
+  {
+    "word": "Microsoft Azure",
+    "text": "Microsoft  Azure cloud",
+    "matches": true
+  },
+  {
+    "word": "COST",
+    "text": "COST earnings",
+    "matches": true
+  },
+  {
+    "word": "COST",
+    "text": "the cost of goods",
+    "matches": false
+  }
+]

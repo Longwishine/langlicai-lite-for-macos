@@ -21,6 +21,8 @@ struct WelcomePanel:View {
         let chart:Bool
     }
     private let releases:[(String,[Highlight])]=[
+        ("0.10.188",[
+            .init(title:"新闻自动关注",detail:"同步安卓持仓新闻别名和英文代码匹配规则。",chart:false)]),
         ("0.10.187",[
             .init(title:"热力图双指缩放",detail:"使用 macOS 原生缩放事件，连续缩放围绕当前指针位置。",chart:false)]),
         ("0.10.186",[

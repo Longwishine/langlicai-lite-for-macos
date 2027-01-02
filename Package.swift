@@ -18,6 +18,7 @@ let package = Package(
             .copy("Resources/token_pool_us.json"),
             .copy("Resources/security_aliases.json"),
             .copy("Resources/news_security_aliases.json"),
+            .copy("Resources/holding_news_aliases.json"),
             .copy("Resources/Fonts"),
             .copy("Resources/Artwork"),
             .copy("Resources/token_pool_cn.json"),
