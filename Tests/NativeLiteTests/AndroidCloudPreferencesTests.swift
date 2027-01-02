@@ -2,6 +2,44 @@ import XCTest
 @testable import NativeLite
 
 final class AndroidCloudPreferencesTests:XCTestCase {
+    func testLegacyDefaultsAndFirstNormalizedDuplicatePreserveOrder() throws {
+        let bytes=Data(#"""
+        {"version":1,"watchlist":[
+          {"symbol":"700","name":" 腾讯 ","addedPrice":123.45},
+          {"symbol":"HK00700","name":"重复","addedPrice":"999"},
+          {"symbol":" aapl "},
+          {"symbol":"MSFT","currency":"","addedAt":null,"addedPrice":"  "}
+        ],"newsKeywordsCustom":[" 芯片 ","","芯片"]}
+        """#.utf8)
+        let prefs=try AndroidCloudPreferences.decode(bytes)
+        XCTAssertEqual(prefs.updatedAt,0)
+        XCTAssertEqual(prefs.watchlist.map(\.symbol),["HK00700","AAPL","MSFT"])
+        XCTAssertEqual(prefs.watchlist.map(\.currency),["HKD","USD","USD"])
+        XCTAssertEqual(prefs.watchlist.map(\.name),["腾讯","AAPL","MSFT"])
+        XCTAssertEqual(prefs.watchlist.map(\.addedAt),[0,0,0])
+        XCTAssertEqual(prefs.watchlist[0].addedPrice,"123.45")
+        XCTAssertNil(prefs.watchlist[2].addedPrice)
+        XCTAssertEqual(prefs.newsKeywordsCustom,["芯片"])
+        XCTAssertEqual(prefs.newsKeywordsHidden,[])
+        XCTAssertEqual(prefs.newsBlockedWords,[])
+        XCTAssertEqual(prefs.newsBlockedMedia,[])
+        let restored=try prefs.applying(to:SavedPortfolio())
+        XCTAssertEqual(restored.watchlist,["HK00700","AAPL","MSFT"])
+    }
+    func testMissingListAndInvalidRowsNeverClearExistingWatchlist() throws {
+        for json in [
+            #"{"version":1}"#,
+            #"{"version":1,"watchlist":null}"#,
+            #"{"version":1,"watchlist":[{"symbol":"AAPL"},{"symbol":"AAPL","addedPrice":"bad"}]}"#,
+            #"{"version":1,"watchlist":[{"symbol":"BAD!"}]}"#,
+            #"{"version":1,"watchlist":[{"symbol":"AAPL","addedPrice":-1}]}"#,
+            #"{"version":1,"watchlist":[{"symbol":"AAPL","currency":"HKD"}]}"#
+        ] {
+            XCTAssertThrowsError(try AndroidCloudPreferences.decode(Data(json.utf8)),json)
+        }
+        let empty=try AndroidCloudPreferences.decode(Data(#"{"version":1,"watchlist":[]}"#.utf8))
+        XCTAssertTrue(empty.watchlist.isEmpty)
+    }
     @MainActor func testFilePreferencesRestorePreservesLedgerAndPersists() async throws {
         let directory=FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString,isDirectory:true)
         let defaults=UserDefaults.standard, oldNews=defaults.object(forKey:"newsPreferences")

@@ -93,3 +93,8 @@ Android 同提交的海岸线资源，新闻二维码已验证可解码。分享
 [上交所 2027 休市安排](https://www.sse.com.cn/disclosure/dealinstruc/closed/c/c_20261224_10842072.shtml)、
 [港交所 CT/077/26](https://www.hkex.com.hk/-/media/HKEX-Market/Services/Circulars-and-Notices/Participant-and-Members-Circulars/SEHK/2026/cc_SEHK_CT_077_2026.pdf)、
 [纽交所交易日历](https://www.nyse.com/trade/hours-calendars)。
+
+## 0.10.171 自选备份兼容
+
+Android v1 设置备份缺少可选字段时使用默认值，重复标的保留首项和原顺序。
+缺失自选列表或无效标的、价格仍拒绝恢复。缺失加入时间不显示自选天数。

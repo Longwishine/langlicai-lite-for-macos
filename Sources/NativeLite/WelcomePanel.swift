@@ -21,6 +21,9 @@ struct WelcomePanel:View {
         let chart:Bool
     }
     private let releases:[(String,[Highlight])]=[
+        ("0.10.171",[
+            .init(title:"旧版自选备份",detail:"兼容缺省字段和重复标的，保留首条自选及原顺序。",chart:false),
+            .init(title:"自选天数",detail:"缺少加入时间时不显示错误的持有天数。",chart:false)]),
         ("0.10.170",[
             .init(title:"2027 交易日历",detail:"确认 A 股、港股和美股休市与半日市边界，校验跨年基准日。",chart:false),
             .init(title:"热力图显示设置",detail:"调整分组、面积和个股开关弹层，取消时保留原设置。",chart:false),

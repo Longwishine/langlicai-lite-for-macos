@@ -1,6 +1,12 @@
 import SwiftUI
 import AppKit
 
+enum WatchlistElapsed {
+    static func label(start:Date?,now:Date) -> String {
+        guard let start, start.timeIntervalSince1970>0, start<=now else { return "" }
+        return "（\(Int(now.timeIntervalSince(start)/86_400))d）"
+    }
+}
 enum WatchlistOrdering {
     // Preserve the positions of symbols hidden by the active filter.
     static func apply(_ all:[String], visible:[String]) -> [String] {
@@ -460,9 +466,7 @@ struct WatchlistCard: View {
                 }
             }
         } else { start=store.data.watchRecords?[s]?.addedAt }
-        guard let start, start <= Date() else { return "" }
-        let days=Int(Date().timeIntervalSince(start)/86400)
-        return "（\(days)d）"
+        return WatchlistElapsed.label(start:start,now:Date())
     }
     private func marketTime(_ date:Date, symbol:String) -> String {
         let f=DateFormatter()
