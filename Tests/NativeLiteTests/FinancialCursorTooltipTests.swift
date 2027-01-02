@@ -2,6 +2,11 @@ import XCTest
 @testable import NativeLite
 
 final class FinancialCursorTooltipTests:XCTestCase {
+    func testCaptionUsesBundledAndroidRegularFont() {
+        let font=NativeTypography.androidRegular(FinancialCaptionMetrics.font)
+        XCTAssertTrue(font.fontName.lowercased().contains("roboto"),font.fontName)
+        XCTAssertEqual(font.pointSize,FinancialCaptionMetrics.font,accuracy:0.001)
+    }
     func testIntradayTooltipUsesRangePrecisionAndAxisRemainsInteractive() throws {
         let date=try XCTUnwrap(Calendar.current.date(from:DateComponents(year:2026,month:12,day:7,hour:10,minute:5,second:15)))
         let bar=TrendBar(date:date,open:100,high:100,low:100,close:100)

@@ -21,6 +21,8 @@ struct WelcomePanel:View {
         let chart:Bool
     }
     private let releases:[(String,[Highlight])]=[
+        ("0.10.178",[
+            .init(title:"图表提示字体",detail:"组合图提示使用内置 Roboto 字体，进一步对齐沙盒文字宽度。",chart:true)]),
         ("0.10.177",[
             .init(title:"组合图提示",detail:"缩小悬浮提示，币种在收盘估值处标注一次，开高低共用该币种。",chart:true)]),
         ("0.10.176",[

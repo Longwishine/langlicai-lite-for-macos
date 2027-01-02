@@ -473,7 +473,6 @@ struct FinancialTooltipContent {
         date=stamp
         title=range.candle ? "收盘估值" : "组合估值"
         value=(currency?.mark ?? "")+FinancialPlot.number(bar.close)
-        let prefix=currency?.mark ?? ""
         // The close identifies the display currency once for the entire caption.
         details=range.candle ? [("开",FinancialPlot.number(bar.open)),("高",FinancialPlot.number(bar.high)),
                                 ("低",FinancialPlot.number(bar.low))] : []
@@ -496,11 +495,15 @@ enum FinancialCaptionMetrics {
     static let lineHeight:CGFloat=17*scale
     static let horizontalPadding:CGFloat=9*scale
     static let verticalPadding:CGFloat=4.5*scale
+    static var textFont:Font {
+        let font=NativeTypography.androidRegular(self.font)
+        return .custom(font.fontName,fixedSize:self.font)
+    }
 }
 struct FinancialCaptionPlacement {
     let rect:CGRect
     init(area:CGRect,cursor:CGPoint,lines:[String]) {
-        let font=NSFont.systemFont(ofSize:FinancialCaptionMetrics.font)
+        let font=NativeTypography.androidRegular(FinancialCaptionMetrics.font)
         let measured=lines.map {($0 as NSString).size(withAttributes:[.font:font]).width}.max() ?? 0
         let width=min(max(1,area.width),measured+FinancialCaptionMetrics.horizontalPadding*2)
         let height=min(max(1,area.height),CGFloat(lines.count)*FinancialCaptionMetrics.lineHeight+FinancialCaptionMetrics.verticalPadding*2)
@@ -516,7 +519,7 @@ private struct FinancialCaptionView:View {
     var body:some View {
         VStack(alignment:.leading,spacing:0) {
             ForEach(Array(lines.enumerated()),id:\.offset) { _,line in
-                Text(line).font(.system(size:FinancialCaptionMetrics.font)).lineLimit(1).minimumScaleFactor(0.55)
+                Text(line).font(FinancialCaptionMetrics.textFont).lineLimit(1).minimumScaleFactor(0.55)
                     .frame(maxWidth:.infinity,minHeight:FinancialCaptionMetrics.lineHeight,alignment:.leading)
             }
         }
