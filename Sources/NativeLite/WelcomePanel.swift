@@ -21,6 +21,8 @@ struct WelcomePanel:View {
         let chart:Bool
     }
     private let releases:[(String,[Highlight])]=[
+        ("0.10.184",[
+            .init(title:"组合图表标题",detail:"对齐安卓标题栏，回填来源保留在图表底部。",chart:true)]),
         ("0.10.183",[
             .init(title:"分享卡片样式",detail:"对齐自选分享标题、筛选标签及各分享卡的渐变描边。",chart:false)]),
         ("0.10.182",[

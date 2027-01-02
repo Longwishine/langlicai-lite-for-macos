@@ -521,17 +521,9 @@ struct PortfolioTrend: View {
         let consistent=segment.count==visible.count
         let delta=change(visible,segment:segment)
         let partial=partialCoverage(visible,expected:expected)
-        let backfilled=visible.contains { $0.valuationInputs?.contains(where:{$0.backfilled}) == true }
         VStack(alignment:.leading,spacing:0) {
             HStack(spacing:5.6) {
                 Text("持仓组合表现").font(NativeTypography.heading(15.94)); Spacer(minLength:2)
-                if backfilled {
-                    Text("含首期回填")
-                        .font(.system(size:9.4)).foregroundStyle(Ink.muted)
-                        .padding(.horizontal,7.5).padding(.vertical,2.8)
-                        .background(Ink.pill,in:RoundedRectangle(cornerRadius:8))
-                        .help("缺少早期历史的持仓使用首个可用价格估值，非当期成交")
-                }
                 if !compactTitle, let partial {
                     Button { showingCoverage=true } label: {
                         Text("覆盖最低 \(partial)/\(expected)")
@@ -619,6 +611,7 @@ struct PortfolioTrend: View {
             } else {
                 Text((partial.map {"部分持仓估值 · 至少 \($0)/\(expected) · "} ?? "")+chartStamp(visible)).font(.system(size:10.3)).foregroundStyle(Ink.muted).lineLimit(1)
                     .frame(height:23.4,alignment:.leading).padding(.top,3.75)
+                    .help(chartStamp(visible))
             }
         }.foregroundStyle(Ink.text).padding(.horizontal,14.1).padding(.top,8.5).padding(.bottom,11.25)
             .frame(maxWidth:.infinity,maxHeight:fillHeight ? .infinity : nil,alignment:.leading).surface()
