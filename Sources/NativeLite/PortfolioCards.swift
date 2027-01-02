@@ -432,6 +432,7 @@ struct MiniTrend: View {
     let preview: Bool
     var reference:Double? = nil
     var revision:Date? = nil
+    @Environment(\.colorScheme) private var scheme
     @State private var projection=CompactIntradayProjection(bars:[],currency:.usd)
     private var baseline:Double? {
         projection.previousClose(reference,quoteDate:revision,currency:currencyForSymbol(symbol))
@@ -443,33 +444,41 @@ struct MiniTrend: View {
     }
     private func draw(in context:inout GraphicsContext, size:CGSize) {
         let points=projection.points
-        guard points.count>1 else { return }
+        guard size.width>4*CompactSparklineGeometry.scale, size.height>4*CompactSparklineGeometry.scale else { return }
+        guard points.count>1 else {
+            var guide=Path()
+            guide.move(to:CGPoint(x:CompactSparklineGeometry.left,y:size.height/2))
+            guide.addLine(to:CGPoint(x:size.width-CompactSparklineGeometry.left,y:size.height/2))
+            context.stroke(guide,with:.color(Ink.stroke),style:StrokeStyle(lineWidth:CompactSparklineGeometry.scale,dash:[2.5*CompactSparklineGeometry.scale,2.5*CompactSparklineGeometry.scale]))
+            return
+        }
         let lo=projection.minimum ?? 0, hi=projection.maximum ?? 0
         let baseline=self.baseline
         let lower=min(lo,baseline ?? lo)
         let upper=max(hi,baseline ?? hi)
         func y(_ value:Double) -> CGFloat {
-            guard upper>lower else { return size.height/2 }
-            return (1-CGFloat((value-lower)/(upper-lower)))*max(0,size.height-8)+4
+            CompactSparklineGeometry.y(value,lower:lower,upper:upper,height:size.height)
         }
         if let baseline {
             var guide=Path()
-            guide.move(to:CGPoint(x:0,y:y(baseline)))
-            guide.addLine(to:CGPoint(x:size.width,y:y(baseline)))
-            context.stroke(guide,with:.color(Ink.muted.opacity(0.6)),style:StrokeStyle(lineWidth:1,dash:[3,3]))
+            guide.move(to:CGPoint(x:CompactSparklineGeometry.left,y:y(baseline)))
+            guide.addLine(to:CGPoint(x:size.width-CompactSparklineGeometry.right,y:y(baseline)))
+            let color=Ink.adaptive(0xa0a6b0,0x949ca8,darkAlpha:0.333,lightAlpha:0.467)
+            context.stroke(guide,with:.color(color),style:StrokeStyle(lineWidth:0.85*CompactSparklineGeometry.scale,dash:[2.5*CompactSparklineGeometry.scale,2.5*CompactSparklineGeometry.scale]))
         }
         let tint=color
-        let gradient=Gradient(colors:[tint.opacity(0.23),tint.opacity(0)])
+        let gradient=Gradient(colors:[tint.opacity(scheme == .dark ? 66.0/255 : 44.0/255),tint.opacity(0)])
         var line=Path(), first=CGPoint.zero, last=CGPoint.zero
         func finish() {
             var area=line
-            area.addLine(to:CGPoint(x:last.x,y:size.height))
-            area.addLine(to:CGPoint(x:first.x,y:size.height)); area.closeSubpath()
-            context.fill(area,with:.linearGradient(gradient,startPoint:.zero,endPoint:CGPoint(x:0,y:size.height)))
-            context.stroke(line,with:.color(tint),style:StrokeStyle(lineWidth:1.25,lineCap:.round,lineJoin:.round))
+            let bottom=size.height-CompactSparklineGeometry.vertical/2
+            area.addLine(to:CGPoint(x:last.x,y:bottom))
+            area.addLine(to:CGPoint(x:first.x,y:bottom)); area.closeSubpath()
+            context.fill(area,with:.linearGradient(gradient,startPoint:CGPoint(x:0,y:CompactSparklineGeometry.vertical),endPoint:CGPoint(x:0,y:bottom)))
+            context.stroke(line,with:.color(tint),style:StrokeStyle(lineWidth:1.35*CompactSparklineGeometry.scale,lineCap:.round,lineJoin:.round))
         }
         for (i,p) in points.enumerated() {
-            let point=CGPoint(x:4+CGFloat(p.fraction)*max(0,size.width-8),y:y(p.price))
+            let point=CGPoint(x:CompactSparklineGeometry.x(p.fraction,width:size.width),y:y(p.price))
             if p.startsSegment {
                 if i>0 { finish() }
                 line=Path(); line.move(to:point); first=point
@@ -477,7 +486,8 @@ struct MiniTrend: View {
             last=point
         }
         finish()
-        context.fill(Path(ellipseIn:CGRect(x:last.x-2.1,y:last.y-2.1,width:4.2,height:4.2)),with:.color(tint))
+        let dot=CompactSparklineGeometry.dot
+        context.fill(Path(ellipseIn:CGRect(x:last.x-dot,y:last.y-dot,width:dot*2,height:dot*2)),with:.color(tint))
     }
     var body: some View {
         Canvas { context,size in

@@ -21,6 +21,8 @@ struct WelcomePanel:View {
         let chart:Bool
     }
     private let releases:[(String,[Highlight])]=[
+        ("0.10.190",[
+            .init(title:"紧凑分时图",detail:"对齐曲线边距、末端圆点及无行情时的虚线占位。",chart:true)]),
         ("0.10.189",[
             .init(title:"组合图表刻度",detail:"对齐图表坐标轴字体及金额刻度宽度。",chart:true)]),
         ("0.10.188",[

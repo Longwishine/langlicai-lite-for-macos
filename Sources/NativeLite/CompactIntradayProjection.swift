@@ -1,5 +1,22 @@
 import Foundation
 
+/// Android sparkline padding, expressed in the native reference scale.
+enum CompactSparklineGeometry {
+    static let scale:CGFloat=0.9375
+    static let left:CGFloat=2*scale
+    static let right:CGFloat=2.6*scale
+    static let vertical:CGFloat=4*scale
+    static let dot:CGFloat=1.85*scale
+    static func x(_ fraction:Double,width:CGFloat) -> CGFloat {
+        left+CGFloat(min(1,max(0,fraction)))*max(0,width-left-right)
+    }
+    static func y(_ value:Double,lower:Double,upper:Double,height:CGFloat) -> CGFloat {
+        let span=upper-lower > 1e-6 ? upper-lower : max(1,lower*0.002)
+        return vertical+CGFloat((upper-value)/span)*max(0,height-2*vertical)
+    }
+}
+
+
 /// Projects a regular-session mini chart using exchange minutes, including lunch seams.
 struct CompactIntradayProjection: Equatable {
     struct Point: Equatable {

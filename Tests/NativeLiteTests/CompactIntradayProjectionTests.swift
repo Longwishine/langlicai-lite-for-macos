@@ -8,6 +8,18 @@ final class CompactIntradayProjectionTests:XCTestCase {
     private func bar(_ date:Date,_ price:Double=100) -> TrendBar {
         TrendBar(date:date,open:price,high:price,low:price,close:price)
     }
+    func testSparklineFillsAvailableWidthAndHandlesFlatPrices() {
+        for width:CGFloat in [40,100,320,800] {
+            XCTAssertEqual(CompactSparklineGeometry.x(0,width:width),CompactSparklineGeometry.left,accuracy:0.0001)
+            XCTAssertEqual(CompactSparklineGeometry.x(1,width:width),width-CompactSparklineGeometry.right,accuracy:0.0001)
+            XCTAssertEqual(CompactSparklineGeometry.x(0.5,width:width),
+                           (width+CompactSparklineGeometry.left-CompactSparklineGeometry.right)/2,accuracy:0.0001)
+        }
+        XCTAssertEqual(CompactSparklineGeometry.y(100,lower:100,upper:100,height:32),
+                       CompactSparklineGeometry.vertical,accuracy:0.0001)
+        XCTAssertEqual(CompactSparklineGeometry.y(90,lower:90,upper:110,height:32),
+                       32-CompactSparklineGeometry.vertical,accuracy:0.0001)
+    }
     func testLunchSeamAndMissingMinutes() {
         let market=Currency.cny
         let bars=[date(11,29,market:market),date(11,30,market:market),
