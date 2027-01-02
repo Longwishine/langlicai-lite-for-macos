@@ -114,8 +114,8 @@ struct HoldingsSharePanel:View {
             let amount:Decimal? = showAmounts ? row.value.flatMap { value in row.cost.map { value-$0 } } : nil
             let displayAmount=amount.map {money($0,currency,signed:true)}
             let artwork=ReturnArtwork(title:row.name,rate:rateText,symbol:row.position.symbol,
-                amount:displayAmount,cost:row.referencePrice.map {money($0,row.position.currency)},
-                price:row.quote.map {money($0.price,row.position.currency)},
+                amount:displayAmount,cost:row.referencePrice.map {quoteMoney($0,row.position.currency)},
+                price:row.quote.map {quoteMoney($0.price,row.position.currency)},
                 rateTitle:heldDays.map {"已持仓 \($0) 天"} ?? "",amountLabel:"未实现盈亏",dark:scheme == .dark,sample:sample,
                 footerLabel:"MyHoldings Watchlist",sessionLabel:sessionLabel)
             let copied=copyArtwork(artwork)

@@ -31,7 +31,6 @@ enum DetailQuotePresentation {
 struct WatchlistSymbolDetail:View {
     @EnvironmentObject private var store:PortfolioStore
     @Environment(\.colorScheme) private var scheme
-    @AppStorage("shareAmounts") private var shareAmounts=false
     let symbol:String
     let close:()->Void
     let panelHeight:CGFloat
@@ -315,8 +314,8 @@ struct WatchlistSymbolDetail:View {
         guard let base,base>0 else { feedback="暂无可分享的基准价"; return }
         let d=q.price-base
         let rate=(d>0 ? "+" : "")+percent(d,base)
-        let art=ReturnArtwork(title:name,rate:rate,symbol:symbol,cost:shareAmounts ? money(base,currency) : nil,
-            price:shareAmounts ? money(q.price,currency) : nil,
+        let art=ReturnArtwork(title:name,rate:rate,symbol:symbol,cost:quoteMoney(base,currency),
+            price:quoteMoney(q.price,currency),
             rateTitle:since ? (position == nil ? "加入至今表现" : "开仓至今表现") : "最新行情涨跌",
             dark:scheme == .dark,sample:store.preview,footerLabel:"MyPicks Watchlist",
             costLabel:since ? (position == nil ? "加入时价" : "开仓价") : "昨收",

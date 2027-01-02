@@ -172,8 +172,8 @@ struct SymbolDetail: View {
                             CopyImageButton {
                                 ReturnArtwork(title:name,rate:(pnl>0 ? "+" : "")+percent(pnl,p.cost),symbol:symbol,
                                     amount:shareAmounts ? money(pnl,p.currency,signed:true) : nil,
-                                    cost:shareAmounts ? money(p.average,p.currency) : nil,
-                                    price:shareAmounts ? quoteMoney(q.price,p.currency) : nil,
+                                    cost:quoteMoney(p.average,p.currency),
+                                    price:quoteMoney(q.price,p.currency),
                                     rateTitle:store.state.heldDays(p).map {"已持仓 \($0) 天"} ?? "",
                                     amountLabel:"未实现盈亏",dark:scheme == .dark,sample:store.preview,
                                     footerLabel:"MyHoldings Watchlist",sessionLabel:store.compactSession(symbol,regularOnly:store.isRowRegular(symbol))?.rawValue)

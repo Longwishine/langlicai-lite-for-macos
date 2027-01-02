@@ -567,8 +567,8 @@ struct HoldingRow: View {
             CopyImageButton {
                 ReturnArtwork(title:metrics.name,rate:rate,symbol:position.symbol,
                     amount:showAmounts ? converted(pnl).map {money($0,store.currency,signed:true)} : nil,
-                    cost:showAmounts ? money(position.average,position.currency) : nil,
-                    price:showAmounts ? quoteMoney(quote.price,position.currency) : nil,
+                    cost:quoteMoney(position.average,position.currency),
+                    price:quoteMoney(quote.price,position.currency),
                     rateTitle:store.state.heldDays(position).map {"已持仓 \($0) 天"} ?? "",
                     amountLabel:"未实现盈亏",dark:scheme == .dark,
                     sample:store.preview,footerLabel:"MyHoldings Watchlist",

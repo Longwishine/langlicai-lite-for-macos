@@ -21,6 +21,8 @@ struct WelcomePanel:View {
         let chart:Bool
     }
     private let releases:[(String,[Highlight])]=[
+        ("0.10.179",[
+            .init(title:"单标的分享",detail:"分享持仓与自选时保留原币单位价格及参考价，盈亏金额继续遵循分享设置。",chart:false)]),
         ("0.10.178",[
             .init(title:"图表提示字体",detail:"组合图提示使用内置 Roboto 字体，进一步对齐沙盒文字宽度。",chart:true)]),
         ("0.10.177",[

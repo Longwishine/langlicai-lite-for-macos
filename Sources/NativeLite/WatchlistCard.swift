@@ -279,7 +279,6 @@ struct WatchlistCard: View {
     var open:(String)->Void
     var wide:Bool
     @AppStorage("watchlistCompact") private var compact=true
-    @AppStorage("shareAmounts") private var shareAmounts=false
     @State private var filter=0
     @State private var searching=false
     @State private var sharing=false
@@ -622,11 +621,20 @@ struct WatchlistCard: View {
         dragging=nil
     }
     private func shareSingle(_ s:String) {
-        let q=rowQuote(s)
-        let cost=shareAmounts ? q?.previousClose.map {money($0,currencyForSymbol(s))} : nil
-        let price=shareAmounts ? q.map {money($0.price,currencyForSymbol(s))} : nil
-        let ok=copyArtwork(ReturnArtwork(title:name(s),rate:changeText(s),symbol:s,cost:cost,price:price,
-            rateTitle:"最新行情涨跌",dark:scheme == .dark,sample:store.preview,footerLabel:"MyPicks Watchlist",
+        guard let q=rowQuote(s), q.price>0 else { shareFeedback="暂无可用行情"; return }
+        let currency=currencyForSymbol(s), isHeld=held.contains(s)
+        let reference=store.watchReference(s)
+        let hasReference=reference.map {$0>0} == true
+        guard hasReference || (q.previousClose.map {$0>0} == true) else { shareFeedback="暂无可用基准价"; return }
+        let cost=(hasReference ? reference : q.previousClose).map {quoteMoney($0,currency)}
+        let price=quoteMoney(q.price,currency)
+        let days=elapsed(s)
+        let cleanDays=days.isEmpty ? nil : String(days.dropFirst().dropLast()).replacingOccurrences(of:"d",with:"天")
+        let title=hasReference ? (isHeld ? "开仓至今涨跌幅" : "加入至今涨跌幅") : "最新涨跌幅"
+        let rateTitle=title+(hasReference ? cleanDays.map {" · "+(isHeld ? "已开仓 " : "已加入 ")+$0} ?? "" : "")
+        let ok=copyArtwork(ReturnArtwork(title:name(s),rate:hasReference ? since(s) : changeText(s),symbol:s,cost:cost,price:price,
+            rateTitle:rateTitle,dark:scheme == .dark,sample:store.preview,footerLabel:"MyPicks Watchlist",
+            costLabel:hasReference ? (isHeld ? "开仓价" : "加入时价") : "昨收",
             sessionLabel:store.compactSession(s,regularOnly:store.isRowRegular(s))?.rawValue))
         shareFeedback=ok ? "已复制 · ⌘V" : "复制失败"
     }
@@ -639,9 +647,9 @@ struct WatchlistCard: View {
             let days=elapsed(s)
             let dayLabel=days.isEmpty ? nil : String(days.dropFirst().dropLast()).replacingOccurrences(of:"d",with:"天")
             return WatchArtworkRow(symbol:s,name:name(s),value:sinceAdded ? since(s) : changeText(s),
-                price:shareAmounts ? q.map { money($0.price,currencyForSymbol(s)) } : nil,
+                price:q.map { quoteMoney($0.price,currencyForSymbol(s)) },
                 positive:sinceAdded ? rowQuote(s).flatMap { q in store.watchReference(s).map { q.price >= $0 } } : change(s).map { $0 >= 0 },
-                held:held.contains(s),refLabel:label,reference:shareAmounts ? reference.map {money($0,currencyForSymbol(s))} : nil,
+                held:held.contains(s),refLabel:label,reference:reference.map {quoteMoney($0,currencyForSymbol(s))},
                 daysLabel:sinceAdded ? dayLabel : nil,sessionLabel:session)
         }
         if rows.count == 1,let row=rows.first,row.rate != nil {
@@ -650,7 +658,7 @@ struct WatchlistCard: View {
             let baseTitle=sinceAdded ? "自选清单 · 加入至今平均涨跌" : "自选清单 · 最新行情平均涨跌"
             let title=baseTitle+(row.daysLabel.map {" · 已加入 "+$0} ?? "")
             let art=ReturnArtwork(title:row.name,rate:row.value,symbol:row.symbol,
-                cost:shareAmounts ? reference.map {money($0,currencyForSymbol(row.symbol))} : nil,
+                cost:reference.map {quoteMoney($0,currencyForSymbol(row.symbol))},
                 price:row.price,rateTitle:title,
                 dark:scheme == .dark,sample:store.preview,footerLabel:"MyPicks Watchlist",costLabel:row.refLabel,
                 sessionLabel:row.sessionLabel)
