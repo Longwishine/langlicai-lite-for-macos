@@ -21,6 +21,8 @@ struct WelcomePanel:View {
         let chart:Bool
     }
     private let releases:[(String,[Highlight])]=[
+        ("0.10.192",[
+            .init(title:"行情设置同步",detail:"持仓与自选共用的时段选择会保存，切换行情模式时补发刷新。",chart:false)]),
         ("0.10.191",[
             .init(title:"持仓分享拼图",detail:"对齐双列持仓卡、单行金额和文字截断，统一分享图字体。",chart:false)]),
         ("0.10.190",[

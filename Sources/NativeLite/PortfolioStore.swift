@@ -357,12 +357,14 @@ struct FeedReport {
     func setWatchRegular(_ symbol:String) {
         guard data.watchlist.contains(symbol) else { return }
         let nextRegular = !isRowRegular(symbol)
-        rowRegularOverrides.removeValue(forKey:symbol)
         var next = data
         var symbols = Set(next.regularOnlyWatchlist ?? [])
         if nextRegular { symbols.insert(symbol) } else { symbols.remove(symbol) }
         next.regularOnlyWatchlist = symbols.sorted()
-        do { try commit(next) } catch { self.error = error.localizedDescription }
+        do {
+            try commit(next)
+            rowRegularOverrides.removeValue(forKey:symbol)
+        } catch { self.error = error.localizedDescription }
     }
     func watchReference(_ symbol:String) -> Decimal? {
         if let held = state.holdings.first(where:{$0.symbol == symbol}), held.average > 0 { return held.average }
@@ -569,7 +571,15 @@ struct FeedReport {
     func refresh() async {
         guard !preview, !refreshing else { return }
         refreshing = true; busy = true
-        defer { refreshing = false; busy = false }
+        let startedModeVersion=quoteModeVersion
+        defer {
+            refreshing = false; busy = false
+            // A mode change during an in-flight request can otherwise lose
+            // the refresh requested by the picker while refreshing is true.
+            if startedModeVersion != quoteModeVersion && autoRefresh && !preview {
+                Task { await self.refresh() }
+            }
+        }
         let symbols = Array(QuoteUniverse.symbols(entries:data.entries,holdings:state.holdings,
                                                  watchlist:data.watchlist,now:Date()))
         async let q = pollRegularQuotes()

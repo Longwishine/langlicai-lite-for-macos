@@ -137,6 +137,10 @@ extension PortfolioStore {
         rowRegularOverrides[symbol] ?? (data.regularOnlyWatchlist ?? []).contains(symbol)
     }
     func toggleRowRegular(_ symbol:String) {
-        rowRegularOverrides[symbol] = !isRowRegular(symbol)
+        if data.watchlist.contains(symbol) {
+            setWatchRegular(symbol)
+        } else {
+            rowRegularOverrides[symbol] = !isRowRegular(symbol)
+        }
     }
 }

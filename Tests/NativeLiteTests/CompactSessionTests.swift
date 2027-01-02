@@ -72,6 +72,31 @@ final class CompactSessionTests:XCTestCase {
         store.setPreview(false)
         XCTAssertTrue(store.isRowRegular("MSFT"))
     }
+    @MainActor func testHoldingAndWatchlistSessionChoicePersists() {
+        let folder=FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at:folder) }
+        let store=PortfolioStore(directory:folder)
+        store.toggleWatch("AAPL")
+        store.toggleRowRegular("AAPL")
+        XCTAssertTrue(store.isRowRegular("AAPL"))
+        let reopened=PortfolioStore(directory:folder)
+        XCTAssertTrue(reopened.isRowRegular("AAPL"))
+        reopened.setWatchRegular("AAPL")
+        XCTAssertFalse(reopened.isRowRegular("AAPL"))
+        XCTAssertFalse(PortfolioStore(directory:folder).isRowRegular("AAPL"))
+    }
+    @MainActor func testFailedWatchSavePreservesOverride() throws {
+        let folder=FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at:folder) }
+        let store=PortfolioStore(directory:folder)
+        store.toggleWatch("AAPL")
+        store.rowRegularOverrides["AAPL"]=true
+        try FileManager.default.removeItem(at:folder)
+        try Data().write(to:folder)
+        store.setWatchRegular("AAPL")
+        XCTAssertTrue(store.isRowRegular("AAPL"))
+        XCTAssertNotNil(store.error)
+    }
     func testOnlyAdvancedUSDMarksHaveCompactGlyphs() {
         XCTAssertEqual(SessionBadgeKind.compact(advanced:true,regularOnly:false,currency:.usd,phase:.night),.night)
         XCTAssertEqual(SessionBadgeKind.compact(advanced:true,regularOnly:false,currency:.usd,phase:.post),.post)
