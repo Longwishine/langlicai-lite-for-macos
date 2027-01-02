@@ -1,7 +1,7 @@
 import SwiftUI
 import AppKit
 
-private struct FinancialPlotInput:Equatable {
+struct FinancialPlotInput:Equatable {
     let bars:[TrendBar]
     let range:FinancialRange
     let markets:Set<Currency>
@@ -15,6 +15,20 @@ private struct FinancialPlotInput:Equatable {
 private struct CachedFinancialPlot {
     let input:FinancialPlotInput
     let plot:FinancialPlot
+}
+
+/// Reuses the projection for both the first render and subsequent cursor updates.
+/// The cache is owned by one chart view and does not publish changes to SwiftUI.
+final class FinancialPlotCache {
+    private var cached:CachedFinancialPlot?
+    private let make:(FinancialPlotInput)->FinancialPlot
+    init(make:@escaping (FinancialPlotInput)->FinancialPlot = {$0.make()}) { self.make=make }
+    func resolve(_ input:FinancialPlotInput) -> FinancialPlot {
+        if let cached, cached.input==input { return cached.plot }
+        let plot=make(input)
+        cached=CachedFinancialPlot(input:input,plot:plot)
+        return plot
+    }
 }
 
 /// SwiftUI can send an active hover when a chart is inserted under a
@@ -176,7 +190,7 @@ struct FinancialChart:View {
     var tooltipCurrency:Currency?=nil
     @Binding var selected:TrendBar?
     @Environment(\.colorScheme) private var scheme
-    @State private var cached:CachedFinancialPlot?
+    @State private var plotCache=FinancialPlotCache()
     @State private var cursor=FinancialCursorState()
     @State private var hoverGate=FinancialHoverGate()
 
@@ -191,7 +205,7 @@ struct FinancialChart:View {
     }
     var body:some View {
         let input=FinancialPlotInput(bars:bars,range:range,markets:markets,rate:rate,stock:stock,indexZone:indexZone)
-        let plot=cached?.input == input ? cached!.plot : input.make()
+        let plot=plotCache.resolve(input)
         GeometryReader { geo in
             let layout=FinancialLayout(size:geo.size,plot:plot,stock:stock,baseline:sessionBaseline)
             ZStack {
@@ -233,8 +247,7 @@ struct FinancialChart:View {
         .accessibilityLabel(range.candle ? "K 线图" : "分时走势")
         .accessibilityValue("\(plot.bars.count) 个数据点")
         .onChange(of:input,initial:true) { _,value in
-            let refreshed=value.make()
-            cached=CachedFinancialPlot(input:value,plot:refreshed)
+            let refreshed=plotCache.resolve(value)
             if cursor.isPinned { selected=cursor.reconcile(refreshed) }
             else if let date=selected?.date {
                 selected=refreshed.nearest(to:date).flatMap { refreshed.bars[$0].date==date ? refreshed.bars[$0] : nil }

@@ -21,6 +21,8 @@ struct WelcomePanel:View {
         let chart:Bool
     }
     private let releases:[(String,[Highlight])]=[
+        ("0.10.173",[
+            .init(title:"组合图表性能",detail:"首次绘制与悬停复用同一份图表投影，数据或汇率变化时重新计算。",chart:true)]),
         ("0.10.172",[
             .init(title:"2027 全年交易日历",detail:"明确录入美股全年休市与提前收市日期，核对 A 股和港股全年安排。",chart:false)]),
         ("0.10.171",[
