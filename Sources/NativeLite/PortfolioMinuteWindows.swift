@@ -3,6 +3,13 @@ import Foundation
 /// The full-day change uses session profit when spot prices are active.
 /// A previous-close reference is used for the historical chart otherwise.
 enum PortfolioTrendDayChange {
+    static func baseline(live:Valuation?,previousClose:Double?) -> Double? {
+        if let live, live.dayComplete, live.opening>0 {
+            let value=NSDecimalNumber(decimal:live.opening).doubleValue
+            if value.isFinite { return value }
+        }
+        return previousClose.flatMap {$0.isFinite && $0>0 ? $0 : nil}
+    }
     static func resolve(live:Valuation?,previousClose:Double?,last:Double) -> (amount:Decimal,base:Decimal)? {
         if let live, live.dayComplete, live.opening>0 { return (live.day,live.opening) }
         guard let previousClose, previousClose.isFinite, previousClose>0, last.isFinite, last>0 else { return nil }

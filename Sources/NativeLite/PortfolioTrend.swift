@@ -490,6 +490,9 @@ struct PortfolioTrend: View {
         }
         return total.isFinite && total>0 ? total*conversionRate : nil
     }
+    private var chartBaseline:Double? {
+        PortfolioTrendDayChange.baseline(live:regularSpotFullDay ? store.valuation : nil,previousClose:previousClose)
+    }
     private func chartValue(_ visible:[TrendBar]) -> String {
         guard let last=visible.last, conversionRate>0 else { return "—" }
         return money(Decimal(last.close*conversionRate),store.currency)
@@ -532,7 +535,7 @@ struct PortfolioTrend: View {
                     CopyImageButton(plain:true) {
                         TrendArtwork(bars:visible,range:range,rate:conversionRate,currency:store.currency,
                                      showAmounts:shareAmounts,dark:scheme == .dark,sample:store.preview,
-                                     markets:Set(store.state.holdings.map(\.currency)),baseline:previousClose,cost:chartCost)
+                                     markets:Set(store.state.holdings.map(\.currency)),baseline:chartBaseline,cost:chartCost)
                     }
                 }
                 Button {
@@ -576,7 +579,7 @@ struct PortfolioTrend: View {
             if !visible.isEmpty && rate>0 {
                 PortfolioFinancialChart(bars:visible,range:FinancialRange(range),
                     markets:Set(store.state.holdings.map(\.currency)),rate:rate,currency:store.currency,
-                    cost:partial == nil ? chartCost : nil,baseline:partial == nil ? previousClose : nil)
+                    cost:partial == nil ? chartCost : nil,baseline:partial == nil ? chartBaseline : nil)
                     .id(range)
                     .frame(minHeight:chartHeight,maxHeight:fillHeight ? .infinity : chartHeight).padding(.top,6.6)
             } else {
