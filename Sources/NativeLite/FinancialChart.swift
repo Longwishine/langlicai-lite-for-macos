@@ -57,7 +57,7 @@ enum FinancialAxisDensity {
     static func labelWidth(_ label:String) -> CGFloat {
         let key=label as NSString
         if let width=widths.object(forKey:key) { return CGFloat(width.doubleValue) }
-        let width=key.size(withAttributes:[.font:NSFont.systemFont(ofSize:fontSize)]).width
+        let width=key.size(withAttributes:[.font:NativeTypography.androidRegular(fontSize)]).width
         widths.setObject(NSNumber(value:Double(width)),forKey:key)
         return width
     }
@@ -294,7 +294,7 @@ private struct FinancialStaticLayer:View, Equatable {
             context.stroke(p,with:.color(color),style:StrokeStyle(lineWidth:width,lineCap:.round,dash:dash))
         }
         func text(_ value:String,at point:CGPoint,anchor:UnitPoint,color:Color=Ink.muted,size:CGFloat=10) {
-            context.draw(Text(value).font(.system(size:size)).foregroundColor(color),at:point,anchor:anchor)
+            context.draw(Text(value).font(NativeTypography.regular(size)).foregroundColor(color),at:point,anchor:anchor)
         }
         if stock {
             if range.candle {
@@ -314,7 +314,7 @@ private struct FinancialStaticLayer:View, Equatable {
                 var axisContext=context
                 axisContext.translateBy(x:size.width,y:y)
                 axisContext.scaleBy(x:scale,y:1)
-                axisContext.draw(Text(label).font(.system(size:FinancialAxisDensity.fontSize))
+                axisContext.draw(Text(label).font(NativeTypography.regular(FinancialAxisDensity.fontSize))
                     .foregroundColor(Ink.muted),at:.zero,anchor:.trailing)
             }
         }
