@@ -445,7 +445,7 @@ private struct FinancialCursorLayer:View {
                     let lines=content.captionLines
                     let area=CGRect(x:0,y:layout.rect.minY,width:size.width,height:layout.rect.height)
                     let placement=FinancialCaptionPlacement(area:area,cursor:point,lines:lines)
-                    FinancialCaptionView(lines:lines,scheme:scheme)
+                    FinancialCaptionView(lines:lines,scheme:scheme,note:content.note)
                         .frame(width:placement.rect.width,height:placement.rect.height,alignment:.topLeading)
                         .position(x:placement.rect.midX,y:placement.rect.midY)
                 }
@@ -484,7 +484,9 @@ struct FinancialTooltipContent {
         if range.candle {
             lines.append(details.map {$0.0+" "+$0.1}.joined(separator:"   "))
         }
-        if let note { lines.append(note) }
+        // Keep the floating caption to the Android one-line price or
+        // two-line OHLC layout. Provenance remains available to assistive
+        // technology and in the chart's coverage details.
         captionLines=lines
     }
 }
@@ -516,6 +518,7 @@ struct FinancialCaptionPlacement {
 private struct FinancialCaptionView:View {
     let lines:[String]
     let scheme:ColorScheme
+    let note:String?
     var body:some View {
         VStack(alignment:.leading,spacing:0) {
             ForEach(Array(lines.enumerated()),id:\.offset) { _,line in
@@ -529,5 +532,7 @@ private struct FinancialCaptionView:View {
                     in:RoundedRectangle(cornerRadius:7)
         )
         .accessibilityElement(children:.combine)
+        .accessibilityHint(Text(note ?? ""))
+        .help(note ?? "")
     }
 }

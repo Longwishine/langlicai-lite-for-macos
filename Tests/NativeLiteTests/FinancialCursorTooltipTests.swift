@@ -106,6 +106,8 @@ final class FinancialCursorTooltipTests:XCTestCase {
         XCTAssertEqual(line.title,"组合估值")
         XCTAssertTrue(line.details.isEmpty)
         XCTAssertEqual(line.note,"部分持仓估值")
+        XCTAssertEqual(line.captionLines.count,1)
+        XCTAssertFalse(line.captionLines.contains("部分持仓估值"))
         XCTAssertEqual(FinancialTooltipContent(bar:bar,plot:plot,range:.day,currency:.cny).value,
                        Currency.cny.mark+FinancialPlot.number(105))
         let cny=FinancialTooltipContent(bar:bar,plot:plot,range:.daily,currency:.cny)
@@ -115,7 +117,7 @@ final class FinancialCursorTooltipTests:XCTestCase {
         let hkd=FinancialTooltipContent(bar:bar,plot:plot,range:.daily,currency:.hkd)
         XCTAssertTrue(hkd.value.hasPrefix(Currency.hkd.mark))
         XCTAssertTrue(hkd.captionLines[1].contains("低 "+FinancialPlot.number(90)))
-        XCTAssertEqual(candle.captionLines.count,3)
+        XCTAssertEqual(candle.captionLines.count,2)
         XCTAssertTrue(candle.captionLines[1].hasPrefix("开"))
         XCTAssertEqual(FinancialTooltipContent(bar:bar,plot:plot,range:.weekly).date,plot.label(bar.date,pattern:"MM/dd"))
     }

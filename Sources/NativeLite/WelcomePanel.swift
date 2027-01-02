@@ -21,6 +21,8 @@ struct WelcomePanel:View {
         let chart:Bool
     }
     private let releases:[(String,[Highlight])]=[
+        ("0.10.194",[
+            .init(title:"组合图选点",detail:"精简浮动提示，分时显示时间与估值，K 线保留开高低收。",chart:true)]),
         ("0.10.193",[
             .init(title:"组合分时口径",detail:"全天标题使用完整实时估值，短周期提示按历史覆盖显示绘制方向。",chart:true)]),
         ("0.10.192",[
