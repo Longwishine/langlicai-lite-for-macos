@@ -80,3 +80,16 @@ Android 同提交的海岸线资源，新闻二维码已验证可解码。分享
 仍需对所有卡片进行相同设备尺寸与数据的逐像素验收。全量 Swift 测试 432 项，
 28 项按条件跳过，0 失败。Android Kotlin 对照另行通过，覆盖 180 根完整和
 15 根稀疏 OHLC，缺期沿用完整蜡烛并保留实际观测时间。
+
+## 0.10.170 交易日历
+
+对照 Android `a68e0051a9`（v1.3.17）确认 2027 年休市与半日市。A 股和港股
+日期已与此前表一致，未知年份不再作为可用日历求前交易日。美股元旦遇周六不在
+前一周五补休，2027-12-31 为正常交易日。
+
+使用 `bash scripts/test-market-calendar-parity.sh /path/to/android`，也可传入
+`MarketCalendar.java` 路径。脚本逐日比较 2026–2028 年三个市场的支持范围、开市、
+收市分钟、前交易日及美股节假日名称。官方依据见
+[上交所 2027 休市安排](https://www.sse.com.cn/disclosure/dealinstruc/closed/c/c_20261224_10842072.shtml)、
+[港交所 CT/077/26](https://www.hkex.com.hk/-/media/HKEX-Market/Services/Circulars-and-Notices/Participant-and-Members-Circulars/SEHK/2026/cc_SEHK_CT_077_2026.pdf)、
+[纽交所交易日历](https://www.nyse.com/trade/hours-calendars)。

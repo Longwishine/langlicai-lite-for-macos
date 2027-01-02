@@ -92,6 +92,16 @@ struct TrendArtwork:View {
                 row(Text(hasBaseline ? "相对昨收涨跌" : "相对区间起点涨跌")
                     .font(.system(size:12)).foregroundStyle(muted),y:227,height:22)
             }
+            if !plot.bars.isEmpty {
+                ShareCanvas.canvas { c in
+                    let color:UInt32=dark ? 0x8a8e98 : 0x646c7a
+                    func label(_ value:Double) -> String {
+                        showAmounts ? money(Decimal(value),currency) : percent(value)
+                    }
+                    ShareCanvas.number(c,label(plot.priceHigh),1008,570,22,color,align:1,maxWidth:300)
+                    ShareCanvas.number(c,label(plot.priceLow),1008,1668,22,color,align:1,maxWidth:300)
+                }.frame(width:540,height:960).allowsHitTesting(false)
+            }
             // The Android share uses an open plot with time labels below it.
             // Keep the chart geometry and series unchanged.
             TrendArtworkPlot(plot:plot,candles:period.candle,tint:tint,showAmounts:showAmounts,
@@ -103,10 +113,10 @@ struct TrendArtwork:View {
                 let a=period.candle ? plot.label(firstBar.date,pattern:pattern) : stamp(firstBar.date,pattern)
                 let b=period.candle ? plot.label(lastBar.date,pattern:pattern) : stamp(lastBar.date,pattern)
                 Text(a).font(.system(size:11)).foregroundStyle(faint)
-                    .frame(width:100,height:20,alignment:.leading).position(x:86,y:837)
+                    .frame(width:100,height:20,alignment:.leading).position(x:86,y:830)
                 if a != b {
                     Text(b).font(.system(size:11)).foregroundStyle(faint)
-                        .frame(width:100,height:20,alignment:.leading).position(x:186,y:837)
+                        .frame(width:100,height:20,alignment:.leading).position(x:186,y:830)
                 }
             }
             Rectangle().fill(fg.opacity(0.18)).frame(width:468,height:0.75).position(x:270,y:866)
@@ -182,7 +192,7 @@ struct TrendArtworkPlot:View {
                 var p=Path(); p.move(to:CGPoint(x:0,y:y(value)));p.addLine(to:CGPoint(x:size.width,y:y(value)))
                 context.stroke(p,with:.color(color),style:StrokeStyle(lineWidth:0.8,dash:dash))
             }
-            line(scale.base,Color.gray.opacity(0.5),dash:[5,5])
+            line(scale.base,dark ? Color.white.opacity(65/255.0) : Color(red:140/255,green:150/255,blue:165/255).opacity(90/255.0),dash:[5,5])
             if showAmounts, let cost=scale.visibleCost(cost) {
                 let color=dark ? Color(red:226/255,green:185/255,blue:138/255) : Color(red:156/255,green:118/255,blue:72/255)
                 line(cost,color,dash:[6,4])

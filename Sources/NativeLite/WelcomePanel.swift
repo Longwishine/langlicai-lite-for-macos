@@ -21,6 +21,11 @@ struct WelcomePanel:View {
         let chart:Bool
     }
     private let releases:[(String,[Highlight])]=[
+        ("0.10.170",[
+            .init(title:"2027 交易日历",detail:"确认 A 股、港股和美股休市与半日市边界，校验跨年基准日。",chart:false),
+            .init(title:"热力图显示设置",detail:"调整分组、面积和个股开关弹层，取消时保留原设置。",chart:false),
+            .init(title:"外观与行情设置",detail:"外观切换从点击位置展开，暂停自动刷新时切换行情模式不主动请求。",chart:false),
+            .init(title:"组合分享图",detail:"补齐分时与 K 线分享图的价格轴和基准线样式。",chart:true)]),
         ("0.10.169",[
             .init(title:"组合 K 线",detail:"缺期行情沿用完整 OHLC，保留观测时间。日、周、月 K 已与安卓源码逐根对照。",chart:true),
             .init(title:"分享图排版",detail:"调整持仓、收益、天气、市场和自选分享图，补齐地图、参考价与时段信息。",chart:false),

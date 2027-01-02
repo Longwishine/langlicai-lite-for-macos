@@ -1,0 +1,48 @@
+import XCTest
+@testable import NativeLite
+
+final class ConfirmedCalendarBoundaryTests:XCTestCase {
+    private func day(_ y:Int,_ m:Int,_ d:Int,_ currency:Currency) -> Date {
+        ExchangeCalendar.date(y,m,d,ExchangeCalendar.calendar(currency))
+    }
+    func testOfficial2027MainlandAndHongKongBoundaries() {
+        for (currency,closed,open) in [
+            (Currency.cny,[(1,1),(2,5),(2,12),(4,5),(6,9),(9,15),(10,7)],[(1,4),(2,15),(5,6),(6,10),(10,8)]),
+            (.hkd,[(1,1),(2,8),(3,26),(3,29),(5,13),(6,9),(9,16),(10,8),(12,27)],[(2,5),(12,24),(12,31)])
+        ] {
+            for (m,d) in closed { XCTAssertFalse(ExchangeCalendar.tradingDay(day(2027,m,d,currency),currency)) }
+            for (m,d) in open { XCTAssertTrue(ExchangeCalendar.tradingDay(day(2027,m,d,currency),currency)) }
+            XCTAssertFalse(ExchangeCalendar.supported(day(2028,1,4,currency),currency))
+            XCTAssertNil(ExchangeCalendar.previous(day(2028,1,4,currency),currency))
+            XCTAssertNil(ExchangeCalendar.latestClosed(day(2028,1,4,currency),currency))
+        }
+        let c=ExchangeCalendar.calendar(.hkd)
+        for (m,d) in [(2,5),(12,24),(12,31)] {
+            XCTAssertEqual(c.component(.hour,from:ExchangeCalendar.close(day(2027,m,d,.hkd),.hkd)),12)
+            XCTAssertEqual(c.component(.minute,from:ExchangeCalendar.close(day(2027,m,d,.hkd),.hkd)),10)
+        }
+    }
+    func testUS2027NewYearObservationAndEarlyCloses() {
+        let c=ExchangeCalendar.calendar(.usd)
+        let dec31=day(2027,12,31,.usd)
+        XCTAssertTrue(ExchangeCalendar.tradingDay(dec31,.usd))
+        XCTAssertNil(ExchangeCalendar.usHolidayName(dec31))
+        XCTAssertEqual(ExchangeCalendar.usHolidayName(day(2027,6,18,.usd)),"六月节休市")
+        XCTAssertEqual(ExchangeCalendar.usHolidayName(day(2027,12,24,.usd)),"圣诞节休市")
+        XCTAssertEqual(c.component(.hour,from:ExchangeCalendar.close(day(2027,11,26,.usd),.usd)),13)
+        XCTAssertEqual(c.component(.hour,from:ExchangeCalendar.close(day(2027,7,2,.usd),.usd)),16)
+        XCTAssertTrue(ExchangeCalendar.supported(day(2028,1,4,.usd),.usd))
+    }
+    func testHeatmapClockDistinguishesHolidayAndWeekend() throws {
+        let iso=ISO8601DateFormatter()
+        for (stamp,expected) in [
+            ("2027-01-01T17:00:00Z",SessionBadgeKind.closed),
+            ("2027-01-01T23:59:00Z",.closed),
+            ("2027-01-02T01:00:00Z",.weekend),
+            ("2027-01-03T23:00:00Z",.weekend),
+            ("2027-01-04T01:00:00Z",.night)
+        ] {
+            XCTAssertEqual(SessionBadgeKind.marketClock(now:try XCTUnwrap(iso.date(from:stamp))),expected,stamp)
+        }
+    }
+}

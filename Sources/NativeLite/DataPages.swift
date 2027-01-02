@@ -57,7 +57,11 @@ struct DataPage: View {
             RealizedCard(group:$realizedGroup,openDetail:{ open(.realized($0)) })
         case .quotes:
             heading("行情模式")
-            QuoteModePicker(advanced:$store.advanced) { Task { await store.refresh() } }
+            QuoteModePicker(advanced:Binding(get:{ store.advanced },set:{
+                QuoteModeSelection.set($0,store:store)
+            })) {
+                if store.autoRefresh { Task { await store.refresh() } }
+            }
         case .stockPool:
             heading("股票池市场")
             DataMarketSelector(selection:$store.poolMarket)
@@ -65,7 +69,10 @@ struct DataPage: View {
             heading("外观")
             HStack(spacing:6) {
                 ForEach(["system","light","dark"],id:\.self) { mode in
-                    Button { withAnimation(.easeInOut(duration:0.25)) { store.darkMode=mode } } label: {
+                    Button {
+                        guard store.darkMode != mode else { return }
+                        ThemeReveal.change(to:mode) { store.darkMode=mode }
+                    } label: {
                         VStack(spacing:7) {
                             ThemePreview(mode:mode,selected:store.darkMode==mode)
                             Text(["system":"跟随系统","light":"浅色","dark":"深色"][mode] ?? mode)
@@ -463,8 +470,8 @@ struct MigrationPage:View {
         }.frame(minHeight:45)
         heading("云端与本地快照").padding(.bottom,-4)
         DataGroup {
-            DataLink(icon:.cloud,title:"OneDrive 云备份",value:"加密同步") { open(.cloud) }
-            DataLink(icon:.export,title:"本地全量备份",value:"流水与自选") { open(.fullBackup) }
+            DataLink(icon:.cloud,title:"OneDrive 云备份",value:"手动同步") { open(.cloud) }
+            DataLink(icon:.export,title:"本地全量备份",value:"加密全量") { open(.fullBackup) }
             DataLink(icon:.history,title:"本地安全快照",value:"一键回退",last:true) { open(.backup) }
         }.padding(.bottom,3)
         heading("CSV 账本文件").padding(.bottom,-4)

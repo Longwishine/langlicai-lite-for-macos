@@ -4,6 +4,17 @@ import AppKit
 
 private let quoteScale:CGFloat = 0.9375
 
+/// Changing the global mode keeps the user's per-symbol choices available
+/// when advanced quotes are enabled again.
+@MainActor enum QuoteModeSelection {
+    static func set(_ advanced:Bool,store:PortfolioStore) {
+        guard store.advanced != advanced else { return }
+        let overrides=store.rowRegularOverrides
+        store.advanced=advanced
+        if store.rowRegularOverrides != overrides { store.rowRegularOverrides=overrides }
+    }
+}
+
 enum QuoteModeLayout {
     static func widths(_ width:CGFloat) -> (advanced:CGFloat, standard:CGFloat) {
         let available=max(0,width-10*quoteScale)

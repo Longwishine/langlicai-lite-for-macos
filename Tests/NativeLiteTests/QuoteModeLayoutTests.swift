@@ -2,6 +2,24 @@ import XCTest
 @testable import NativeLite
 
 final class QuoteModeLayoutTests:XCTestCase {
+    @MainActor func testGlobalModePreservesPerSymbolChoices() async {
+        let defaults=UserDefaults.standard
+        let previous=defaults.object(forKey:"advanced")
+        let folder=FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer {
+            if let previous { defaults.set(previous,forKey:"advanced") } else { defaults.removeObject(forKey:"advanced") }
+            try? FileManager.default.removeItem(at:folder)
+        }
+        let store=PortfolioStore(directory:folder)
+        store.advanced=true
+        store.rowRegularOverrides=["AAPL":true,"MSFT":false]
+        QuoteModeSelection.set(false,store:store)
+        XCTAssertFalse(store.advanced)
+        XCTAssertEqual(store.rowRegularOverrides,["AAPL":true,"MSFT":false])
+        QuoteModeSelection.set(true,store:store)
+        XCTAssertTrue(store.advanced)
+        XCTAssertEqual(store.rowRegularOverrides,["AAPL":true,"MSFT":false])
+    }
     func testPickerWidths() {
         for width:CGFloat in [250,319,400,700,1060] {
             let result=QuoteModeLayout.widths(width)

@@ -1297,53 +1297,97 @@ struct HeatmapTileLabel:View {
     }
 }
 
+/// Pending selections for the display sheet. Flat mode always displays stocks.
+struct HeatmapSettingsDraft:Equatable {
+    static let areas=["总市值","成交额"]
+    static let groups=["一级行业","二级行业","不分行业"]
+    private(set) var grouping:String
+    private(set) var area:String
+    private(set) var precise:Bool
+    private var preferred:Bool
+    var canEditPrecision:Bool { grouping != "不分行业" }
+
+    init(grouping:String,area:String,precise:Bool) {
+        self.grouping=Self.groups.contains(grouping) ? grouping : "二级行业"
+        self.area=Self.areas.contains(area) ? area : "总市值"
+        self.preferred=precise
+        self.precise=grouping == "不分行业" ? true : precise
+    }
+    mutating func selectGrouping(_ value:String) {
+        guard Self.groups.contains(value), value != grouping else { return }
+        let wasFlat = !canEditPrecision
+        if !wasFlat { preferred=precise }
+        grouping=value
+        precise=canEditPrecision ? preferred : true
+    }
+    mutating func selectArea(_ value:String) {
+        if Self.areas.contains(value) { area=value }
+    }
+    mutating func setPrecise(_ value:Bool) {
+        guard canEditPrecision else { return }
+        precise=value
+        preferred=value
+    }
+}
+
 struct HeatmapSettings:View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.windowDismiss) private var windowDismiss
-    private func closePanel() { if windowDismiss.isPresented { windowDismiss() } else { dismiss() } }
     @Binding var grouping:String
     @Binding var area:String
     @Binding var precise:Bool
-    @State private var draftGrouping:String
-    @State private var draftArea:String
-    @State private var draftPrecise:Bool
-    @State private var preferred:Bool
+    @State private var draft:HeatmapSettingsDraft
+
     init(grouping:Binding<String>,area:Binding<String>,precise:Binding<Bool>) {
         _grouping=grouping; _area=area; _precise=precise
-        _draftGrouping=State(initialValue:grouping.wrappedValue)
-        _draftArea=State(initialValue:area.wrappedValue)
-        _draftPrecise=State(initialValue:precise.wrappedValue)
-        _preferred=State(initialValue:precise.wrappedValue)
+        _draft=State(initialValue:HeatmapSettingsDraft(grouping:grouping.wrappedValue,
+            area:area.wrappedValue,precise:precise.wrappedValue))
     }
+    private func closePanel() {
+        if windowDismiss.isPresented { windowDismiss() } else { dismiss() }
+    }
+    private func apply() {
+        grouping=draft.grouping
+        area=draft.area
+        precise=draft.precise
+        closePanel()
+    }
+    private let dp:CGFloat=0.9375
     var body:some View {
-        VStack(alignment:.leading,spacing:16) {
-            Text("显示设置").font(.system(size:22,weight:.bold))
-            Text("方块面积").font(.system(size:13)).foregroundStyle(Ink.muted)
-            choices(["总市值","成交额"],selection:$draftArea)
-            Text("行业分组").font(.system(size:13)).foregroundStyle(Ink.muted)
-            choices(["一级行业","二级行业","不分行业"],selection:$draftGrouping)
-            Toggle("精确到个股",isOn:$draftPrecise)
-                .toggleStyle(AndroidLabeledToggleStyle()).disabled(draftGrouping=="不分行业")
-                .padding(.horizontal,8)
-            HStack(spacing:10) {
-                Button("取消") { closePanel() }.buttonStyle(.plain)
-                    .frame(maxWidth:.infinity,minHeight:38).background(Ink.pill,in:RoundedRectangle(cornerRadius:12))
-                Button {
-                    grouping=draftGrouping; area=draftArea; precise=draftPrecise; closePanel()
-                } label: {
-                    Text("确定").fontWeight(.semibold).frame(maxWidth:.infinity,minHeight:38)
-                        .foregroundStyle(Ink.background).background(Ink.text,in:RoundedRectangle(cornerRadius:12))
-                }.buttonStyle(.plain)
-            }.padding(.top,6)
-        }.padding(22).frame(maxWidth:.infinity,maxHeight:.infinity,alignment:.topLeading)
-            .onChange(of:draftGrouping) { old,new in
-                if new=="不分行业" { preferred=draftPrecise; draftPrecise=true }
-                else if old=="不分行业" { draftPrecise=preferred }
+        VStack(alignment:.leading,spacing:0) {
+            Capsule().fill(Ink.muted.opacity(0.55)).frame(width:38*dp,height:4*dp)
+                .frame(maxWidth:.infinity).padding(.bottom,16*dp)
+                .accessibilityHidden(true)
+            Text("显示设置").font(.system(size:20*dp,weight:.bold))
+                .foregroundStyle(Ink.text).padding(.bottom,12*dp)
+            sectionLabel("方块面积")
+            AndroidSegmentControl(options:HeatmapSettingsDraft.areas,
+                selection:Binding(get:{draft.area},set:{draft.selectArea($0)}),title:{$0})
+                .padding(.top,7*dp)
+            sectionLabel("行业分组").padding(.top,16*dp)
+            AndroidSegmentControl(options:HeatmapSettingsDraft.groups,
+                selection:Binding(get:{draft.grouping},set:{draft.selectGrouping($0)}),title:{$0})
+                .padding(.top,7*dp)
+            Toggle("精确到个股",isOn:Binding(get:{draft.precise},set:{draft.setPrecise($0)}))
+                .toggleStyle(AndroidLabeledToggleStyle())
+                .font(.system(size:15*dp))
+                .padding(.horizontal,9*dp)
+                .frame(minHeight:54*dp)
+                .disabled(!draft.canEditPrecision)
+                .opacity(draft.canEditPrecision ? 1 : 0.5)
+                .accessibilityHint(draft.canEditPrecision ? "" : "不分行业时始终显示个股")
+            Spacer(minLength:12*dp)
+            HStack(spacing:10*dp) {
+                AndroidActionButton(title:"取消",style:.secondary) { closePanel() }
+                AndroidActionButton(title:"确定",style:.primary) { apply() }
             }
-            .onExitCommand { closePanel() }
+        }
+        .padding(.horizontal,20*dp).padding(.top,12*dp).padding(.bottom,18*dp)
+        .frame(maxWidth:.infinity,maxHeight:.infinity,alignment:.topLeading)
+        .onExitCommand { closePanel() }
     }
-    private func choices(_ values:[String],selection:Binding<String>) -> some View {
-        AndroidSegmentControl(options:values,selection:selection,title:{$0})
+    private func sectionLabel(_ title:String) -> some View {
+        Text(title).font(.system(size:13*dp)).foregroundStyle(Ink.muted)
     }
 }
 struct HeatmapList:View {

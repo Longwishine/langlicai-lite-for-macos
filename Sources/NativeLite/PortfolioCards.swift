@@ -209,7 +209,7 @@ enum HoldingsWeatherSamples {
         return positions.compactMap { p in
             let cal=ExchangeCalendar.calendar(p.currency)
             let today=cal.startOfDay(for:now)
-            if p.currency != .usd && !(2026...2027).contains(cal.component(.year,from:today)) { return nil }
+            guard ExchangeCalendar.supported(today,p.currency) else { return nil }
             let mark=advanced ? extended[p.symbol].flatMap { m -> ExtendedMark? in
                 guard [.pre,.post,.night].contains(phase), !m.snapshot, m.isCurrent(clock:markClock) else { return nil }
                 return m

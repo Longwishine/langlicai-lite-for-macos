@@ -9,8 +9,7 @@ enum SessionBadgeKind:String {
     /// Market clock used by the heatmap's smart-session control.
     static func marketClock(now:Date) -> Self {
         if ExchangeCalendar.weekendWindow(now) != nil {
-            let day=ExchangeCalendar.calendar(.usd).component(.weekday,from:now)
-            return day==1 || day==7 ? .weekend : .closed
+            return WeekendMarket.isRealWeekend(now) ? .weekend : .closed
         }
         switch ExchangeCalendar.phase(now) {
         case .pre: return .pre
