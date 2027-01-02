@@ -34,6 +34,11 @@ enum ShareCanvas {
         CTLineDraw(l,c)
         c.restoreGState()
     }
+    static func textWidth(_ value:String,size:CGFloat,bold:Bool) -> CGFloat {
+        let font=shareFont(size,bold:bold,containsCJK:value.unicodeScalars.contains { (0x4e00...0x9fff).contains($0.value) })
+        let line=CTLineCreateWithAttributedString(NSAttributedString(string:value,attributes:[.font:font]))
+        return CGFloat(CTLineGetTypographicBounds(line,nil,nil,nil))
+    }
     static func rule(_ c:CGContext,_ x:CGFloat,_ y:CGFloat,_ end:CGFloat,_ dark:Bool) {
         c.setStrokeColor(color(dark ? 0xffffff : 0x000000,dark ? 0.133 : 0.086))
         c.setLineWidth(1.5)
@@ -151,14 +156,17 @@ enum ShareCanvas {
             left+=width(part,size*factor*scale)
         }
     }
-    static func card(_ c:CGContext,_ rect:CGRect,_ radius:CGFloat,_ dark:Bool) {
+    static func card(_ c:CGContext,_ rect:CGRect,_ radius:CGFloat,_ dark:Bool,tinted:Bool=false) {
         let path=CGPath(roundedRect:rect,cornerWidth:radius,cornerHeight:radius,transform:nil)
         c.saveGState(); c.addPath(path); c.clip()
-        gradient(c,rect,dark ? [color(0x202022),color(0x171719)] : [color(0xffffff),color(0xf6f8fb)],
+        gradient(c,rect,dark ? [color(tinted ? 0x262321 : 0x202022),color(0x171719)] : [color(tinted ? 0xfbf7f2 : 0xffffff),color(0xf6f8fb)],
                  rect.origin,CGPoint(x:rect.maxX,y:rect.maxY))
         c.restoreGState()
-        c.addPath(path); c.setStrokeColor(color(dark ? 0xeed7be : 0xdde2ea,dark ? 0.24 : 1))
-        c.setLineWidth(1.25); c.strokePath()
+        c.saveGState(); c.addPath(path); c.setLineWidth(1.25); c.replacePathWithStrokedPath(); c.clip()
+        let edge=dark ? [color(tinted ? 0xf6d6b6 : 0xeed7be,tinted ? 123/255.0 : 73/255.0),color(0xffffff,23/255.0),color(0xdcc5a9,50/255.0)]
+            : [color(tinted ? 0xd7c2a8 : 0xdde2ea),color(0xe6ebf1),color(0xd3d9e2)]
+        gradient(c,rect,edge,rect.origin,CGPoint(x:rect.maxX,y:rect.maxY))
+        c.restoreGState()
     }
     static func canvas(_ draw:@escaping (CGContext)->Void) -> some View {
         Canvas { context,_ in

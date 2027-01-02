@@ -9,12 +9,24 @@ enum WatchlistElapsed {
 }
 /// The single-pick artwork includes the other return period as a separate row.
 enum WatchlistShareComparison {
+    /// Android rounds session change to four decimal places before ranking.
+    /// Since-added returns retain their full precision until display.
+    static func rate(price:Decimal?,base:Decimal?,sinceAdded:Bool) -> Decimal? {
+        guard let price, let base, price>0, base>0 else { return nil }
+        var result=(price-base)*100/base
+        if !sinceAdded {
+            var rounded=Decimal.zero
+            NSDecimalRound(&rounded,&result,4,.plain)
+            return rounded
+        }
+        return result
+    }
     static func secondary(sinceAdded:Bool,price:Decimal?,reference:Decimal?,previousClose:Decimal?,
                           held:Bool,session:String?) -> (label:String,value:String)? {
         guard let price, price>0, let base=sinceAdded ? previousClose : reference, base>0 else { return nil }
-        let change=price-base
+        guard let value=rate(price:price,base:base,sinceAdded:!sinceAdded) else { return nil }
         let label=sinceAdded ? (session.map {$0+"涨跌"} ?? "今日涨跌") : (held ? "开仓至今" : "加入至今")
-        return (label,(change>0 ? "+" : "")+percent(change,base).replacingOccurrences(of:"-",with:"−"))
+        return (label,WatchlistArtwork.formattedDecimalRate(value))
     }
 }
 enum WatchlistOrdering {
@@ -660,11 +672,12 @@ struct WatchlistCard: View {
             let label=sinceAdded ? (held.contains(s) ? "开仓价" : "加入时价") : (session == nil ? "昨收" : "基准价")
             let days=elapsed(s)
             let dayLabel=days.isEmpty ? nil : String(days.dropFirst().dropLast()).replacingOccurrences(of:"d",with:"天")
-            return WatchArtworkRow(symbol:s,name:name(s),value:sinceAdded ? since(s) : changeText(s),
+            let rawRate=WatchlistShareComparison.rate(price:q?.price,base:reference,sinceAdded:sinceAdded)
+            return WatchArtworkRow(symbol:s,name:name(s),value:rawRate.map {WatchlistArtwork.formattedDecimalRate($0)} ?? "—",
                 price:q.map { quoteMoney($0.price,currencyForSymbol(s)) },
                 positive:sinceAdded ? rowQuote(s).flatMap { q in store.watchReference(s).map { q.price >= $0 } } : change(s).map { $0 >= 0 },
                 held:held.contains(s),refLabel:label,reference:reference.map {quoteMoney($0,currencyForSymbol(s))},
-                daysLabel:sinceAdded ? dayLabel : nil,sessionLabel:session)
+                daysLabel:sinceAdded ? dayLabel : nil,sessionLabel:session,rawRate:rawRate)
         }
         if rows.count == 1,let row=rows.first,row.rate != nil {
             let q=rowQuote(row.symbol)
@@ -701,9 +714,26 @@ struct WatchArtworkRow {
     var reference:String?=nil
     var daysLabel:String?=nil
     var sessionLabel:String?=nil
+    var rawRate:Decimal?=nil
+    var decimalRate:Decimal? {
+        if let rawRate { return rawRate }
+        let normalized=value.replacingOccurrences(of:"%",with:"").replacingOccurrences(of:"−",with:"-")
+            .trimmingCharacters(in:.whitespacesAndNewlines)
+        return Decimal(string:normalized,locale:Locale(identifier:"en_US_POSIX"))
+    }
     var rate:Double? {
-        Double(value.replacingOccurrences(of:"%",with:"").replacingOccurrences(of:"−",with:"-")
-            .trimmingCharacters(in:.whitespacesAndNewlines))
+        decimalRate.map {NSDecimalNumber(decimal:$0).doubleValue}
+    }
+}
+struct WatchlistShareHeaderLayout {
+    let titleMaxWidth:CGFloat
+    let badge:CGRect?
+    init(title:String,filter:String) {
+        let badgeWidth=filter.isEmpty || filter == "全部" ? 0 : ShareCanvas.textWidth(filter,size:20,bold:true)+28
+        titleMaxWidth=max(1,936-(badgeWidth>0 ? badgeWidth+16 : 0))
+        let titleWidth=min(ShareCanvas.textWidth(title,size:28,bold:true),titleMaxWidth)
+        let x=72+titleWidth+16
+        badge=badgeWidth>0 && x+badgeWidth<=1008.001 ? CGRect(x:x,y:206,width:badgeWidth,height:32) : nil
     }
 }
 struct WatchlistArtwork:View {
@@ -728,9 +758,13 @@ struct WatchlistArtwork:View {
         guard n.isFinite else { return "—" }
         return (n>0 ? "+" : n<0 ? "−" : "")+String(format:"%.2f%%",abs(n))
     }
-    private func pct(_ n:Double) -> String { Self.formattedRate(n) }
+    static func formattedDecimalRate(_ n:Decimal) -> String {
+        var magnitude=absDecimal(n), rounded=Decimal.zero
+        NSDecimalRound(&rounded,&magnitude,2,.plain)
+        return (n>0 ? "+" : n<0 ? "−" : "")+String(format:"%.2f%%",NSDecimalNumber(decimal:rounded).doubleValue)
+    }
     private func tint(_ row:WatchArtworkRow) -> UInt32 { (row.rate ?? 0)<0 ? down : (row.rate ?? 0)>0 ? up : muted }
-    private func rateText(_ row:WatchArtworkRow) -> String { row.rate.map(pct) ?? "—" }
+    private func rateText(_ row:WatchArtworkRow) -> String { row.decimalRate.map(Self.formattedDecimalRate) ?? "—" }
     private var stageTop:CGFloat { 420 }
     private var ribbonTop:CGFloat { stageTop+(ranked.isEmpty ? 16 : 420) }
     private var ledgerTop:CGFloat { ribbonTop+74 }
@@ -765,7 +799,15 @@ struct WatchlistArtwork:View {
     }
     var body:some View {
         let (spots,overflow)=places
-        let avg=rates.isEmpty ? nil : rates.reduce(0,+)/Double(rates.count)
+        let title=sinceAdded ? "自选清单 · 加入至今平均涨跌" : "自选清单 · 最新行情平均涨跌"
+        let header=WatchlistShareHeaderLayout(title:title,filter:filter)
+        let decimalRates=rows.compactMap(\.decimalRate)
+        let avg:Decimal? = {
+            guard !decimalRates.isEmpty else { return nil }
+            var mean=decimalRates.reduce(Decimal.zero,+)/Decimal(decimalRates.count), rounded=Decimal.zero
+            NSDecimalRound(&rounded,&mean,4,.plain)
+            return rounded
+        }()
         let wins=rates.filter {$0>0}.count, losses=rates.filter {$0<0}.count
         let missing=rows.count-rates.count
         ZStack(alignment:.topLeading) {
@@ -777,7 +819,13 @@ struct WatchlistArtwork:View {
                 ShareCanvas.masthead(c,left:72,top:72,logo:60,title:34,white:white,muted:muted,dark:dark)
                 t(sample ? "示例预览" : ShareCanvas.stamp(),1008,113,26,muted,false,1,420)
                 ShareCanvas.rule(c,72,178,1008,dark)
-                if let avg { ShareCanvas.percentage(c,pct(avg),66,360,128,white,maxWidth:620) }
+                t(title,72,232,28,white,true,0,header.titleMaxWidth)
+                if let badge=header.badge {
+                    c.addPath(CGPath(roundedRect:badge,cornerWidth:11,cornerHeight:11,transform:nil))
+                    c.setFillColor(ShareCanvas.color(dark ? 0x2c2f37 : 0xf3ede3)); c.fillPath()
+                    t(filter,badge.minX+14,229,20,muted,true,0,badge.width-28)
+                }
+                if let avg { ShareCanvas.percentage(c,Self.formattedDecimalRate(avg),66,360,128,white,maxWidth:620) }
                 else { ShareCanvas.number(c,"—",66,360,128,white,maxWidth:620) }
                 let pill=CGPath(roundedRect:CGRect(x:720,y:292,width:288,height:58),cornerWidth:29,cornerHeight:29,transform:nil)
                 c.addPath(pill); c.setFillColor(ShareCanvas.color(white,0.08)); c.fillPath()
@@ -890,7 +938,6 @@ struct WatchlistArtwork:View {
             }.frame(width:540,height:height/2)
             footerBrand
             ArtworkBrandMark(size:30).position(x:51,y:51)
-            headerTitle
             ForEach([3,4,1,2,0].filter {$0<spots.count},id:\.self) { i in
                 ShareCoin(symbol:ranked[i].symbol,diameter:spots[i].d/2,tilt:[-4,-9,8,-14,13][i],dark:dark)
                     .position(x:spots[i].x/2,y:spots[i].y/2)
@@ -909,16 +956,5 @@ struct WatchlistArtwork:View {
             watchlistTitle("MyPicks Watchlist").font(.system(size:11.5,weight:.bold))
                 .foregroundStyle(Color(cgColor:ShareCanvas.color(muted)))
         }.frame(width:468,alignment:.leading).position(x:270,y:footer/2+24)
-    }
-    private var headerTitle:some View {
-        HStack(spacing:5) {
-            Text(sinceAdded ? "自选清单 · 加入至今平均涨跌" : "自选清单 · 最新行情平均涨跌")
-                .font(.system(size:14,weight:.bold)).lineLimit(1).minimumScaleFactor(0.65)
-            if filter != "全部" {
-                Text(filter).font(.system(size:10,weight:.bold)).padding(.horizontal,7).padding(.vertical,3)
-                    .background(Ink.pill,in:RoundedRectangle(cornerRadius:5))
-            }
-        }.foregroundStyle(dark ? Color(white:0.95) : Color(white:0.12))
-            .frame(width:468,height:20,alignment:.leading).position(x:270,y:111)
     }
 }

@@ -21,6 +21,10 @@ struct WelcomePanel:View {
         let chart:Bool
     }
     private let releases:[(String,[Highlight])]=[
+        ("0.10.183",[
+            .init(title:"分享卡片样式",detail:"对齐自选分享标题、筛选标签及各分享卡的渐变描边。",chart:false)]),
+        ("0.10.182",[
+            .init(title:"自选分享统计",detail:"表现分布与排名使用未格式化的涨跌幅，保留微小涨跌的方向。",chart:false)]),
         ("0.10.181",[
             .init(title:"标的详情分享",detail:"详情页分享同步显示另一时间口径的涨跌幅。",chart:false)]),
         ("0.10.180",[
