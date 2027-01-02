@@ -506,7 +506,7 @@ struct WatchlistCard: View {
             Text(changeText(s)).font(.system(size:11,weight:.semibold))
                 .foregroundStyle(d.map(Ink.movement) ?? Ink.muted)
                 .padding(.horizontal,5).padding(.vertical,2)
-                .background((d.map(Ink.movement) ?? Ink.muted).opacity(0.12),in:RoundedRectangle(cornerRadius:5))
+                .background(Ink.changeBadge(d),in:RoundedRectangle(cornerRadius:6))
         }
         return ZStack {
           Group {

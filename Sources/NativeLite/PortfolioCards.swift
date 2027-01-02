@@ -550,7 +550,7 @@ struct HoldingRow: View {
                 Text((delta>0 ? "+" : "")+percent(delta,previous))
                     .font(.system(size:compact ? 10 : 18,weight:.semibold))
                     .foregroundStyle(Ink.movement(delta)).padding(.horizontal,compact ? 5 : 10).padding(.vertical,3)
-                    .background(Ink.pill,in:RoundedRectangle(cornerRadius:9))
+                    .background(compact ? Ink.changeBadge(delta) : Ink.pill,in:RoundedRectangle(cornerRadius:compact ? 6 : 9))
             } else {
                 Text("—").font(.caption).foregroundStyle(Ink.muted)
             }

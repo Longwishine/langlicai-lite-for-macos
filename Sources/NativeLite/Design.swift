@@ -3,11 +3,11 @@ import AppKit
 import Charts
 
 enum Ink {
-    static func adaptive(_ dark: UInt32, _ light: UInt32) -> Color {
+    static func adaptive(_ dark: UInt32, _ light: UInt32, darkAlpha:CGFloat=1, lightAlpha:CGFloat=1) -> Color {
         Color(nsColor:NSColor(name:nil) { appearance in
             let isDark = appearance.bestMatch(from:[.darkAqua,.aqua]) == .darkAqua
             let v = isDark ? dark : light
-            return NSColor(red:CGFloat((v >> 16) & 255)/255,green:CGFloat((v >> 8) & 255)/255,blue:CGFloat(v & 255)/255,alpha:1)
+            return NSColor(red:CGFloat((v >> 16) & 255)/255,green:CGFloat((v >> 8) & 255)/255,blue:CGFloat(v & 255)/255,alpha:isDark ? darkAlpha : lightAlpha)
         })
     }
     static let background = adaptive(0x0e0e0e,0xf4f5f7)
@@ -26,12 +26,18 @@ enum Ink {
     static let stroke = adaptive(0x3a3a3e,0xe1e4e8)
     static let up = adaptive(0x7dcd9e,0x148e52)
     static let down = adaptive(0xe8807a,0xce3e38)
+    static let upBadge = adaptive(0x7dcd9e,0x148e52,darkAlpha:0.15,lightAlpha:0.118)
+    static let downBadge = adaptive(0xe8807a,0xce3e38,darkAlpha:0.15,lightAlpha:0.118)
     static let canvasMid = adaptive(0x0a0a0a,0xeff1f5)
     static let controlTop = adaptive(0x232428,0xffffff)
     static let controlBottom = adaptive(0x1d1e22,0xf7f8fb)
     static let glassPillTop = adaptive(0x2c2e33,0xf0f2f6)
     static let glassPillBottom = adaptive(0x26282c,0xe9ecf2)
     static func movement(_ v: Decimal) -> Color { v > 0 ? up : v < 0 ? down : muted }
+    static func changeBadge(_ value:Decimal?) -> Color {
+        guard let value, value != 0 else { return pill }
+        return value>0 ? upBadge : downBadge
+    }
 }
 struct Surface: ViewModifier {
     var hero = false
