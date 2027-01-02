@@ -364,76 +364,76 @@ struct HoldingsArtwork:View {
             }
         }.frame(width:484)
     }
-    private var hasLedgerAmounts:Bool { showAmounts && rows.contains { rowAmount($0) != nil } }
+    private var hasLedgerAmounts:Bool { showAmounts && !rows.isEmpty }
+    private var shareWhite:UInt32 { dark ? 0xf4f3f0 : 0x14171d }
+    private var shareMuted:UInt32 { dark ? 0xaaa9aa : 0x646c7a }
+    private var shareFaint:UInt32 { dark ? 0x6b717c : 0xa39c90 }
+    private func shareTint(_ value:Decimal?) -> UInt32 {
+        guard let value else { return shareMuted }
+        return value<0 ? (dark ? 0xff938a : 0xcc3b35) : (dark ? 0x89d5b4 : 0x12894f)
+    }
+    private func sharePill(_ c:CGContext,rect:CGRect,value:Decimal?,compact:Bool) {
+        let fill:UInt32 = value == nil ? (dark ? 0x2c2f37 : 0xf3ede3)
+            : value!<0 ? (dark ? 0x45282a : 0xfbe9e8) : (dark ? 0x1f3a2e : 0xe6f4ec)
+        c.setFillColor(ShareCanvas.color(fill))
+        c.addPath(CGPath(roundedRect:rect,cornerWidth:rect.height/2,cornerHeight:rect.height/2,transform:nil))
+        c.fillPath()
+        if let value {
+            ShareCanvas.number(c,rate(value),rect.midX,rect.midY+(compact ? 8 : 10),
+                               compact ? 22 : 27,shareTint(value),align:0.5,maxWidth:rect.width-16)
+        } else {
+            ShareCanvas.text(c,compact ? "等待" : "等待行情",rect.midX,rect.midY+(compact ? 7 : 9),
+                             compact ? 20 : 22,dark ? 0xe7bc96 : 0x8a653e,bold:true,align:0.5,maxWidth:rect.width-16)
+        }
+    }
     private func singleCell(_ row:HoldingShareRow) -> some View {
         let layout=HoldingShareLayout.singleRow(amounts:hasLedgerAmounts)
         return ZStack(alignment:.topLeading) {
+            ShareCanvas.canvas { c in
+                ShareCanvas.text(c,displayName(row),120,50,29,shareWhite,bold:true,maxWidth:layout.nameWidth*2)
+                let cost=row.referencePrice.map {money($0,row.position.currency)} ?? "—"
+                let price=row.quote.map {money($0.price,row.position.currency)} ?? "—"
+                ShareCanvas.number(c,"成本 "+cost+"  ·  现价 "+price,120,90,21,shareFaint,maxWidth:layout.nameWidth*2)
+                ShareCanvas.number(c,share(row),layout.weightX*2,52,24,shareWhite,maxWidth:layout.barWidth*2)
+                let bar=CGRect(x:layout.weightX*2,y:70,width:layout.barWidth*2,height:8)
+                c.setFillColor(ShareCanvas.color(dark ? 0x2e323a : 0xefe9df))
+                c.addPath(CGPath(roundedRect:bar,cornerWidth:4,cornerHeight:4,transform:nil)); c.fillPath()
+                let maxWeight=ranked.first?.weight ?? 0
+                if let weight=row.weight, weight>0, maxWeight>0 {
+                    let ratio=NSDecimalNumber(decimal:weight/maxWeight).doubleValue
+                    let fill=CGRect(x:bar.minX,y:bar.minY,width:min(bar.width,max(6,bar.width*CGFloat(ratio))),height:bar.height)
+                    c.setFillColor(ShareCanvas.color(shareWhite,dark ? 190/255.0 : 210/255.0))
+                    c.addPath(CGPath(roundedRect:fill,cornerWidth:4,cornerHeight:4,transform:nil)); c.fillPath()
+                }
+                if hasLedgerAmounts {
+                    let amount=rowAmount(row)
+                    ShareCanvas.number(c,amount.map {money($0,currency,signed:true)} ?? "—",738,67,25,
+                                       shareTint(row.rate),align:1,maxWidth:150)
+                }
+                sharePill(c,rect:CGRect(x:756,y:32,width:176,height:52),value:row.rate,compact:false)
+            }.frame(width:484,height:58)
             ShareMiniCoin(symbol:row.position.symbol,diameter:33,dark:dark).position(x:33,y:29)
-            Text(displayName(row)).font(.system(size:14.5,weight:.bold))
-                .lineLimit(1).truncationMode(.tail)
-                .frame(width:layout.nameWidth,alignment:.leading)
-                .position(x:60+layout.nameWidth/2,y:22)
-            Text(priceLine(row)).font(.system(size:10.5)).foregroundStyle(muted)
-                .lineLimit(1).minimumScaleFactor(0.65)
-                .frame(width:layout.nameWidth,alignment:.leading)
-                .position(x:60+layout.nameWidth/2,y:44)
-            Text(share(row)).font(.system(size:12,weight:.medium)).lineLimit(1)
-                .frame(width:layout.barWidth,alignment:.leading)
-                .position(x:layout.weightX+layout.barWidth/2,y:23)
-            weightBar(row).frame(width:layout.barWidth,height:4)
-                .position(x:layout.weightX+layout.barWidth/2,y:37)
-            if let right=layout.amountRight {
-                let amount=rowAmount(row)
-                Text(amount.map {money($0,currency,signed:true)} ?? "—")
-                    .font(.system(size:12.5,weight:.medium)).foregroundStyle(color(amount))
-                    .lineLimit(1).minimumScaleFactor(0.6)
-                    .frame(width:75,alignment:.trailing).position(x:right-37.5,y:29)
-            }
-            ratePill(row.rate).frame(width:layout.pillWidth,height:26)
-                .position(x:layout.pillCenter,y:29)
         }.frame(width:484,height:58)
     }
     private func displayName(_ row:HoldingShareRow) -> String {
         row.name == row.position.symbol ? row.position.symbol : row.name+" ("+row.position.symbol+")"
     }
-    private func priceLine(_ row:HoldingShareRow) -> String {
-        let cost=row.referencePrice.map {money($0,row.position.currency)} ?? "—"
-        let price=row.quote.map {money($0.price,row.position.currency)} ?? "—"
-        return "成本 "+cost+"  ·  现价 "+price
-    }
     private func rowAmount(_ row:HoldingShareRow) -> Decimal? {
         guard let value=row.value, let cost=row.cost else { return nil }
         return value-cost
     }
-    private func ratePill(_ value:Decimal?) -> some View {
-        Text(value == nil ? "等待行情" : rate(value)).font(.system(size:13.5,weight:.medium))
-            .lineLimit(1).minimumScaleFactor(0.6)
-            .foregroundStyle(color(value)).frame(width:88,height:26)
-            .background(pillBackground(value),in:Capsule())
-    }
-    private func weightBar(_ row:HoldingShareRow) -> some View {
-        GeometryReader { g in
-            let top=ranked.first?.weight ?? 0
-            let ratio=top>0 ? NSDecimalNumber(decimal:(row.weight ?? 0)/top).doubleValue : 0
-            ZStack(alignment:.leading) {
-                Capsule().fill(muted.opacity(0.2))
-                if ratio>0 { Capsule().fill(fg.opacity(0.75)).frame(width:min(g.size.width,max(3,g.size.width*CGFloat(ratio)))) }
-            }
-        }
-    }
     private func gridCell(_ row:HoldingShareRow) -> some View {
-        HStack(spacing:6) {
-            ShareMiniCoin(symbol:row.position.symbol,diameter:24,dark:dark)
-            VStack(alignment:.leading,spacing:3) {
-                Text(displayName(row)).font(.system(size:12,weight:.bold)).lineLimit(1).minimumScaleFactor(0.65)
-                Text(row.weight == nil ? row.name : "占比 "+share(row))
-                    .font(.system(size:10)).foregroundStyle(muted).lineLimit(1)
-            }.frame(maxWidth:.infinity,alignment:.leading)
-            Text(row.rate == nil ? "等待" : rate(row.rate)).font(.system(size:11,weight:.medium))
-                .foregroundStyle(row.rate == nil ? muted : color(row.rate)).frame(width:68,height:22)
-                .background(pillBackground(row.rate),in:Capsule())
-        }.padding(.horizontal,7).frame(maxWidth:.infinity,minHeight:48)
-            .background(card,in:RoundedRectangle(cornerRadius:10))
+        ZStack(alignment:.topLeading) {
+            ShareCanvas.canvas { c in
+                let rect=CGRect(x:0,y:0,width:452,height:96)
+                c.setFillColor(ShareCanvas.color(dark ? 0x2c2f37 : 0xf3ede3,dark ? 130/255.0 : 140/255.0))
+                c.addPath(CGPath(roundedRect:rect,cornerWidth:20,cornerHeight:20,transform:nil)); c.fillPath()
+                ShareCanvas.text(c,displayName(row),80,42,25,shareWhite,bold:true,maxWidth:228)
+                ShareCanvas.number(c,row.weight == nil ? row.name : "占比 "+share(row),80,73,19,shareMuted,maxWidth:228)
+                sharePill(c,rect:CGRect(x:302,y:26,width:136,height:44),value:row.rate,compact:true)
+            }.frame(width:226,height:48)
+            ShareMiniCoin(symbol:row.position.symbol,diameter:24,dark:dark).position(x:21,y:24)
+        }.frame(width:226,height:48)
     }
     private var footer:some View {
         VStack(spacing:14) {

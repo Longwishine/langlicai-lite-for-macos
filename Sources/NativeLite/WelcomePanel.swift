@@ -21,6 +21,8 @@ struct WelcomePanel:View {
         let chart:Bool
     }
     private let releases:[(String,[Highlight])]=[
+        ("0.10.191",[
+            .init(title:"持仓分享拼图",detail:"对齐双列持仓卡、单行金额和文字截断，统一分享图字体。",chart:false)]),
         ("0.10.190",[
             .init(title:"紧凑分时图",detail:"对齐曲线边距、末端圆点及无行情时的虚线占位。",chart:true)]),
         ("0.10.189",[

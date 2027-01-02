@@ -101,6 +101,25 @@ final class HoldingShareTests:XCTestCase {
         XCTAssertEqual(image.width,540)
         XCTAssertGreaterThan(image.height,500)
     }
+    @MainActor func testSingleAndGridArtworkRenderAtBothAmountSettings() throws {
+        let symbols=["AAPL","MSFT","NVDA","AMZN","GOOGL","MU","AMD","QCOM"]
+        let now=Date()
+        let positions=symbols.enumerated().map { i,s in
+            Position(symbol:s,name:"Long issuer name "+s,currency:.usd,shares:Decimal(10-i),cost:Decimal((10-i)*100))
+        }
+        let quotes=Dictionary(uniqueKeysWithValues:symbols.map {
+            ($0,Quote(symbol:$0,name:$0,price:110,previousClose:105,sourceTime:now,fetchedAt:now))
+        })
+        for count in [1,6,7,8] {
+            for amounts in [false,true] {
+                let artwork=HoldingsArtwork(positions:Array(positions.prefix(count)),quotes:quotes,fx:nil,
+                    currency:.usd,showAmounts:amounts,dark:true,sample:true)
+                let image=try XCTUnwrap(ImageRenderer(content:artwork).cgImage)
+                XCTAssertEqual(image.width,540)
+                XCTAssertGreaterThan(image.height,400)
+            }
+        }
+    }
     @MainActor func testArtworkPreviewFixture() throws {
         guard let path=ProcessInfo.processInfo.environment["NATIVE_LITE_ARTWORK_OUTPUT"] else {
             throw XCTSkip("仅在显式生成合成预览时运行")

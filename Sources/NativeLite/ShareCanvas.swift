@@ -12,26 +12,32 @@ enum ShareCanvas {
             NativeTypography.register()
             if let font=NSFont(name:"NotoSansCJKsc-Bold",size:size) { return font }
         }
-        return NSFont.systemFont(ofSize:size,weight:bold ? .bold : .regular)
+        return bold ? NativeTypography.androidBold(size) : NativeTypography.androidRegular(size)
+    }
+    /// Android's text labels use an end ellipsis at the requested size.
+    /// Numeric labels have a separate fitting policy in number().
+    static func textLine(_ value:String,size:CGFloat,rgb:UInt32,bold:Bool,maxWidth:CGFloat) -> CTLine {
+        let font=shareFont(size,bold:bold,containsCJK:value.unicodeScalars.contains { (0x4e00...0x9fff).contains($0.value) })
+        let attrs:[NSAttributedString.Key:Any]=[
+            .font:font,.foregroundColor:NSColor(cgColor:color(rgb)) ?? .white
+        ]
+        let line=CTLineCreateWithAttributedString(NSAttributedString(string:value,attributes:attrs))
+        guard maxWidth>0 else { return CTLineCreateWithAttributedString(NSAttributedString(string:"")) }
+        guard CGFloat(CTLineGetTypographicBounds(line,nil,nil,nil))>maxWidth else { return line }
+        let token=CTLineCreateWithAttributedString(NSAttributedString(string:"…",attributes:attrs))
+        return CTLineCreateTruncatedLine(line,Double(maxWidth),.end,token)
+            ?? CTLineCreateWithAttributedString(NSAttributedString(string:""))
     }
     static func text(_ c:CGContext,_ value:String,_ x:CGFloat,_ y:CGFloat,_ size:CGFloat,_ rgb:UInt32,
                      bold:Bool=false, align:CGFloat=0, maxWidth:CGFloat=940) {
         guard !value.isEmpty else { return }
-        func line(_ s:CGFloat) -> CTLine {
-            let font=shareFont(s,bold:bold,containsCJK:value.unicodeScalars.contains { (0x4e00...0x9fff).contains($0.value) })
-            return CTLineCreateWithAttributedString(NSAttributedString(string:value,attributes:[
-                .font:font,.foregroundColor:NSColor(cgColor:color(rgb)) ?? .white
-            ]))
-        }
-        var l=line(size)
-        let width=CGFloat(CTLineGetTypographicBounds(l,nil,nil,nil))
-        if width>maxWidth { l=line(size*maxWidth/width) }
-        let w=CGFloat(CTLineGetTypographicBounds(l,nil,nil,nil))
+        let line=textLine(value,size:size,rgb:rgb,bold:bold,maxWidth:maxWidth)
+        let width=CGFloat(CTLineGetTypographicBounds(line,nil,nil,nil))
         c.saveGState()
-        c.translateBy(x:x-w*align,y:y)
+        c.translateBy(x:x-width*align,y:y)
         c.scaleBy(x:1,y:-1)
         c.textPosition = .zero
-        CTLineDraw(l,c)
+        CTLineDraw(line,c)
         c.restoreGState()
     }
     static func textWidth(_ value:String,size:CGFloat,bold:Bool) -> CGFloat {
@@ -104,7 +110,7 @@ enum ShareCanvas {
         guard !value.isEmpty else { return }
         func line(_ size:CGFloat) -> CTLine {
             CTLineCreateWithAttributedString(NSAttributedString(string:value,attributes:[
-                .font:NSFont.systemFont(ofSize:size,weight:.medium),.foregroundColor:NSColor(cgColor:color(rgb)) ?? .white
+                .font:NativeTypography.androidMedium(size),.foregroundColor:NSColor(cgColor:color(rgb)) ?? .white
             ]))
         }
         var l=line(size)
@@ -115,7 +121,7 @@ enum ShareCanvas {
         c.textPosition = .zero; CTLineDraw(l,c); c.restoreGState()
     }
     static func wordmark(_ c:CGContext,_ x:CGFloat,_ y:CGFloat,_ size:CGFloat,_ muted:UInt32,dark:Bool) {
-        let font=NSFont.systemFont(ofSize:size,weight:.bold)
+        let font=NativeTypography.androidBold(size)
         var cursor=x
         for (part,tint) in [("Langl",muted),("i",dark ? UInt32(0xe8807a) : 0xce3e38),
                             ("ca",muted),("i",dark ? UInt32(0x7dcd9e) : 0x148e52)] {
@@ -145,7 +151,7 @@ enum ShareCanvas {
         let decimal=split.map {String(digits[$0...])} ?? ""
         let parts:[(String,CGFloat)]=[(sign,0.74),(whole,1),(decimal,0.82),("%",0.58)]
         func width(_ text:String,_ size:CGFloat) -> CGFloat {
-            (text as NSString).size(withAttributes:[.font:NSFont.systemFont(ofSize:size,weight:.medium)]).width
+            (text as NSString).size(withAttributes:[.font:NativeTypography.androidMedium(size)]).width
         }
         let total=parts.reduce(CGFloat(0)) {$0+width($1.0,size*$1.1)}+size*0.05
         let scale=min(1,maxWidth/max(1,total))

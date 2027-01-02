@@ -25,6 +25,14 @@ enum NativeTypography {
     static func androidRegular(_ size:CGFloat) -> NSFont {
         androidRegularName.flatMap { NSFont(name:$0,size:size) } ?? NSFont.systemFont(ofSize:size)
     }
+    static func androidMedium(_ size:CGFloat) -> NSFont {
+        _=androidRegularName
+        return NSFont(name:"Roboto-Medium",size:size) ?? NSFont.systemFont(ofSize:size,weight:.medium)
+    }
+    static func androidBold(_ size:CGFloat) -> NSFont {
+        _=androidRegularName
+        return NSFont(name:"Roboto-Bold",size:size) ?? NSFont.systemFont(ofSize:size,weight:.bold)
+    }
     static func regular(_ size:CGFloat) -> Font {
         androidRegularName.map { .custom($0,fixedSize:size) } ?? .system(size:size)
     }
