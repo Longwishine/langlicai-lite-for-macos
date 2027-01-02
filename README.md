@@ -2,6 +2,15 @@
 
 > **双技术路线并行**：本仓库同时维护两条 macOS 实现路线，分别对应不同分支，互不干扰、独立安装与存储数据。
 
+## 下载与版本
+
+| 版本 | 当前发布 | 适用环境 |
+| --- | --- | --- |
+| 纯原生 macOS | [下载 0.10.196 DMG](https://github.com/Longwishine/langlicai-lite-for-macos/releases/download/native-v0.10.196/LangLiCai-Lite-Native-0.10.196-macOS.dmg) · [发布详情](https://github.com/Longwishine/langlicai-lite-for-macos/releases/tag/native-v0.10.196) | macOS 14+，Apple Silicon / Intel，无需 Android 沙盒 |
+| Android 沙盒容器 | [2.0.0-alpha.8 发布](https://github.com/Longwishine/langlicai-lite-for-macos/releases/tag/v2.0.0-alpha.8) | Apple Silicon，需配置 Android Runtime |
+
+两个版本独立安装、独立保存账本。原生版的 ZIP 与校验文件也在对应发布页，供应用内更新使用。
+
 ## 两条技术路线
 
 | 分支 | 技术路线 | 核心实现 | 适用场景 | 发布标签 |
