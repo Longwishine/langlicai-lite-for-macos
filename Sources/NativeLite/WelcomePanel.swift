@@ -21,6 +21,8 @@ struct WelcomePanel:View {
         let chart:Bool
     }
     private let releases:[(String,[Highlight])]=[
+        ("0.10.176",[
+            .init(title:"流水弹层",detail:"对齐沙盒弹层宽度、圆角、表单字号与深浅色背景。",chart:false)]),
         ("0.10.175",[
             .init(title:"K 线选点",detail:"价格轴也可选取最近的蜡烛，同周期更新时保留钉选。",chart:true)]),
         ("0.10.174",[

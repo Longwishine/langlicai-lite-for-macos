@@ -2,6 +2,10 @@ import XCTest
 @testable import NativeLite
 
 final class LedgerPresentationTests:XCTestCase {
+    func testStandardDialogMatchesAndroidWidthAndRadius() {
+        XCTAssertEqual(EntryPanelMetrics.maxWidth,502.5,accuracy:0.001)
+        XCTAssertEqual(EntryPanelMetrics.radius,24.375,accuracy:0.001)
+    }
     func testEntriesFollowAndroidReverseInsertionOrderIncludingVoided() {
         let entries=[
             Entry(kind:.deposit,currency:.usd,date:Date(timeIntervalSince1970:300),amount:100),

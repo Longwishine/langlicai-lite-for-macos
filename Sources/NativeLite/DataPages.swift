@@ -601,6 +601,24 @@ enum EntryInput {
         return n
     }
 }
+/// Android limits standard dialogs to 560 dp, with 12 dp outer margins.
+enum EntryPanelMetrics {
+    static let scale:CGFloat=0.9375
+    static let maxWidth:CGFloat=(560-2*12)*scale
+    static let radius:CGFloat=26*scale
+}
+private struct EntryPanelSurface:ViewModifier {
+    func body(content:Content) -> some View {
+        let shape=RoundedRectangle(cornerRadius:EntryPanelMetrics.radius)
+        content.background(shape.fill(LinearGradient(
+            colors:[Ink.adaptive(0x212226,0xffffff,darkAlpha:0.96),Ink.adaptive(0x191a1e,0xf5f7fa,darkAlpha:0.97)],
+            startPoint:.top,endPoint:.bottom)))
+            .overlay(shape.strokeBorder(LinearGradient(
+                colors:[Ink.adaptive(0xffffff,0x000000,darkAlpha:0.15,lightAlpha:0.11),
+                        Ink.adaptive(0xffffff,0x000000,darkAlpha:0.05,lightAlpha:0.07)],
+                startPoint:.top,endPoint:.bottom),lineWidth:1))
+    }
+}
 struct EntryPanel<Content:View>:View {
     let close:()->Void
     var fitContent=false
@@ -623,8 +641,8 @@ struct EntryPanel<Content:View>:View {
                         }
                     }
                 }
-                .frame(maxWidth:520)
-                .surface(radius:24)
+                .frame(maxWidth:EntryPanelMetrics.maxWidth)
+                .modifier(EntryPanelSurface())
                 .padding(.horizontal,11).padding(.bottom,8)
                 .frame(maxWidth:.infinity)
             }
@@ -675,8 +693,8 @@ struct EntryEditor: View {
     var body: some View {
         VStack(alignment:.leading,spacing:10*0.9375) {
             Capsule().fill(Ink.muted.opacity(0.65)).frame(width:36,height:4)
-                .frame(maxWidth:.infinity).padding(.bottom,2)
-            Text(existing == nil ? "新增流水" : "编辑流水").font(.system(size:20,weight:.bold))
+                .frame(maxWidth:.infinity).padding(.bottom,6)
+            Text(existing == nil ? "新增流水" : "编辑流水").font(.system(size:20*EntryPanelMetrics.scale,weight:.bold))
             Text("时间采用本机时区").font(.system(size:13)).foregroundStyle(Ink.muted)
                 .padding(.bottom,2)
             if let maxBodyHeight {
@@ -695,13 +713,13 @@ struct EntryEditor: View {
             }
             HStack(spacing:10) {
                 Button { cancel() } label: {
-                    Text("取消").font(.system(size:15,weight:.bold))
+                    Text("取消").font(.system(size:15*EntryPanelMetrics.scale,weight:.bold))
                         .frame(maxWidth:.infinity,minHeight:48*0.9375)
                         .background(Ink.pill,in:RoundedRectangle(cornerRadius:16))
                         .overlay(RoundedRectangle(cornerRadius:16).strokeBorder(Ink.stroke,lineWidth:1))
                 }.keyboardShortcut(.cancelAction)
                 Button { save() } label: {
-                    Text("保存").font(.system(size:15,weight:.bold))
+                    Text("保存").font(.system(size:15*EntryPanelMetrics.scale,weight:.bold))
                         .foregroundStyle(Ink.adaptive(0x14161a,0xffffff))
                         .frame(maxWidth:.infinity,minHeight:48*0.9375)
                         .background(Ink.adaptive(0xe8ecf2,0x1a1e24),in:RoundedRectangle(cornerRadius:16))
@@ -763,7 +781,7 @@ struct EntryEditor: View {
         HStack(spacing:0) {
             ForEach(options,id:\.self) { item in
                 Button { selection.wrappedValue=item } label: {
-                    Text(label(item)).font(.system(size:13,weight:selection.wrappedValue==item ? .bold : .regular))
+                    Text(label(item)).font(.system(size:13*EntryPanelMetrics.scale,weight:selection.wrappedValue==item ? .bold : .regular))
                         .foregroundStyle(selection.wrappedValue==item ? Ink.text : Ink.muted)
                         .frame(maxWidth:.infinity,minHeight:36*0.9375)
                         .background(selection.wrappedValue==item ? Ink.adaptive(0x42444a,0xffffff) : .clear,in:RoundedRectangle(cornerRadius:9))
@@ -781,7 +799,7 @@ struct EntryEditor: View {
         VStack(alignment:.leading,spacing:4) {
             Text(title).font(.system(size:11.5)).foregroundStyle(Ink.muted)
             TextField("",text:value,prompt:Text(hint).foregroundStyle(Ink.muted)).textFieldStyle(.plain)
-                .font(.system(size:15)).padding(.horizontal,13)
+                .font(.system(size:15*EntryPanelMetrics.scale)).padding(.horizontal,13)
                 .frame(maxWidth:.infinity,minHeight:52*0.9375)
                 .dataSurface(radius:13.125,pill:true)
                 .accessibilityLabel(title)
@@ -1031,7 +1049,7 @@ struct LedgerActionPanel:View {
         VStack(alignment:.leading,spacing:0) {
             Capsule().fill(Ink.muted.opacity(0.65)).frame(width:36,height:4)
                 .frame(maxWidth:.infinity).padding(.bottom,15)
-            Text(confirming ? operation : "管理流水").font(.system(size:20,weight:.bold))
+            Text(confirming ? operation : "管理流水").font(.system(size:20*EntryPanelMetrics.scale,weight:.bold))
                 .padding(.bottom,11)
             if confirming {
                 Text(entry.voided ? "恢复后重新计入账本。如果导致后续余额或持仓不足，操作将被拒绝。"
@@ -1058,7 +1076,7 @@ struct LedgerActionPanel:View {
     }
     private func action(_ title:String,primary:Bool,leading:Bool=false,run:@escaping ()->Void) -> some View {
         Button(action:run) {
-            Text(title).font(.system(size:14.1,weight:leading ? .regular : .bold))
+            Text(title).font(.system(size:15*EntryPanelMetrics.scale,weight:leading ? .regular : .bold))
                 .foregroundStyle(primary ? Ink.adaptive(0x14161a,0xffffff) : Ink.text)
                 .frame(maxWidth:.infinity,minHeight:(leading ? 54 : 50)*0.9375,alignment:leading ? .leading : .center)
                 .padding(.horizontal,leading ? 14 : 0)
