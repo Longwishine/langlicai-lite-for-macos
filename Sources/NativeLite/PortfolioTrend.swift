@@ -165,14 +165,19 @@ enum PortfolioHistory {
               let root=try? JSONSerialization.jsonObject(with:data) as? [String:Any],
               let all=root["data"] as? [String:Any], let stock=all[code] as? [String:Any],
               let days=stock["data"] as? [[String:Any]] else { return [] }
-        let c=currencyForSymbol(symbol), cal=ExchangeCalendar.calendar(c)
-        let now=Date()
-        var points: [TrendBar]=[]
+        return parseTencentDays(days,currency:currencyForSymbol(symbol),now:Date(),five:five)
+    }
+    static func parseTencentDays(_ days:[[String:Any]],currency:Currency,now:Date,five:Bool) -> [TrendBar] {
+        let c=currency, cal=ExchangeCalendar.calendar(c)
+        var byTime:[Date:TrendBar]=[:]
+        var validDays=Set<Date>()
         for day in days {
             guard let date=day["date"] as? String, let rows=day["data"] as? [String],
                   let parser=ExchangeMinuteParser(date:date,calendar:cal), let anchor=parser.time("1200"),
                   let session=LiveTrendSampling.session(anchor,c) else { continue }
             let closeMinute=cal.component(.hour,from:session.close)*60+cal.component(.minute,from:session.close)
+            let dayStart=cal.startOfDay(for:anchor)
+            var hasPoints=false
             for row in rows {
                 let f=row.split(whereSeparator:{$0.isWhitespace})
                 guard f.count>=2, let stamp=parser.time(f[0]), stamp<=now, let hhmm=Int(f[0]),
@@ -180,16 +185,16 @@ enum PortfolioHistory {
                 let m=(hhmm/100)*60+hhmm%100
                 let boundary=m==closeMinute || (c == .cny && m==690) || (c == .hkd && m==720)
                 if session.contains(stamp) || boundary {
-                    points.append(TrendBar(date:stamp,open:price,high:price,low:price,close:price,source:"腾讯"))
+                    byTime[stamp]=TrendBar(date:stamp,open:price,high:price,low:price,close:price,source:"腾讯")
+                    hasPoints=true
                 }
             }
+            if hasPoints { validDays.insert(dayStart) }
         }
-        var byTime:[Date:TrendBar]=[:]
-        for point in points { byTime[point.date]=point }
         let sorted=byTime.values.sorted {$0.date<$1.date}
-        let sessions=Set(sorted.map {cal.startOfDay(for:$0.date)}).sorted()
-        let allowed=Set(sessions.suffix(five ? 5 : 1))
-        return sorted.filter {allowed.contains(cal.startOfDay(for:$0.date))}
+        guard let cutoff=validDays.sorted().suffix(five ? 5 : 1).first else { return [] }
+        // Day membership is known during parsing. Avoid Calendar work per bar.
+        return Array(sorted.drop(while:{$0.date<cutoff}))
     }
     /// Parses chart-only prices. Invalid or future observations never enter the chart.
     static func parseCandles(data:Data,code:String,period:String,currency:Currency,now:Date) -> [TrendBar] {

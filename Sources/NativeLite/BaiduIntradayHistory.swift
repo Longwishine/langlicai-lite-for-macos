@@ -26,8 +26,15 @@ enum BaiduIntradayHistory {
 
     static func needsFallback(_ bars:[TrendBar]) -> Bool {
         guard let last=bars.last else { return true }
-        let day=bars.filter { calendar.isDate($0.date,inSameDayAs:last.date) }
-        return day.count>=10 && Set(day.map(\.close)).count<=1
+        guard let day=calendar.dateInterval(of:.day,for:last.date) else { return false }
+        var count=0
+        var prices=Set<Double>()
+        for bar in bars where bar.date >= day.start && bar.date < day.end {
+            count+=1
+            prices.insert(bar.close)
+            if prices.count>1 { return false }
+        }
+        return count>=10
     }
 
     /// Accept only the requested US symbol and timestamps in its regular session.
