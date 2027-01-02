@@ -21,6 +21,10 @@ struct WelcomePanel:View {
         let chart:Bool
     }
     private let releases:[(String,[Highlight])]=[
+        ("0.10.181",[
+            .init(title:"标的详情分享",detail:"详情页分享同步显示另一时间口径的涨跌幅。",chart:false)]),
+        ("0.10.180",[
+            .init(title:"自选分享对照",detail:"单标的分享补充另一时间口径的涨跌幅及对应标签。",chart:false)]),
         ("0.10.179",[
             .init(title:"单标的分享",detail:"分享持仓与自选时保留原币单位价格及参考价，盈亏金额继续遵循分享设置。",chart:false)]),
         ("0.10.178",[

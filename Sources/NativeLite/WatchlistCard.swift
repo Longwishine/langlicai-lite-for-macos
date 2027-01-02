@@ -7,6 +7,16 @@ enum WatchlistElapsed {
         return "（\(Int(now.timeIntervalSince(start)/86_400))d）"
     }
 }
+/// The single-pick artwork includes the other return period as a separate row.
+enum WatchlistShareComparison {
+    static func secondary(sinceAdded:Bool,price:Decimal?,reference:Decimal?,previousClose:Decimal?,
+                          held:Bool,session:String?) -> (label:String,value:String)? {
+        guard let price, price>0, let base=sinceAdded ? previousClose : reference, base>0 else { return nil }
+        let change=price-base
+        let label=sinceAdded ? (session.map {$0+"涨跌"} ?? "今日涨跌") : (held ? "开仓至今" : "加入至今")
+        return (label,(change>0 ? "+" : "")+percent(change,base).replacingOccurrences(of:"-",with:"−"))
+    }
+}
 enum WatchlistOrdering {
     // Preserve the positions of symbols hidden by the active filter.
     static func apply(_ all:[String], visible:[String]) -> [String] {
@@ -632,10 +642,14 @@ struct WatchlistCard: View {
         let cleanDays=days.isEmpty ? nil : String(days.dropFirst().dropLast()).replacingOccurrences(of:"d",with:"天")
         let title=hasReference ? (isHeld ? "开仓至今涨跌幅" : "加入至今涨跌幅") : "最新涨跌幅"
         let rateTitle=title+(hasReference ? cleanDays.map {" · "+(isHeld ? "已开仓 " : "已加入 ")+$0} ?? "" : "")
-        let ok=copyArtwork(ReturnArtwork(title:name(s),rate:hasReference ? since(s) : changeText(s),symbol:s,cost:cost,price:price,
-            rateTitle:rateTitle,dark:scheme == .dark,sample:store.preview,footerLabel:"MyPicks Watchlist",
+        let session=store.compactSession(s,regularOnly:store.isRowRegular(s))?.rawValue
+        let secondary=WatchlistShareComparison.secondary(sinceAdded:hasReference,price:q.price,reference:reference,
+            previousClose:q.previousClose,held:isHeld,session:session)
+        let ok=copyArtwork(ReturnArtwork(title:name(s),rate:hasReference ? since(s) : changeText(s),symbol:s,
+            amount:secondary?.value,cost:cost,price:price,
+            rateTitle:rateTitle,amountLabel:secondary?.label ?? "变动金额",dark:scheme == .dark,sample:store.preview,footerLabel:"MyPicks Watchlist",
             costLabel:hasReference ? (isHeld ? "开仓价" : "加入时价") : "昨收",
-            sessionLabel:store.compactSession(s,regularOnly:store.isRowRegular(s))?.rawValue))
+            sessionLabel:session))
         shareFeedback=ok ? "已复制 · ⌘V" : "复制失败"
     }
     private func share(_ sinceAdded:Bool) {
@@ -657,9 +671,13 @@ struct WatchlistCard: View {
             let reference=sinceAdded ? store.watchReference(row.symbol) : q?.previousClose
             let baseTitle=sinceAdded ? "自选清单 · 加入至今平均涨跌" : "自选清单 · 最新行情平均涨跌"
             let title=baseTitle+(row.daysLabel.map {" · 已加入 "+$0} ?? "")
+            let secondary=WatchlistShareComparison.secondary(sinceAdded:sinceAdded,price:q?.price,
+                reference:store.watchReference(row.symbol),previousClose:q?.previousClose,
+                held:row.held,session:row.sessionLabel)
             let art=ReturnArtwork(title:row.name,rate:row.value,symbol:row.symbol,
+                amount:secondary?.value,
                 cost:reference.map {quoteMoney($0,currencyForSymbol(row.symbol))},
-                price:row.price,rateTitle:title,
+                price:row.price,rateTitle:title,amountLabel:secondary?.label ?? "变动金额",
                 dark:scheme == .dark,sample:store.preview,footerLabel:"MyPicks Watchlist",costLabel:row.refLabel,
                 sessionLabel:row.sessionLabel)
             shareFeedback=copyArtwork(art) ? "已复制 · ⌘V" : "复制失败"

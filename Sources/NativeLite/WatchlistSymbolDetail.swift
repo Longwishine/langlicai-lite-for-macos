@@ -314,12 +314,16 @@ struct WatchlistSymbolDetail:View {
         guard let base,base>0 else { feedback="暂无可分享的基准价"; return }
         let d=q.price-base
         let rate=(d>0 ? "+" : "")+percent(d,base)
-        let art=ReturnArtwork(title:name,rate:rate,symbol:symbol,cost:quoteMoney(base,currency),
+        let session=store.compactSession(symbol,regularOnly:store.isRowRegular(symbol))?.rawValue
+        let secondary=WatchlistShareComparison.secondary(sinceAdded:since,price:q.price,
+            reference:store.watchReference(symbol),previousClose:q.previousClose,held:position != nil,session:session)
+        let art=ReturnArtwork(title:name,rate:rate,symbol:symbol,amount:secondary?.value,cost:quoteMoney(base,currency),
             price:quoteMoney(q.price,currency),
             rateTitle:since ? (position == nil ? "加入至今表现" : "开仓至今表现") : "最新行情涨跌",
+            amountLabel:secondary?.label ?? "变动金额",
             dark:scheme == .dark,sample:store.preview,footerLabel:"MyPicks Watchlist",
             costLabel:since ? (position == nil ? "加入时价" : "开仓价") : "昨收",
-            sessionLabel:store.compactSession(symbol,regularOnly:store.isRowRegular(symbol))?.rawValue)
+            sessionLabel:session)
         feedback=copyArtwork(art) ? "已复制 · ⌘V" : "复制失败"
     }
 }
