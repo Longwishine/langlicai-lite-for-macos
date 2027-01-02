@@ -23,13 +23,44 @@ enum DockNavigationLayout {
     }
 }
 
+// Prefer AppKit's public Liquid Glass view on macOS 26. Looking up the
+// public class lets builds made with the macOS 15 SDK use it on newer systems.
+// The fallback remains available when the class or its required API is absent.
+enum DockMaterialSurface {
+    static func makeSystemGlass(viewType:NSView.Type?) -> NSView? {
+        guard let viewType else { return nil }
+        let view=viewType.init(frame:.zero)
+        let radius=NSSelectorFromString("setCornerRadius:")
+        let interactive=NSSelectorFromString("setEffectIsInteractive:")
+        guard view.responds(to:radius), view.responds(to:interactive) else { return nil }
+        view.setValue(NSNumber(value:29.0),forKey:"cornerRadius")
+        // Pointer capture drives the retained lens and its light. Avoid a
+        // second system interaction effect underneath it.
+        view.setValue(false,forKey:"effectIsInteractive")
+        return view
+    }
+    static func make() -> NSView {
+        if #available(macOS 26.0, *),
+           let type=NSClassFromString("NSGlassEffectView") as? NSView.Type,
+           let glass=makeSystemGlass(viewType:type) { return glass }
+        let material=NSVisualEffectView()
+        material.material = .hudWindow
+        material.blendingMode = .withinWindow
+        material.state = .active
+        material.wantsLayer=true
+        material.layer?.cornerRadius=29
+        material.layer?.masksToBounds=true
+        return material
+    }
+}
+
 // One backdrop surface and a small retained Core Animation layer tree.
 // Pointer motion stays in AppKit, outside SwiftUI's view invalidation path.
 final class DockGlassView:NSView {
     private final class Decoration:NSView {
         override func hitTest(_ point:NSPoint) -> NSView? { nil }
     }
-    private let material=NSVisualEffectView()
+    private let material=DockMaterialSurface.make()
     private let decoration=Decoration()
     private let lens=CALayer()
     private let sheen=CAGradientLayer()
@@ -57,12 +88,6 @@ final class DockGlassView:NSView {
         layer?.shadowColor=NSColor.black.cgColor
         layer?.shadowRadius=12
         layer?.shadowOffset=CGSize(width:0,height:-5)
-        material.material = .hudWindow
-        material.blendingMode = .withinWindow
-        material.state = .active
-        material.wantsLayer=true
-        material.layer?.cornerRadius=29
-        material.layer?.masksToBounds=true
         addSubview(material)
         // AppKit owns the backing layers of subviews. A separate view keeps
         // the decoration above the visual-effect surface during layer updates.

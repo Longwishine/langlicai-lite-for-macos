@@ -3,7 +3,25 @@ import AppKit
 import QuartzCore
 @testable import NativeLite
 
+private final class TestSystemGlass:NSView {
+    @objc dynamic var cornerRadius:CGFloat=0
+    @objc dynamic var effectIsInteractive=true
+}
+
 final class DockNavigationLayoutTests:XCTestCase {
+    func testSystemGlassConfigurationAndUnavailableClass() async {
+        await MainActor.run {
+            XCTAssertNil(DockMaterialSurface.makeSystemGlass(viewType:nil))
+            XCTAssertNil(DockMaterialSurface.makeSystemGlass(viewType:NSView.self))
+            let glass=DockMaterialSurface.makeSystemGlass(viewType:TestSystemGlass.self) as? TestSystemGlass
+            XCTAssertNotNil(glass)
+            XCTAssertEqual(glass?.cornerRadius,29)
+            XCTAssertEqual(glass?.effectIsInteractive,false)
+            if #unavailable(macOS 26.0) {
+                XCTAssertTrue(DockMaterialSurface.make() is NSVisualEffectView)
+            }
+        }
+    }
     func testLensFollowsSelectedSlotAtEveryWindowWidth() {
         for width:CGFloat in [320,341,560,720] {
             let slot=DockNavigationLayout.slot(width:width,count:LitePage.allCases.count)
