@@ -21,6 +21,8 @@ struct WelcomePanel:View {
         let chart:Bool
     }
     private let releases:[(String,[Highlight])]=[
+        ("0.10.174",[
+            .init(title:"组合图悬浮金额",detail:"分时和 K 线提示显示所选币种，K 线标注收盘、开盘、最高和最低。",chart:true)]),
         ("0.10.173",[
             .init(title:"组合图表性能",detail:"首次绘制与悬停复用同一份图表投影，数据或汇率变化时重新计算。",chart:true)]),
         ("0.10.172",[

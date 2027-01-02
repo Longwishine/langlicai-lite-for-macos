@@ -479,9 +479,9 @@ struct FinancialTooltipContent {
         else if bar.valuationInputs?.contains(where:{$0.backfilled})==true { note="含首期回填估值" }
         else if bar.valuationInputs?.contains(where:{$0.carried})==true { note="含沿用报价" }
         else { note=nil }
-        var lines=[stamp+"    "+FinancialPlot.number(bar.close)]
+        var lines=[stamp+"    "+(range.candle ? "收 " : "")+value]
         if range.candle {
-            lines.append("开"+FinancialPlot.number(bar.open)+"   高"+FinancialPlot.number(bar.high)+"   低"+FinancialPlot.number(bar.low))
+            lines.append(details.map {$0.0+" "+$0.1}.joined(separator:"   "))
         }
         if let note { lines.append(note) }
         captionLines=lines
