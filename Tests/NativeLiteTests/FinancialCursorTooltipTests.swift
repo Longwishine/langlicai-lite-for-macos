@@ -11,8 +11,36 @@ final class FinancialCursorTooltipTests:XCTestCase {
         }
         let rect=CGRect(x:5,y:10,width:100,height:80), axis=CGPoint(x:115,y:95)
         XCTAssertTrue(FinancialHoverGeometry.accepts(axis,plotRect:rect,range:.day))
-        XCTAssertFalse(FinancialHoverGeometry.accepts(axis,plotRect:rect,range:.daily))
+        XCTAssertTrue(FinancialHoverGeometry.accepts(axis,plotRect:rect,range:.daily))
         XCTAssertFalse(FinancialHoverGeometry.accepts(CGPoint(x:CGFloat.nan,y:0),plotRect:rect,range:.day))
+    }
+    func testCandleAxisSelectsNearestEndpoint() {
+        let start=Date(timeIntervalSince1970:1_780_321_800)
+        let bars=(0..<3).map { i in
+            TrendBar(date:start.addingTimeInterval(Double(i)*86400),open:100,high:102,low:99,close:101)
+        }
+        let plot=FinancialPlot(bars:bars,range:.daily,markets:[.usd])
+        XCTAssertEqual(plot.nearest(-0.2),0)
+        XCTAssertEqual(plot.nearest(1.2),plot.bars.count-1)
+        XCTAssertFalse(FinancialHoverGeometry.accepts(.zero,plotRect:.zero,range:.daily))
+    }
+    func testPinnedCandleSurvivesTimestampAdvancingWithinPeriod() throws {
+        let calendar=ExchangeCalendar.calendar(.usd)
+        let monday=try XCTUnwrap(calendar.date(from:DateComponents(year:2027,month:1,day:4,hour:16)))
+        let tuesday=try XCTUnwrap(calendar.date(byAdding:.day,value:1,to:monday))
+        let nextWeek=try XCTUnwrap(calendar.date(byAdding:.day,value:7,to:monday))
+        func bar(_ date:Date,_ close:Double) -> TrendBar {
+            TrendBar(date:date,open:100,high:110,low:90,close:close)
+        }
+        var cursor=FinancialCursorState()
+        _=cursor.tap(monday)
+        let refreshed=FinancialPlot(bars:[bar(tuesday,105)],range:.weekly,markets:[.usd])
+        XCTAssertEqual(cursor.reconcile(refreshed)?.close,105)
+        XCTAssertEqual(cursor.pinnedDate,tuesday)
+        XCTAssertNil(cursor.tap(tuesday))
+        _=cursor.tap(monday)
+        XCTAssertNil(cursor.reconcile(FinancialPlot(bars:[bar(nextWeek,105)],range:.weekly,markets:[.usd])))
+        XCTAssertNil(FinancialPlot(bars:[bar(tuesday,105)],range:.day,markets:[.usd]).observation(matching:monday))
     }
     func testCachedLabelsKeepExchangeTimeZonesSeparate() {
         let date=Date(timeIntervalSince1970:1_780_321_800)

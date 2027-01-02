@@ -124,10 +124,10 @@ private struct FinancialLayout {
 }
 
 enum FinancialHoverGeometry {
-    static func accepts(_ point:CGPoint,plotRect:CGRect,range:FinancialRange) -> Bool {
-        // A line chart's axes and padding belong to the same interactive view.
-        // The nearest-point lookup clamps to the first or last observation.
-        range.candle ? plotRect.contains(point) : point.x.isFinite && point.y.isFinite
+    static func accepts(_ point:CGPoint,plotRect:CGRect,range _:FinancialRange) -> Bool {
+        // Android accepts touches across the entire chart view, including axes.
+        // The nearest-point lookup clamps outside the plot to an endpoint.
+        plotRect.width>0 && plotRect.height>0 && point.x.isFinite && point.y.isFinite
     }
 }
 
@@ -151,14 +151,15 @@ struct FinancialCursorState: Equatable {
         dragging=false
         return true
     }
-    /// Pins expire when the exact observation leaves the current window.
+    /// A candle's timestamp may move as its period receives new observations.
     mutating func reconcile(_ plot:FinancialPlot) -> TrendBar? {
         guard let date=pinnedDate else { return nil }
-        guard let index=plot.nearest(to:date), plot.bars[index].date==date else {
+        guard let bar=plot.observation(matching:date) else {
             pinnedDate=nil
             return nil
         }
-        return plot.bars[index]
+        pinnedDate=bar.date
+        return bar
     }
 }
 
@@ -250,7 +251,7 @@ struct FinancialChart:View {
             let refreshed=plotCache.resolve(value)
             if cursor.isPinned { selected=cursor.reconcile(refreshed) }
             else if let date=selected?.date {
-                selected=refreshed.nearest(to:date).flatMap { refreshed.bars[$0].date==date ? refreshed.bars[$0] : nil }
+                selected=refreshed.observation(matching:date)
             }
         }
     }

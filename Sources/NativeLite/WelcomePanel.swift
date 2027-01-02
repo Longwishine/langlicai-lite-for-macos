@@ -21,6 +21,8 @@ struct WelcomePanel:View {
         let chart:Bool
     }
     private let releases:[(String,[Highlight])]=[
+        ("0.10.175",[
+            .init(title:"K 线选点",detail:"价格轴也可选取最近的蜡烛，同周期更新时保留钉选。",chart:true)]),
         ("0.10.174",[
             .init(title:"组合图悬浮金额",detail:"分时和 K 线提示显示所选币种，K 线标注收盘、开盘、最高和最低。",chart:true)]),
         ("0.10.173",[

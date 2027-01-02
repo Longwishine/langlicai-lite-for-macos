@@ -350,6 +350,15 @@ struct FinancialPlot {
         if lo==bars.count { return lo-1 }
         return date.timeIntervalSince(bars[lo-1].date)<=bars[lo].date.timeIntervalSince(date) ? lo-1 : lo
     }
+    /// Intraday points require an exact timestamp. A candle may acquire a
+    /// newer timestamp while remaining in the same trading period.
+    func observation(matching date:Date) -> TrendBar? {
+        guard date.timeIntervalSince1970.isFinite else { return nil }
+        if let index=nearest(to:date), bars[index].date==date { return bars[index] }
+        guard range.candle else { return nil }
+        let period=Self.key(date,range:range,markets:markets)
+        return bars.last { Self.key($0.date,range:range,markets:markets)==period }
+    }
     func label(_ date:Date, pattern:String) -> String {
         let zone=range.candle ? ExchangeCalendar.calendar(Self.groupingMarket(markets)).timeZone :
             stock ? ExchangeCalendar.calendar(Self.primaryMarket(markets)).timeZone : .current
