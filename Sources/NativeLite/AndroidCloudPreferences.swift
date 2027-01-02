@@ -68,4 +68,7 @@ struct AndroidCloudPreferences: Codable {
         NewsPreferences(custom:Set(newsKeywordsCustom),suppressed:Set(newsKeywordsHidden),
             blockedWords:Set(newsBlockedWords),blockedMedia:Set(newsBlockedMedia))
     }
+    var summary:String {
+        "自选 \(watchlist.count) 只 · 关注词配置 \(Set(newsKeywordsCustom).count+Set(newsKeywordsHidden).count) 项 · 屏蔽规则 \(Set(newsBlockedWords).count+Set(newsBlockedMedia).count) 项"
+    }
 }

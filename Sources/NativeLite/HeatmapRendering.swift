@@ -104,6 +104,32 @@ struct HeatmapRenderLayout {
         let bucket=Int(floor(p.y/cell))*columns+Int(floor(p.x/cell))
         return grid[bucket]?.reversed().first(where:{tiles[$0].rect.contains(p)}).map {tiles[$0]}
     }
+    /// Reuse the hit-test index to avoid walking the entire market while zoomed in.
+    /// Keep original drawing order for overlapping section headers and stocks.
+    func visibleTiles(in viewport:CGRect,zoom:CGFloat,pan:CGSize) -> [HeatmapRenderTile] {
+        guard zoom.isFinite, zoom>0, pan.width.isFinite, pan.height.isFinite,
+              !viewport.isEmpty else { return [] }
+        let bounds=CGRect(origin:.zero,size:key.size)
+        let logical=CGRect(x:(viewport.minX-pan.width)/zoom,y:(viewport.minY-pan.height)/zoom,
+                           width:viewport.width/zoom,height:viewport.height/zoom).intersection(bounds)
+        guard !logical.isNull, !logical.isEmpty else { return [] }
+        if logical.contains(bounds) { return tiles }
+        let x0=max(0,Int(floor(logical.minX/cell)))
+        let x1=min(columns-1,Int(floor(logical.maxX/cell)))
+        let y0=max(0,Int(floor(logical.minY/cell)))
+        let y1=min(Int(ceil(key.size.height/cell))-1,Int(floor(logical.maxY/cell)))
+        guard x0<=x1, y0<=y1 else { return [] }
+        var indices=Set<Int>()
+        for y in y0...y1 {
+            for x in x0...x1 {
+                if let bucket=grid[y*columns+x] { indices.formUnion(bucket) }
+            }
+        }
+        return indices.sorted().compactMap { index in
+            let tile=tiles[index]
+            return tile.rect.intersects(logical) ? tile : nil
+        }
+    }
 }
 
 struct HeatmapRenderValues:Equatable {
@@ -195,14 +221,16 @@ struct HeatmapCanvasView:View,Equatable {
     let highlight:Bool
     @ObservedObject var images=HeatmapBadgeImages.shared
     static func ==(a:Self,b:Self) -> Bool {
-        a.layout.key==b.layout.key && a.values==b.values && a.zoom==b.zoom &&
-            a.pan==b.pan && a.dark==b.dark && a.highlight==b.highlight
+        // Gesture frames usually change only the viewport. Short-circuit before
+        // comparing the full market's layout and value dictionaries.
+        a.zoom==b.zoom && a.pan==b.pan && a.dark==b.dark && a.highlight==b.highlight &&
+            a.layout.key==b.layout.key && a.values==b.values
     }
     var body:some View {
         let _=images.revision
         Canvas { context,size in
             let viewport=CGRect(origin:.zero,size:size)
-            for tile in layout.tiles {
+            for tile in layout.visibleTiles(in:viewport,zoom:zoom,pan:pan) {
                 let screen=HeatmapViewport.screenRect(tile.rect,zoom:zoom,pan:pan)
                 let r=HeatmapViewport.inset(screen)
                 guard r.intersects(viewport), r.width>0, r.height>0 else { continue }

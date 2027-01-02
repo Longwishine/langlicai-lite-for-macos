@@ -59,6 +59,27 @@ final class HeatmapRenderBenchmarkTests:XCTestCase {
             }
         }
     }
+    func testIndexedViewportMatchesFullScanAtEveryZoom() {
+        let rows=renderRows(CatalogStock.us).enumerated().map { i,row in
+            HeatmapLayoutRow(stock:row.layout.stock,weight:row.layout.weight,
+                             section:String(i%8),sectionTitle:"行业 \(i%8)")
+        }
+        let size=CGSize(width:1100,height:660), viewport=CGRect(origin:.zero,size:size)
+        let layout=HeatmapRenderLayout(key:HeatmapLayoutKey(rows:rows,size:size,precise:true))
+        for zoom:CGFloat in [1,1.25,2,4,10] {
+            for fraction:CGFloat in [0,0.25,0.5,0.75,1] {
+                let pan=CGSize(width:-size.width*(zoom-1)*fraction,
+                               height:-size.height*(zoom-1)*(1-fraction))
+                let expected=layout.tiles.filter {
+                    HeatmapViewport.screenRect($0.rect,zoom:zoom,pan:pan).intersects(viewport)
+                }
+                let actual=layout.visibleTiles(in:viewport,zoom:zoom,pan:pan)
+                XCTAssertEqual(actual.map(\.rect),expected.map(\.rect))
+            }
+        }
+        XCTAssertTrue(layout.visibleTiles(in:viewport,zoom:0,pan:.zero).isEmpty)
+        XCTAssertTrue(layout.visibleTiles(in:viewport,zoom:1,pan:CGSize(width:2000,height:0)).isEmpty)
+    }
     @MainActor func testCanvasLayoutAndRenderBenchmark() async throws {
         guard ProcessInfo.processInfo.environment["HEATMAP_PERF"]=="1" else { throw XCTSkip("Opt-in benchmark") }
         let stocks=CatalogStock.us

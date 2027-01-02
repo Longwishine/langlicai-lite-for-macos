@@ -46,6 +46,7 @@ final class AndroidCloudPreferencesTests:XCTestCase {
         XCTAssertEqual(restored.watchRecords?["AAPL"]?.addedPrice,Decimal(string:"123.45"))
         XCTAssertEqual(restored.watchRecords?["AAPL"]?.priceSource,"displayed_quote")
         XCTAssertEqual(decoded.news.blockedWords,["广告"])
+        XCTAssertEqual(decoded.summary,"自选 3 只 · 关注词配置 2 项 · 屏蔽规则 2 项")
         let encoded=try JSONEncoder().encode(AndroidCloudPreferences.capture(restored,news:decoded.news))
         let again=try AndroidCloudPreferences.decode(encoded)
         XCTAssertEqual(again.watchlist.map(\.symbol),restored.watchlist)

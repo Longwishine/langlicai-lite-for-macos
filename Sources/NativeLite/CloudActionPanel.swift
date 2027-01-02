@@ -16,7 +16,7 @@ struct CloudActionPanel:View {
     var body:some View {
         VStack(alignment:.leading,spacing:12) {
             Capsule().fill(Ink.muted.opacity(0.65)).frame(width:36,height:4).frame(maxWidth:.infinity)
-            Text(confirmUpload ? "上传云备份？" : selected != nil ? "恢复所选备份？" : showingList ? "下载备份" : "OneDrive 云备份")
+            Text(confirmUpload ? "上传云备份？" : selected != nil ? restoreTitle : showingList ? "下载备份" : "OneDrive 云备份")
                 .font(.system(size:20,weight:.bold)).padding(.vertical,3)
             if confirmUpload {
                 Text("上传流水和全量备份，并替换云端共享的自选、新闻规则和持仓快照。超过 7 天的旧流水备份及对应原生全量快照将自动清理，至少保留最新流水和原生快照。云端备份未使用独立密码加密。")
@@ -55,7 +55,7 @@ struct CloudActionPanel:View {
                     Text("替换前会自动保存本机快照。").font(.system(size:12)).foregroundStyle(Ink.muted)
                     HStack(spacing:10) {
                         button("取消",primary:false) { self.selected=nil }
-                        button("确认替换",primary:true) { restore(selected) }
+                        button(isPreferences(selected) ? "一并恢复" : "确认替换",primary:true) { restore(selected) }
                     }
                 }
             } else if showingList {
@@ -108,24 +108,48 @@ struct CloudActionPanel:View {
         }.padding(.horizontal,18).padding(.top,12).padding(.bottom,16)
             .frame(maxWidth:.infinity,alignment:.leading).disabled(busy)
     }
+    private var restoreTitle:String {
+        if let selected, isPreferences(selected) { return "同步恢复自选与新闻设置？" }
+        return "恢复所选备份？"
+    }
+    private func isPreferences(_ value:CloudRestore) -> Bool {
+        if case .preferences=value { return true }
+        return false
+    }
     private func restoreDescription(_ value:CloudRestore) -> String {
         switch value {
         case .ledger(let entries): return "用备份中的 \(entries.count) 条流水替换本机 \(store.data.entries.count) 条流水。"
         case .encrypted: return "此旧版备份需要创建时的密码。"
         case .native(let snapshot): return "恢复全量备份中的 \(snapshot.portfolio.entries.count) 条流水、自选、收藏、行情缓存和设置。"
-        case .preferences(let prefs): return "用云端的 \(prefs.watchlist.count) 只自选及新闻规则替换本机对应设置。流水保持不变。"
+        case .preferences(let prefs): return "用云端设置替换本机对应设置。流水保持不变。\n"+prefs.summary
         }
     }
     private func restore(_ value:CloudRestore) {
         do {
+            let fetchPreferences:Bool
             switch value {
-            case .ledger(let entries): try store.replaceEntries(entries,merge:false)
-            case .native(let snapshot): try store.restoreSnapshot(snapshot)
-            case .preferences(let prefs): try store.restoreAndroidPreferences(prefs)
+            case .ledger(let entries): try store.replaceEntries(entries,merge:false); fetchPreferences=true
+            case .native(let snapshot): try store.restoreSnapshot(snapshot); fetchPreferences=false
+            case .preferences(let prefs): try store.restoreAndroidPreferences(prefs); fetchPreferences=false
             case .encrypted: throw BackupCipherError.password
             }
             selected=nil; showingList=false; message="备份已恢复"
             Task { await store.refresh() }
+            // Android offers the shared preferences after a cloud ledger restore.
+            // Native full snapshots already contain their own preferences.
+            if fetchPreferences {
+                run {
+                    do {
+                        let prefs=try await cloud.downloadPreferences()
+                        selectedName="LangLiCai-Lite-Prefs.json"
+                        selected = .preferences(prefs)
+                    } catch let error as URLError where error.code == .fileDoesNotExist {
+                        message="流水已恢复"
+                    } catch {
+                        message="流水已恢复，读取云端自选与新闻设置失败。可稍后重试。"
+                    }
+                }
+            }
         } catch { message=error.localizedDescription }
     }
     private func run(_ work:@escaping () async throws -> Void) {
