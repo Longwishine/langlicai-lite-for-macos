@@ -2,6 +2,20 @@ import XCTest
 @testable import NativeLite
 
 final class PortfolioMixedMarketTests:XCTestCase {
+    func testDayHeaderUsesCompleteLiveValuationOnlyForRegularSpot() {
+        var valuation=Valuation()
+        valuation.hasData=true; valuation.cash=20; valuation.market=100
+        XCTAssertEqual(PortfolioTrendDayChange.displayTotal(regularSpot:true,valuation:valuation),120)
+        XCTAssertNil(PortfolioTrendDayChange.displayTotal(regularSpot:false,valuation:valuation))
+        valuation.complete=false
+        XCTAssertNil(PortfolioTrendDayChange.displayTotal(regularSpot:true,valuation:valuation))
+    }
+    func testShortWindowNoteUsesUntrimmedHistory() {
+        let start=Date(timeIntervalSince1970:1000)
+        XCTAssertEqual(PortfolioTrendDayChange.windowNote(first:start,last:start.addingTimeInterval(299),span:300),"从左到右绘制")
+        XCTAssertEqual(PortfolioTrendDayChange.windowNote(first:start,last:start.addingTimeInterval(300),span:300),"右对齐最新")
+        XCTAssertEqual(PortfolioTrendDayChange.windowNote(first:nil,last:start,span:300),"从左到右绘制")
+    }
     func testChartBaselineUsesSessionOpeningWhenComplete() {
         var live=Valuation()
         live.opening=300

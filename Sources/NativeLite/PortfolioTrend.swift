@@ -260,7 +260,7 @@ enum PortfolioHistory {
         }
         return await fallback()
     }
-    static func portfolio(_ positions: [Position], cash: [Currency:Decimal], fx: FX?, period: String, quoteHints:[String:Quote]=[:]) async -> [TrendBar] {
+    static func portfolio(_ positions: [Position], cash: [Currency:Decimal], fx: FX?, period: String, quoteHints:[String:Quote]=[:], unwindowedShort:Bool=false) async -> [TrendBar] {
         guard !positions.isEmpty else { return [] }
         func usd(_ value:Decimal,_ currency:Currency) -> Decimal? {
             if value==0 || currency == .usd { return value }
@@ -306,6 +306,7 @@ enum PortfolioHistory {
         let currencies=positions.map(\.currency)
         let out=FinancialPlot.weightedMinutes(series:series,factors:factors,cash:cashUSD,
             currencies:currencies,activeMarkets:mixed,allowPartial:true,backfillLeading:true)
+        if unwindowedShort && (period=="5m" || period=="1h") { return out }
         if mixed { return PortfolioMinuteWindows.window(out,period:period,currencies:currencies) }
         if period=="5m" { return out.filter {$0.date >= (out.last?.date ?? .distantPast).addingTimeInterval(-300)} }
         if period=="1h" { return out.filter {$0.date >= (out.last?.date ?? .distantPast).addingTimeInterval(-3600)} }
@@ -421,6 +422,10 @@ struct PortfolioTrend: View {
                 }
             return PortfolioMinuteWindows.merge(history:[],local:local,period:period,currencies:currencies)
         }
+        if range=="5分钟" || range=="1小时" {
+            return PortfolioMinuteWindows.window(bars,period:range=="5分钟" ? "5m" : "1h",
+                currencies:store.state.holdings.map(\.currency))
+        }
         guard range=="全天", regularSpotFullDay else { return bars }
         guard let sample=LiveTrendSampling.sample(state:store.state,quotes:store.data.quotes,fx:store.data.fx,now:Date())
         else { return bars }
@@ -495,6 +500,9 @@ struct PortfolioTrend: View {
     }
     private func chartValue(_ visible:[TrendBar]) -> String {
         guard let last=visible.last, conversionRate>0 else { return "—" }
+        if let total=PortfolioTrendDayChange.displayTotal(regularSpot:regularSpotFullDay,valuation:store.valuation) {
+            return money(total,store.currency)
+        }
         let count=PortfolioCoverage.indices(last,expected:store.state.holdings.count).count
         let prefix=count<store.state.holdings.count ? "部分估值 " : ""
         return prefix+money(Decimal(last.close*conversionRate),store.currency)
@@ -512,7 +520,11 @@ struct PortfolioTrend: View {
         let backfilled=visible.contains { $0.valuationInputs?.contains(where:{$0.backfilled}) == true }
         let estimateNote=backfilled ? " · 含首期回填估值" : ""
         let carryNote=carried ? " · 含继承估值" : ""
-        return formatter.string(from:date)+" · "+source+estimateNote+carryNote+" · 当前汇率"
+        let span=FinancialRange(range).span
+        let mode=span.map {
+            PortfolioTrendDayChange.windowNote(first:(bars.first ?? visible.first)?.date,last:date,span:$0)
+        } ?? source
+        return formatter.string(from:date)+" · "+mode+estimateNote+carryNote+(store.currency == .usd ? "" : " · 当前汇率")
     }
     var body: some View {
         let visible=plotBars
@@ -638,7 +650,7 @@ struct PortfolioTrend: View {
             loading=true; refreshFailed=false
             guard !positions.isEmpty else { loading=false; return }
             while !Task.isCancelled {
-                let result=await PortfolioHistory.portfolio(positions,cash:cash,fx:fx,period:period,quoteHints:quotes)
+                let result=await PortfolioHistory.portfolio(positions,cash:cash,fx:fx,period:period,quoteHints:quotes,unwindowedShort:true)
                 guard !Task.isCancelled else { return }
                 refreshFailed=result.isEmpty
                 if !result.isEmpty {

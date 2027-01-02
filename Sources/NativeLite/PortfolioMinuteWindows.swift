@@ -3,6 +3,13 @@ import Foundation
 /// The full-day change uses session profit when spot prices are active.
 /// A previous-close reference is used for the historical chart otherwise.
 enum PortfolioTrendDayChange {
+    static func displayTotal(regularSpot:Bool,valuation:Valuation) -> Decimal? {
+        regularSpot ? valuation.total : nil
+    }
+    static func windowNote(first:Date?,last:Date,span:TimeInterval) -> String {
+        guard let first, last.timeIntervalSince(first)>=span else { return "从左到右绘制" }
+        return "右对齐最新"
+    }
     static func baseline(live:Valuation?,previousClose:Double?) -> Double? {
         if let live, live.dayComplete, live.opening>0 {
             let value=NSDecimalNumber(decimal:live.opening).doubleValue
