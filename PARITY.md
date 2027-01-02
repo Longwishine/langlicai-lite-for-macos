@@ -90,7 +90,7 @@ Android 同提交的海岸线资源，新闻二维码已验证可解码。分享
 使用 `bash scripts/test-market-calendar-parity.sh /path/to/android`，也可传入
 `MarketCalendar.java` 路径。脚本逐日比较 2026–2028 年三个市场的支持范围、开市、
 收市分钟、前交易日及美股节假日名称。官方依据见
-[上交所 2027 休市安排](https://www.sse.com.cn/disclosure/dealinstruc/closed/c/c_20261224_10842072.shtml)、
+[上交所 2027 休市安排](https://big5.sse.com.cn/site/cht/www.sse.com.cn/disclosure/announcement/general/c/c_20261223_10841920.shtml)、
 [港交所 CT/077/26](https://www.hkex.com.hk/-/media/HKEX-Market/Services/Circulars-and-Notices/Participant-and-Members-Circulars/SEHK/2026/cc_SEHK_CT_077_2026.pdf)、
 [纽交所交易日历](https://www.nyse.com/trade/hours-calendars)。
 
@@ -103,6 +103,12 @@ Android v1 设置备份缺少可选字段时使用默认值，重复标的保留
 
 显式记录 2027 年美股休市与提前收市日。全年交易日数量为 A 股 243、港股 248、
 美股 251，港股有三个半日市，美股有一个提前收市日。逐日对照 Android 日历通过。
+
+2027 全年另以交易所公告的独立休市区间核对 1,095 个市场日期，
+检查每个开市日的收盘时间及收盘前后的基准日。运行
+`swift test -j 4 --filter Official2027CalendarTests`。上交所通知为上证函
+〔2026〕4229 号，深交所安排见[深交所公告](https://www.szse.cn/disclosure/notice/general/t20261223_624535.html)。
+日历按交易所当地日期计算，临时休市仍需根据交易所后续公告更新。
 
 组合图提示显示所选币种，悬停复用图表投影。K 线价格轴可选取最近的蜡烛，
 同周期时间戳更新时保留钉选，周期移出窗口时清除。已在本机安装版检查价格轴选点。
