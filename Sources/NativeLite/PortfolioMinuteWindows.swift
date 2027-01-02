@@ -54,16 +54,14 @@ enum PortfolioMinuteWindows {
         return bars.filter {calendar.isDate($0.date,inSameDayAs:end.date)}
     }
 
-    /// Keep historical minutes after the first local sample as well. A local
-    /// observation replaces only its own minute, preserving other feed minutes.
+    /// Preserve historical minute anchors alongside local observations. Only
+    /// identical timestamps are replaced by the local observation.
     static func merge(history:[TrendBar],local:[TrendBar],period:String,currencies:[Currency]) -> [TrendBar] {
         guard !local.isEmpty else {
             return Set(currencies).count>1 ? window(history,period:period,currencies:currencies) : history
         }
-        func minute(_ d:Date) -> Int64 { Int64(floor(d.timeIntervalSince1970/60)) }
-        let occupied=Set(local.map {minute($0.date)})
         var byDate:[Date:TrendBar]=[:]
-        for bar in history where !occupied.contains(minute(bar.date)) { byDate[bar.date]=bar }
+        for bar in history { byDate[bar.date]=bar }
         for bar in local { byDate[bar.date]=bar }
         let combined=byDate.values.sorted {$0.date<$1.date}
         if Set(currencies).count>1 { return window(combined,period:period,currencies:currencies) }

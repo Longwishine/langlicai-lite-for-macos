@@ -101,8 +101,10 @@ final class PortfolioMixedMarketTests:XCTestCase {
         let local=[bar(date(.usd,9,10,0,20),200,"本地采样"),
                    bar(date(.usd,9,10,4,20),204,"本地采样")]
         let merged=PortfolioMinuteWindows.merge(history:history,local:local,period:"1h",currencies:[.usd])
-        XCTAssertEqual(merged.map(\.close),[200,101,102,103,204])
-        XCTAssertEqual(merged.first?.date,local.first?.date)
+        XCTAssertEqual(merged.map(\.close),[100,200,101,102,103,104,204])
+        XCTAssertEqual(merged.first?.date,history.first?.date)
+        let sameTime=bar(history[0].date,250,"本地采样")
+        XCTAssertEqual(PortfolioMinuteWindows.merge(history:history,local:[sameTime],period:"1h",currencies:[.usd]).first?.close,250)
     }
 
     func testPinSurvivesVerticalDragAndRefreshesOrExpires() {
