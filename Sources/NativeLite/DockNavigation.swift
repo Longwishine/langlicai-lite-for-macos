@@ -101,6 +101,7 @@ final class DockGlassView:NSView {
 
     func configure(page:Int,dark:Bool,transparent:Bool,reduced:Bool,resizing:Bool) {
         let changed=selected != page
+        let stopMotion=(reduced && !self.reduced) || (resizing && !self.resizing)
         let paletteChanged = !configured || self.dark != dark || self.transparent != transparent || self.resizing != resizing
         selected=page
         self.dark=dark
@@ -131,12 +132,16 @@ final class DockGlassView:NSView {
                         NSColor(white:1,alpha:dark ? 0.22 : 0.76).cgColor]
             rim.locations=[0,0.55,1]
             lens.shadowColor=NSColor.black.cgColor
-            lens.shadowOpacity=dark ? 0.35 : 0.18
+            lens.shadowOpacity=resizing ? 0 : (dark ? 0.35 : 0.18)
             lens.shadowRadius=3
             lens.shadowOffset=CGSize(width:0,height:-2)
             CATransaction.commit()
         }
-        if changed && trackingX == nil { place(x:targetX,pressed:false,velocity:0,animated:!reduced) }
+        if stopMotion {
+            place(x:trackingX ?? targetX,pressed:trackingX != nil,velocity:0,animated:false)
+        } else if changed && trackingX == nil {
+            place(x:targetX,pressed:false,velocity:0,animated:!reduced && !resizing)
+        }
     }
     private var targetX:CGFloat {
         DockNavigationLayout.center(index:selected,width:bounds.width,count:count)
@@ -216,7 +221,7 @@ final class DockGlassView:NSView {
         glint.endPoint=CGPoint(x:x+0.65,y:y+0.95)
         glint.opacity=visible && !reduced && !transparent && !resizing ? 1 : 0
         CATransaction.commit()
-        if animated && !reduced && !transparent {
+        if animated && !reduced && !transparent && !resizing {
             let fade=CABasicAnimation(keyPath:"opacity")
             fade.fromValue=previous
             fade.toValue=glint.opacity
@@ -234,14 +239,14 @@ final class DockGlassView:NSView {
         if let point { light(at:point,visible:true,animated:false) }
     }
     func beginPress(at point:CGPoint) {
-        place(x:targetX,pressed:true,velocity:0,animated:!reduced)
+        place(x:targetX,pressed:true,velocity:0,animated:!reduced && !resizing)
         light(at:point,visible:true,animated:true)
     }
     func finish(page:Int) {
         light(at:CGPoint(x:lens.position.x,y:lens.position.y),visible:false,animated:true)
         trackingX=nil
         selected=page
-        place(x:targetX,pressed:false,velocity:0,animated:!reduced)
+        place(x:targetX,pressed:false,velocity:0,animated:!reduced && !resizing)
     }
 }
 

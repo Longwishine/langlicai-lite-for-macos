@@ -88,4 +88,26 @@ final class DockNavigationLayoutTests:XCTestCase {
             XCTAssertEqual(light.opacity,0)
         }
     }
+    func testMotionAndResizeChangesStopActiveAnimations() async {
+        await MainActor.run {
+            let glass=DockGlassView(frame:NSRect(x:0,y:0,width:400,height:58))
+            glass.configure(page:0,dark:true,transparent:false,reduced:false,resizing:false)
+            glass.layout()
+            let lens=glass.subviews.last?.layer?.sublayers?.first
+            XCTAssertNotNil(lens)
+            glass.configure(page:1,dark:true,transparent:false,reduced:false,resizing:false)
+            XCTAssertNotNil(lens?.animation(forKey:"position"))
+            glass.configure(page:1,dark:true,transparent:false,reduced:true,resizing:false)
+            XCTAssertNil(lens?.animation(forKey:"position"))
+            XCTAssertNil(lens?.animation(forKey:"transform"))
+            glass.configure(page:1,dark:true,transparent:false,reduced:false,resizing:false)
+            glass.configure(page:2,dark:true,transparent:false,reduced:false,resizing:true)
+            XCTAssertNil(lens?.animation(forKey:"position"))
+            XCTAssertEqual(lens?.shadowOpacity,0)
+            glass.beginPress(at:CGPoint(x:100,y:29))
+            XCTAssertNil(lens?.animation(forKey:"transform"))
+            glass.configure(page:2,dark:true,transparent:false,reduced:false,resizing:false)
+            XCTAssertGreaterThan(lens?.shadowOpacity ?? 0,0)
+        }
+    }
 }

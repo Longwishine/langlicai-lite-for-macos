@@ -151,6 +151,53 @@ enum ReturnFooterKind: Equatable {
     }
 }
 
+/// Matches Android SessionIcons.fromLabel, including labels with a source suffix.
+enum ReturnSessionAppearance {
+    static func kind(_ label:String) -> SessionBadgeKind? {
+        if label.contains("夜") { return .night }
+        if label.contains("前") { return .pre }
+        if label.contains("后") { return .post }
+        if label.contains("周") { return .weekend }
+        if label.contains("休") { return .closed }
+        if label.contains("盘中") || label.contains("常规") { return .regular }
+        return nil
+    }
+    static func colors(_ kind:SessionBadgeKind,dark:Bool) -> (background:UInt32,stroke:UInt32,text:UInt32) {
+        if kind == .regular {
+            return dark ? (0x2c2f36,0x464a54,0xf5f5f7) : (0xeef0f4,0xd0d7de,0x16181c)
+        }
+        return dark ? (0x232b3d,0x3b4d70,0xb8ceff) : (0xe9effd,0xc8d6f7,0x294ea8)
+    }
+}
+
+private struct ReturnSessionBadge:View {
+    let label:String
+    let dark:Bool
+    private func color(_ hex:UInt32) -> Color { Color(cgColor:ShareCanvas.color(hex)) }
+    var body:some View {
+        let kind=ReturnSessionAppearance.kind(label)
+        let palette=kind.map { ReturnSessionAppearance.colors($0,dark:dark) }
+        HStack(spacing:4.5) {
+            if let kind {
+                SessionBadge(kind:kind,bare:true,tinted:true,iconSize:15)
+            }
+            Text(label).font(.system(size:13,weight:.bold))
+                .foregroundStyle(color(palette?.text ?? (dark ? 0xf5f4f1 : 0x191715)))
+        }
+        .padding(.horizontal,kind == nil ? 9 : 8)
+        .frame(height:26)
+        .background {
+            if let palette { color(palette.background) }
+            else { Color.gray.opacity(0.12) }
+        }
+        .clipShape(RoundedRectangle(cornerRadius:7))
+        .overlay {
+            if let palette { RoundedRectangle(cornerRadius:7).strokeBorder(color(palette.stroke),lineWidth:0.8) }
+        }
+        .environment(\.colorScheme,dark ? .dark : .light)
+    }
+}
+
 struct ReturnFooterBadge:View {
     let kind:ReturnFooterKind
     let dark:Bool
@@ -250,15 +297,7 @@ struct ReturnArtwork:View {
                 t("行情数据仅供参考",1000,1848,22,muted,false,1)
             }.frame(width:540,height:960)
             if let label=sessionLabel?.trimmingCharacters(in:.whitespacesAndNewlines), !label.isEmpty {
-                Group {
-                    if let kind=SessionBadgeKind(rawValue:label) {
-                        SessionBadge(kind:kind,showText:true,tinted:true,iconSize:15)
-                    } else {
-                        Text(label).font(.system(size:13,weight:.bold))
-                            .padding(.horizontal,9).frame(height:26)
-                            .background(.gray.opacity(0.12),in:RoundedRectangle(cornerRadius:7))
-                    }
-                }.environment(\.colorScheme,dark ? .dark : .light)
+                ReturnSessionBadge(label:label,dark:dark)
                     .padding(.trailing,40)
                     .padding(.top,ReturnFooterKind(label:footerLabel) == .plain ? 127 : 139)
                     .frame(width:540,height:960,alignment:.topTrailing)

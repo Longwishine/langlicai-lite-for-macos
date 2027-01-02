@@ -51,6 +51,12 @@ enum FinancialAxisDensity {
         let measured=labels.map(labelWidth).max() ?? 0
         return min(max(0,availableWidth)*0.38,measured+10*TokenMotion.displayScale)
     }
+    static func tickCenter(index:Int,count:Int,calendar:Bool,plotRect:CGRect) -> CGFloat {
+        guard count>1 else { return plotRect.midX }
+        return calendar
+            ? plotRect.minX+(CGFloat(index)+0.5)*plotRect.width/CGFloat(count)
+            : plotRect.midX
+    }
 }
 
 struct PortfolioFinancialChart:View {
@@ -307,14 +313,16 @@ private struct FinancialStaticLayer:View, Equatable {
                 range == .monthly ? "yyyy-MM" : range.candle ? "MM/dd" : "HH:mm"
             if let first=dates.first, let last=dates.last {
                 let y=size.height-6
-                text(plot.label(first,pattern:pattern),at:CGPoint(x:0,y:y),anchor:.bottomLeading,size:9.8)
-                if dates.count>1 {
+                if dates.count==1 {
+                    text(plot.label(first,pattern:pattern),at:CGPoint(x:r.midX,y:y),anchor:.bottom,size:9.8)
+                } else {
+                    text(plot.label(first,pattern:pattern),at:CGPoint(x:0,y:y),anchor:.bottomLeading,size:9.8)
                     text(plot.label(last,pattern:pattern),at:CGPoint(x:r.maxX,y:y),anchor:.bottomTrailing,size:9.8)
                 }
                 if dates.count>2 && FinancialAxisDensity.middleTickFits(plotWidth:r.width,
                     firstLabelWidth:FinancialAxisDensity.labelWidth(plot.label(first,pattern:pattern))) {
                     let i=dates.count/2
-                    let x=range.candle ? layout.x((Double(i)+0.5)/Double(dates.count)) : r.midX
+                    let x=FinancialAxisDensity.tickCenter(index:i,count:dates.count,calendar:range.candle,plotRect:r)
                     text(plot.label(dates[i],pattern:pattern),at:CGPoint(x:x,y:y),anchor:.bottom,size:9.8)
                 }
             }

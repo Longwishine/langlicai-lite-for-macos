@@ -4,6 +4,17 @@ import SwiftUI
 @testable import NativeLite
 
 final class ReturnFooterTests: XCTestCase {
+    func testSessionLabelsFollowAndroidSubstringRules() {
+        XCTAssertEqual(ReturnSessionAppearance.kind("美股夜盘 · BOATS"),.night)
+        XCTAssertEqual(ReturnSessionAppearance.kind("盘前行情"),.pre)
+        XCTAssertEqual(ReturnSessionAppearance.kind("盘后收盘"),.post)
+        XCTAssertEqual(ReturnSessionAppearance.kind("周末"),.weekend)
+        XCTAssertEqual(ReturnSessionAppearance.kind("休市"),.closed)
+        XCTAssertEqual(ReturnSessionAppearance.kind("常规交易"),.regular)
+        XCTAssertNil(ReturnSessionAppearance.kind("行情更新"))
+        XCTAssertEqual(ReturnSessionAppearance.colors(.night,dark:false).text,0x294ea8)
+        XCTAssertEqual(ReturnSessionAppearance.colors(.regular,dark:true).background,0x2c2f36)
+    }
     @MainActor func testSessionBadgeAppearsOnReturnArtwork() throws {
         func rendered(_ label:String?) throws -> Data {
             let renderer=ImageRenderer(content:ReturnArtwork(title:"苹果",rate:"+12.34%",symbol:"AAPL",

@@ -291,6 +291,14 @@ final class AndroidFinancialProjectionTests:XCTestCase {
 }
 
 extension FinancialPlotTests {
+    func testPortfolioAxisCentersSingleCalendarSlotAndMiddleTicks() {
+        let rect=CGRect(x:5,y:12,width:300,height:100)
+        XCTAssertEqual(FinancialAxisDensity.tickCenter(index:0,count:1,calendar:true,plotRect:rect),155)
+        XCTAssertEqual(FinancialAxisDensity.tickCenter(index:1,count:3,calendar:true,plotRect:rect),155)
+        XCTAssertEqual(FinancialAxisDensity.tickCenter(index:2,count:4,calendar:true,plotRect:rect),192.5)
+        XCTAssertEqual(FinancialAxisDensity.tickCenter(index:1,count:3,calendar:false,plotRect:rect),155)
+    }
+
     func testCalendarDensityMatchesStockAndPortfolioWindows() {
         let calendar=ExchangeCalendar.calendar(.usd)
         let origin=day(2000,1,3)
