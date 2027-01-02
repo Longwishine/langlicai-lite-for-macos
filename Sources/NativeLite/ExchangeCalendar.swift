@@ -43,6 +43,16 @@ enum ExchangeCalendar {
     static let hk_2026: Set<String> = ["2026-01-01","2026-02-17","2026-02-18","2026-02-19","2026-04-03","2026-04-06","2026-04-07","2026-05-01","2026-05-25","2026-06-19","2026-07-01","2026-10-01","2026-10-19","2026-12-25"]
     static let hk_2027: Set<String> = ["2027-01-01","2027-02-08","2027-02-09","2027-03-26","2027-03-29","2027-04-05","2027-05-13","2027-06-09","2027-07-01","2027-09-16","2027-10-01","2027-10-08","2027-12-27"]
     static let hk_half_days: Set<String> = ["2026-02-16","2026-12-24","2026-12-31","2027-02-05","2027-12-24","2027-12-31"]
+    // NYSE's published 2027 calendar. December 31 is a regular session
+    // because January 1, 2028 falls on Saturday.
+    static let us_2027_holidays:[String:String] = [
+        "2027-01-01":"元旦休市", "2027-01-18":"马丁·路德·金纪念日休市",
+        "2027-02-15":"总统日休市", "2027-03-26":"耶稣受难日休市",
+        "2027-05-31":"阵亡将士纪念日休市", "2027-06-18":"六月节休市",
+        "2027-07-05":"独立日休市", "2027-09-06":"劳动节休市",
+        "2027-11-25":"感恩节休市", "2027-12-24":"圣诞节休市"
+    ]
+    static let us_2027_early_closes:Set<String> = ["2027-11-26"]
 }
 extension ExchangeCalendar {
     static func calendar(_ currency: Currency) -> Calendar {
@@ -89,6 +99,7 @@ extension ExchangeCalendar {
         let key=dayKey(d,currency)
         if currency == .cny { return !(y == 2026 ? a_2026 : a_2027).contains(key) && (2026...2027).contains(y) }
         if currency == .hkd { return !(y == 2026 ? hk_2026 : hk_2027).contains(key) && (2026...2027).contains(y) }
+        if y == 2027 { return us_2027_holidays[key] == nil }
         var holidays = Set<Date>()
         for year in (y-1)...(y+1) {
             let ny = date(year,1,1,c)
@@ -130,6 +141,7 @@ extension ExchangeCalendar {
         let key=dayKey(day,currency)
         if currency == .cny { return at(day,minute:900,currency:currency) }
         if currency == .hkd { return at(day,minute:hk_half_days.contains(key) ? 730 : 970,currency:currency) }
+        if y == 2027 { return at(day,minute:us_2027_early_closes.contains(key) ? 780 : 960,currency:currency) }
         let thanksgiving=nth(4,weekday:5,month:11,year:y,cal:c)
         let next=c.date(byAdding:.day,value:1,to:thanksgiving)!
         let early=((key.hasSuffix("-07-03") || key.hasSuffix("-12-24")) && tradingDay(day,.usd)) || c.isDate(day,inSameDayAs:next)
@@ -143,6 +155,7 @@ extension ExchangeCalendar {
     }
     static func usHolidayName(_ day:Date) -> String? {
         let c=calendar(.usd), d=c.startOfDay(for:day), y=c.component(.year,from:d)
+        if y == 2027 { return us_2027_holidays[dayKey(d,.usd)] }
         let newYear=date(y,1,1,c), nextNewYear=date(y+1,1,1,c)
         func same(_ other:Date) -> Bool { c.isDate(d,inSameDayAs:other) }
         if same(c.component(.weekday,from:newYear)==7 ? newYear : observed(newYear,c)) ||

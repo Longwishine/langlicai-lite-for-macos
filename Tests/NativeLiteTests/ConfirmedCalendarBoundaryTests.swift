@@ -5,6 +5,26 @@ final class ConfirmedCalendarBoundaryTests:XCTestCase {
     private func day(_ y:Int,_ m:Int,_ d:Int,_ currency:Currency) -> Date {
         ExchangeCalendar.date(y,m,d,ExchangeCalendar.calendar(currency))
     }
+    func testFull2027TradingDayAndEarlyCloseCounts() {
+        for (currency,count,earlyCount,normalClose) in [
+            (Currency.cny,243,0,900),(.hkd,248,3,970),(.usd,251,1,960)
+        ] {
+            let cal=ExchangeCalendar.calendar(currency)
+            var date=day(2027,1,1,currency), sessions=0, early=0
+            let end=day(2028,1,1,currency)
+            while date<end {
+                if ExchangeCalendar.tradingDay(date,currency) {
+                    sessions+=1
+                    let close=ExchangeCalendar.close(date,currency)
+                    if cal.component(.hour,from:close)*60+cal.component(.minute,from:close)<normalClose { early+=1 }
+                }
+                date=cal.date(byAdding:.day,value:1,to:date)!
+            }
+            XCTAssertEqual(sessions,count,currency.rawValue)
+            XCTAssertEqual(early,earlyCount,currency.rawValue)
+        }
+        XCTAssertEqual(ExchangeCalendar.us_2027_holidays.count,10)
+    }
     func testOfficial2027MainlandAndHongKongBoundaries() {
         for (currency,closed,open) in [
             (Currency.cny,[(1,1),(2,5),(2,12),(4,5),(6,9),(9,15),(10,7)],[(1,4),(2,15),(5,6),(6,10),(10,8)]),

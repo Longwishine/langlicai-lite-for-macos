@@ -21,6 +21,8 @@ struct WelcomePanel:View {
         let chart:Bool
     }
     private let releases:[(String,[Highlight])]=[
+        ("0.10.172",[
+            .init(title:"2027 全年交易日历",detail:"明确录入美股全年休市与提前收市日期，核对 A 股和港股全年安排。",chart:false)]),
         ("0.10.171",[
             .init(title:"旧版自选备份",detail:"兼容缺省字段和重复标的，保留首条自选及原顺序。",chart:false),
             .init(title:"自选天数",detail:"缺少加入时间时不显示错误的持有天数。",chart:false)]),
