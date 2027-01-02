@@ -630,10 +630,10 @@ struct EntryPanel<Content:View>:View {
                     .onTapGesture(perform:close)
                 Group {
                     if fitContent {
-                        ViewThatFits(in:.vertical) {
-                            content().fixedSize(horizontal:false,vertical:true)
-                            ScrollView { content() }.frame(height:max(80,geo.size.height*0.90))
-                        }
+                        // These panels already bound their own scrollable bodies.
+                        // A ViewThatFits fallback with a fixed-height ScrollView
+                        // introduces a large empty area above short action menus.
+                        content().fixedSize(horizontal:false,vertical:true)
                     } else {
                         ViewThatFits(in:.vertical) {
                             content().fixedSize(horizontal:false,vertical:true)
