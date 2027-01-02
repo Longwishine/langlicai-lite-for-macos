@@ -56,8 +56,9 @@ final class FinancialCursorTooltipTests:XCTestCase {
         for point in [CGPoint(x:0,y:20),CGPoint(x:620,y:150),CGPoint(x:300,y:80)] {
             let rect=FinancialCaptionPlacement(area:area,cursor:point,lines:lines).rect
             XCTAssertTrue(area.contains(rect))
-            XCTAssertEqual(rect.height,43,accuracy:0.001)
-            XCTAssertEqual(rect.minY,point.y>area.midY ? area.minY : area.maxY-43,accuracy:0.001)
+            let height=43*FinancialCaptionMetrics.scale
+            XCTAssertEqual(rect.height,height,accuracy:0.001)
+            XCTAssertEqual(rect.minY,point.y>area.midY ? area.minY : area.maxY-height,accuracy:0.001)
         }
         let narrow=CGRect(x:0,y:0,width:80,height:40)
         let rect=FinancialCaptionPlacement(area:narrow,cursor:.zero,lines:lines).rect
@@ -103,12 +104,12 @@ final class FinancialCursorTooltipTests:XCTestCase {
         XCTAssertEqual(FinancialTooltipContent(bar:bar,plot:plot,range:.day,currency:.cny).value,
                        Currency.cny.mark+FinancialPlot.number(105))
         let cny=FinancialTooltipContent(bar:bar,plot:plot,range:.daily,currency:.cny)
-        XCTAssertEqual(cny.details.map {$0.1},[100,110,90].map {Currency.cny.mark+FinancialPlot.number(Double($0))})
+        XCTAssertEqual(cny.details.map {$0.1},[100,110,90].map {FinancialPlot.number(Double($0))})
         XCTAssertTrue(cny.captionLines[0].hasSuffix(Currency.cny.mark+FinancialPlot.number(105)))
-        XCTAssertTrue(cny.captionLines[1].contains("开 "+Currency.cny.mark+FinancialPlot.number(100)))
+        XCTAssertTrue(cny.captionLines[1].contains("开 "+FinancialPlot.number(100)))
         let hkd=FinancialTooltipContent(bar:bar,plot:plot,range:.daily,currency:.hkd)
-        XCTAssertTrue(hkd.details.allSatisfy {$0.1.hasPrefix(Currency.hkd.mark)})
-        XCTAssertTrue(hkd.captionLines[1].contains("低 "+Currency.hkd.mark+FinancialPlot.number(90)))
+        XCTAssertTrue(hkd.value.hasPrefix(Currency.hkd.mark))
+        XCTAssertTrue(hkd.captionLines[1].contains("低 "+FinancialPlot.number(90)))
         XCTAssertEqual(candle.captionLines.count,3)
         XCTAssertTrue(candle.captionLines[1].hasPrefix("开"))
         XCTAssertEqual(FinancialTooltipContent(bar:bar,plot:plot,range:.weekly).date,plot.label(bar.date,pattern:"MM/dd"))

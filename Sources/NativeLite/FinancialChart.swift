@@ -474,8 +474,9 @@ struct FinancialTooltipContent {
         title=range.candle ? "收盘估值" : "组合估值"
         value=(currency?.mark ?? "")+FinancialPlot.number(bar.close)
         let prefix=currency?.mark ?? ""
-        details=range.candle ? [("开",prefix+FinancialPlot.number(bar.open)),("高",prefix+FinancialPlot.number(bar.high)),
-                                ("低",prefix+FinancialPlot.number(bar.low))] : []
+        // The close identifies the display currency once for the entire caption.
+        details=range.candle ? [("开",FinancialPlot.number(bar.open)),("高",FinancialPlot.number(bar.high)),
+                                ("低",FinancialPlot.number(bar.low))] : []
         if bar.source?.contains("部分估值")==true { note="部分持仓估值" }
         else if bar.valuationInputs?.contains(where:{$0.backfilled})==true { note="含首期回填估值" }
         else if bar.valuationInputs?.contains(where:{$0.carried})==true { note="含沿用报价" }
@@ -489,13 +490,20 @@ struct FinancialTooltipContent {
     }
 }
 
+enum FinancialCaptionMetrics {
+    static let scale:CGFloat=0.9375
+    static let font:CGFloat=11*scale
+    static let lineHeight:CGFloat=17*scale
+    static let horizontalPadding:CGFloat=9*scale
+    static let verticalPadding:CGFloat=4.5*scale
+}
 struct FinancialCaptionPlacement {
     let rect:CGRect
     init(area:CGRect,cursor:CGPoint,lines:[String]) {
-        let font=NSFont.systemFont(ofSize:11)
+        let font=NSFont.systemFont(ofSize:FinancialCaptionMetrics.font)
         let measured=lines.map {($0 as NSString).size(withAttributes:[.font:font]).width}.max() ?? 0
-        let width=min(max(1,area.width),measured+18)
-        let height=min(max(1,area.height),CGFloat(lines.count)*17+9)
+        let width=min(max(1,area.width),measured+FinancialCaptionMetrics.horizontalPadding*2)
+        let height=min(max(1,area.height),CGFloat(lines.count)*FinancialCaptionMetrics.lineHeight+FinancialCaptionMetrics.verticalPadding*2)
         let x=min(max(area.minX,cursor.x-width/2),max(area.minX,area.maxX-width))
         let y=cursor.y>area.midY ? area.minY : area.maxY-height
         rect=CGRect(x:x,y:y,width:width,height:height)
@@ -508,11 +516,11 @@ private struct FinancialCaptionView:View {
     var body:some View {
         VStack(alignment:.leading,spacing:0) {
             ForEach(Array(lines.enumerated()),id:\.offset) { _,line in
-                Text(line).font(.system(size:11)).lineLimit(1).minimumScaleFactor(0.55)
-                    .frame(maxWidth:.infinity,minHeight:17,alignment:.leading)
+                Text(line).font(.system(size:FinancialCaptionMetrics.font)).lineLimit(1).minimumScaleFactor(0.55)
+                    .frame(maxWidth:.infinity,minHeight:FinancialCaptionMetrics.lineHeight,alignment:.leading)
             }
         }
-        .padding(.horizontal,9).padding(.vertical,4.5)
+        .padding(.horizontal,FinancialCaptionMetrics.horizontalPadding).padding(.vertical,FinancialCaptionMetrics.verticalPadding)
         .foregroundStyle(scheme == .dark ? Color.black : Color.white)
         .background(scheme == .dark ? Color(white:0.93) : Color(red:0.12,green:0.14,blue:0.16),
                     in:RoundedRectangle(cornerRadius:7)
