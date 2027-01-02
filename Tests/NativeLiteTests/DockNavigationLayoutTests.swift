@@ -6,6 +6,7 @@ import QuartzCore
 private final class TestSystemGlass:NSView {
     @objc dynamic var cornerRadius:CGFloat=0
     @objc dynamic var effectIsInteractive=true
+    @objc dynamic var contentView:NSView?
 }
 
 final class DockNavigationLayoutTests:XCTestCase {
@@ -17,6 +18,11 @@ final class DockNavigationLayoutTests:XCTestCase {
             XCTAssertNotNil(glass)
             XCTAssertEqual(glass?.cornerRadius,29)
             XCTAssertEqual(glass?.effectIsInteractive,false)
+            if let glass {
+                let content=NSView()
+                DockMaterialSurface.embed(content,in:glass)
+                XCTAssertTrue(glass.contentView === content)
+            }
             if #unavailable(macOS 26.0) {
                 XCTAssertTrue(DockMaterialSurface.make() is NSVisualEffectView)
             }

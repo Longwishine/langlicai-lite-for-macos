@@ -32,12 +32,24 @@ enum DockMaterialSurface {
         let view=viewType.init(frame:.zero)
         let radius=NSSelectorFromString("setCornerRadius:")
         let interactive=NSSelectorFromString("setEffectIsInteractive:")
-        guard view.responds(to:radius), view.responds(to:interactive) else { return nil }
+        let content=NSSelectorFromString("setContentView:")
+        guard view.responds(to:radius), view.responds(to:interactive),
+              view.responds(to:content) else { return nil }
         view.setValue(NSNumber(value:29.0),forKey:"cornerRadius")
         // Pointer capture drives the retained lens and its light. Avoid a
         // second system interaction effect underneath it.
         view.setValue(false,forKey:"effectIsInteractive")
         return view
+    }
+    static func embed(_ content:NSView,in surface:NSView) {
+        if surface is NSVisualEffectView {
+            surface.superview?.addSubview(content)
+        } else {
+            // AppKit guarantees glass composition for contentView only.
+            content.frame=surface.bounds
+            content.autoresizingMask=[.width,.height]
+            surface.setValue(content,forKey:"contentView")
+        }
     }
     static func make() -> NSView {
         if #available(macOS 26.0, *),
@@ -94,7 +106,7 @@ final class DockGlassView:NSView {
         decoration.wantsLayer=true
         decoration.layer?.cornerRadius=29
         decoration.layer?.masksToBounds=true
-        addSubview(decoration)
+        DockMaterialSurface.embed(decoration,in:material)
         decoration.layer?.addSublayer(lens)
         lens.cornerRadius=25
         lens.masksToBounds=false
@@ -178,7 +190,7 @@ final class DockGlassView:NSView {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         material.frame=bounds
-        decoration.frame=bounds
+        if material is NSVisualEffectView { decoration.frame=bounds }
         layer?.shadowPath=CGPath(roundedRect:bounds,cornerWidth:29,cornerHeight:29,transform:nil)
         CATransaction.commit()
         if let x=trackingX {
