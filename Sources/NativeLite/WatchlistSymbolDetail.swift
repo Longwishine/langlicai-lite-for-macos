@@ -1,5 +1,32 @@
 import SwiftUI
 
+/// A selected extended quote remains authoritative even when a regular
+/// fundamentals response carries a later timestamp.
+enum DetailQuotePresentation {
+    static func select(regular:[Quote?],selected:Quote?) -> Quote? {
+        selected ?? regular.compactMap {$0}.max {$0.sourceTime<$1.sourceTime}
+    }
+    static func stamp(quote:Quote,mark:ExtendedMark?,weekend:Bool,now:Date=Date()) -> String {
+        let phase:String
+        if weekend {
+            let kind=SessionBadgeKind.weekendQuote(quote,now:now)
+            phase=kind == .post ? "盘后收盘" : kind.rawValue+" PERP"
+        }
+        else if let mark { phase=mark.source.contains("继承估值") ? mark.source :
+            [.pre:"盘前",.post:"盘后",.night:"夜盘",.regular:"盘中",.closed:"休市"][mark.phase] ?? "盘中" }
+        else { phase="盘中" }
+        if let mark, mark.snapshot {
+            let source=mark.source.hasSuffix("快照") ? mark.source : mark.source+"快照"
+            return [phase,source].joined(separator:" · ")
+        }
+        guard quote.sourceTime > .distantPast.addingTimeInterval(86400) else {
+            return [phase,mark?.source ?? quote.displaySource].joined(separator:" · ")
+        }
+        let stamp=FinancialDateLabels.shared.string(quote.sourceTime,zone:TimeZone(identifier:"Asia/Shanghai") ?? .current,pattern:"MM-dd HH:mm")
+        return [phase,quote.displaySource,stamp].joined(separator:" · ")
+    }
+}
+
 /// The watchlist quote inspector follows the Android stock sheet ordering.
 struct WatchlistSymbolDetail:View {
     @EnvironmentObject private var store:PortfolioStore
@@ -26,9 +53,17 @@ struct WatchlistSymbolDetail:View {
 
     private var currency:Currency { currencyForSymbol(symbol) }
     private var position:Position? { store.state.holdings.first {$0.symbol==symbol} }
+    private var mark:ExtendedMark? { store.isRowRegular(symbol) ? nil : store.valuationMark(symbol,now:Date()) }
+    private var weekendQuote:Quote? {
+        guard !store.isRowRegular(symbol) else { return nil }
+        let now=Date()
+        if WeekendMarket.context(now:now) != nil,
+           let q=store.rowDisplayQuote(symbol,now:now), q.vendor?.hasSuffix("标记价")==true { return q }
+        return store.weekendValuationQuote(symbol,now:now)
+    }
     private var quote:Quote? {
-        let candidates=[store.watchQuote(symbol),fundamentals?.quote].compactMap {$0}
-        return candidates.max {$0.sourceTime<$1.sourceTime}
+        let selected=(mark != nil || weekendQuote != nil) ? store.rowDisplayQuote(symbol,regularOnly:store.isRowRegular(symbol)) : nil
+        return DetailQuotePresentation.select(regular:[store.data.quotes[symbol],fundamentals?.quote],selected:selected)
     }
     private var name:String {
         let saved=store.data.watchRecords?[symbol]?.name
@@ -56,19 +91,7 @@ struct WatchlistSymbolDetail:View {
     }
     private var stamp:String {
         guard let q=quote else { return "暂无报价" }
-        let f=DateFormatter()
-        f.locale=Locale(identifier:"zh_CN"); f.timeZone=TimeZone(identifier:"Asia/Shanghai"); f.dateFormat="MM-dd HH:mm"
-        let phase:String
-        if currency == .usd && store.advanced {
-            switch ExchangeCalendar.phase(Date()) {
-            case .regular: phase="盘中"
-            case .pre: phase="盘前"
-            case .post: phase="盘后"
-            case .night: phase="夜盘"
-            case .closed: phase="休市"
-            }
-        } else { phase="盘中" }
-        return phase+" · "+q.displaySource+" · "+f.string(from:q.sourceTime)
+        return DetailQuotePresentation.stamp(quote:q,mark:mark,weekend:weekendQuote != nil)
     }
     private func metric(_ label:String,_ value:String,color:Color=Ink.text) -> some View {
         VStack(alignment:.leading,spacing:4) {
@@ -108,7 +131,7 @@ struct WatchlistSymbolDetail:View {
                     }
                     Text(stamp).font(.system(size:11)).foregroundStyle(Ink.muted)
                     HStack(spacing:8) {
-                        metric("盘中涨跌",percentText,color:tint)
+                        metric("行情涨跌",percentText,color:tint)
                         metric("涨跌额",delta.map { ($0>0 ? "+" : "")+price($0) } ?? "—",color:tint)
                         metric("市值",count(quote?.capitalization))
                     }
@@ -296,7 +319,8 @@ struct WatchlistSymbolDetail:View {
             price:shareAmounts ? money(q.price,currency) : nil,
             rateTitle:since ? (position == nil ? "加入至今表现" : "开仓至今表现") : "最新行情涨跌",
             dark:scheme == .dark,sample:store.preview,footerLabel:"MyPicks Watchlist",
-            costLabel:since ? (position == nil ? "加入时价" : "开仓价") : "昨收")
+            costLabel:since ? (position == nil ? "加入时价" : "开仓价") : "昨收",
+            sessionLabel:store.compactSession(symbol,regularOnly:store.isRowRegular(symbol))?.rawValue)
         feedback=copyArtwork(art) ? "已复制 · ⌘V" : "复制失败"
     }
 }

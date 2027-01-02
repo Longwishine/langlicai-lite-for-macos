@@ -106,7 +106,7 @@ struct AdvisorPage:View {
         }
         .onDisappear { voice.stop(); reader.stop(); request?.cancel() }
         .onChange(of:scenePhase) { _,phase in if phase != .active { voice.stop(); reader.stop() } }
-        .windowSheet(isPresented:$settings,width:380,height:310) {
+        .windowSheet(isPresented:$settings,width:380,height:WindowChoiceLayout.preferredHeight(actionCount:settingsActions.count)) {
             WindowChoiceContent(title:"理财师设置",actions:settingsActions)
         }
         .windowSheet(isPresented:$confirmDelete,width:400,height:220) {

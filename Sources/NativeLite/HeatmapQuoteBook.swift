@@ -106,6 +106,7 @@ private final class HeatmapSelectionClock {
     private var lastSelectionSecond:Int64?
     private var displayMode:String?
     private var readySymbols:Set<String>?
+    private var weekendSpots:[String:Quote]=[:]
     private var previewMode=false
     func matchesDisplayMode(_ key:String) -> Bool { displayMode==key }
     // Cache metadata is not published. It survives a tab change without
@@ -133,6 +134,7 @@ private final class HeatmapSelectionClock {
         notify()
         state.smart=smart
         state.smartQuotes=[:]
+        weekendSpots=[:]
         state.quotes=[:]
         state.returns=[:]
         selectionDirty=true
@@ -229,15 +231,33 @@ private final class HeatmapSelectionClock {
         guard isReady(symbol) else { return nil }
         if enabled, let mark=smart[symbol], currencyForSymbol(symbol) == .usd,
            mark.symbol==symbol, clock.disposition(mark) != nil { return mark }
+        if enabled, let spot=weekendSpots[symbol], clock.disposition(spot) != nil { return spot }
         if readySymbols != nil && !regularCanColor(symbol,clock:clock) { return nil }
         guard let quote=regular[symbol], quote.symbol==symbol,
               HeatmapQuoteValidity.validRegular(quote,now:clock.now) else { return nil }
         return quote
     }
     func smartDisposition(for symbol:String,now:Date=Date()) -> HeatmapQuoteValidity.Disposition? {
-        guard state.smart, currencyForSymbol(symbol) == .usd, let mark=state.smartQuotes[symbol],
-              mark.symbol==symbol else { return nil }
-        return HeatmapSelectionClock(now:now).disposition(mark)
+        guard state.smart, currencyForSymbol(symbol) == .usd else { return nil }
+        let clock=HeatmapSelectionClock(now:now)
+        for mark in [state.smartQuotes[symbol],weekendSpots[symbol]].compactMap({$0}) where mark.symbol==symbol {
+            if let disposition=clock.disposition(mark) { return disposition }
+        }
+        return nil
+    }
+    /// Retain the spot close separately from a live perpetual mark. Once the
+    /// mark expires, the close can be selected with its original timestamp.
+    func rememberWeekendSpots(_ spots:[String:WeekendQuote],regular:[String:Quote],now:Date) {
+        for (symbol,spot) in spots {
+            guard var quote=regular[symbol], spot.price>0,
+                  spot.time >= (weekendSpots[symbol]?.sourceTime ?? .distantPast) else { continue }
+            quote.previousClose=quote.price; quote.price=spot.price; quote.sourceTime=spot.time
+            quote.fetchedAt=now; quote.vendor=spot.source
+            weekendSpots[symbol]=quote
+            if readySymbols != nil { readySymbols?.insert(symbol) }
+        }
+        selectionDirty=true
+        refresh(now:now)
     }
     func quote(for symbol:String,now:Date=Date()) -> Quote? {
         selected(symbol,regular:state.regularQuotes,smart:state.smartQuotes,enabled:state.smart,
@@ -304,21 +324,24 @@ private final class HeatmapSelectionClock {
     }
     func mergeRegular(_ quote:Quote,now:Date=Date()) { applyRegular([quote.symbol:quote],now:now) }
     private func change(_ symbol:String,quote:Quote?) -> Double? {
-        guard isReady(symbol) else { return nil }
         if state.period=="开仓至今" {
-            guard let position=state.positions[symbol], position.cost>0, let quote else { return nil }
+            guard let position=state.positions[symbol], position.cost>0,
+                  let quote=quote ?? state.regularQuotes[symbol] else { return nil }
             return NSDecimalNumber(decimal:(quote.price*position.shares-position.cost)/position.cost*100).doubleValue
         }
         if state.period=="1D" {
-            guard let quote, let base=quote.previousClose, base>0 else { return nil }
+            guard isReady(symbol), let quote, let base=quote.previousClose, base>0 else { return nil }
             return NSDecimalNumber(decimal:(quote.price-base)/base*100).doubleValue
         }
+        // Historical returns use the regular fundamentals or the requested
+        // history series, even while the current extended mark is unavailable.
+        let fundamentals=state.regularQuotes[symbol] ?? quote
         let embedded:Double?
         switch state.period {
-        case "5D": embedded=quote?.fiveDay
-        case "10D": embedded=quote?.tenDay
-        case "年初至今": embedded=quote?.year
-        case "5分钟": embedded=quote?.fiveMinute
+        case "5D": embedded=fundamentals?.fiveDay
+        case "10D": embedded=fundamentals?.tenDay
+        case "年初至今": embedded=fundamentals?.year
+        case "5分钟": embedded=fundamentals?.fiveMinute
         default: embedded=nil
         }
         return [embedded,state.returns[symbol]].compactMap {$0}.first {$0.isFinite}

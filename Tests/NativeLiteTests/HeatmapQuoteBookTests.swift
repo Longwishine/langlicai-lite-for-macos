@@ -173,4 +173,40 @@ final class HeatmapQuoteBookTests:XCTestCase {
         XCTAssertNil(book.change(for:"AAPL"))
         XCTAssertFalse(book.beginDisplayMode("regular",smart:false),"Same mode must not flash gray")
     }
+    @MainActor func testHistoricalReturnsDoNotRequireAnExtendedMark() async {
+        let now=date(6,1,8,0)
+        var regular=quote(date(5,29,16,0))
+        regular.fiveDay=4; regular.tenDay=7; regular.year=12
+        let book=HeatmapQuoteBook()
+        book.beginDisplayMode("smart",smart:true)
+        book.regularQuotes=["AAPL":regular]
+        book.refresh(now:now)
+        XCTAssertNil(book.change(for:"AAPL"))
+        for (period,expected) in [("5D",4.0),("10D",7.0),("年初至今",12.0)] {
+            book.period=period
+            XCTAssertEqual(book.change(for:"AAPL"),expected)
+        }
+        book.period="本周"; book.returns=["AAPL":2.5]
+        XCTAssertEqual(book.change(for:"AAPL"),2.5)
+        book.period="5分钟"; book.returns=[:]
+        XCTAssertNil(book.change(for:"AAPL"))
+    }
+    @MainActor func testWeekendPerpExpiresToRetainedSpotWithoutRetiming() async {
+        let now=date(5,30,12,0), close=date(5,29,16,0), post=date(5,29,19,59)
+        let regular=quote(close)
+        let book=HeatmapQuoteBook()
+        book.beginDisplayMode("smart",smart:true)
+        book.rememberWeekendSpots(["AAPL":WeekendQuote(price:105,time:post,source:"TradingView")],
+                                  regular:["AAPL":regular],now:now)
+        var perp=regular
+        perp.price=110; perp.previousClose=100; perp.sourceTime=now.addingTimeInterval(-10)
+        perp.vendor="Trade.xyz 标记价"
+        book.applySmart(["AAPL":perp],now:now)
+        XCTAssertEqual(book.quotes["AAPL"]?.price,110)
+        let later=now.addingTimeInterval(51)
+        book.refresh(now:later)
+        XCTAssertEqual(book.quotes["AAPL"]?.price,105)
+        XCTAssertEqual(book.quotes["AAPL"]?.sourceTime,post)
+        XCTAssertEqual(book.smartDisposition(for:"AAPL",now:later),.inherited("盘后收盘"))
+    }
 }

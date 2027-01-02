@@ -13,16 +13,19 @@ final class PortfolioStorePerformanceTests:XCTestCase {
         let close=try XCTUnwrap(formatter.date(from:"2026-12-04T21:00:00Z"))
         let now=try XCTUnwrap(formatter.date(from:"2026-12-05T12:00:00Z"))
         let regular=quote(100,close)
-        let live=WeekendQuote(price:115,time:now.addingTimeInterval(-10),source:"test")
+        let live=WeekendQuote(price:115,time:now.addingTimeInterval(-10),source:"PERP",
+                              spotPrice:110,spotTime:close.addingTimeInterval(3600),spotSource:"盘后")
         store.acceptRegularQuotes(["AAPL":regular])
         store.weekendQuotes=["AAPL":live]
         let direct=WeekendMarket.valuationQuote(regular:regular,live:live,archive:[:],now:now)
         XCTAssertEqual(store.displayQuote("AAPL",now:now)?.price,direct?.price)
-        XCTAssertEqual(store.weekendValuationQuote("AAPL",now:now)?.sourceTime,live.time)
+        XCTAssertEqual(store.weekendValuationQuote("AAPL",now:now)?.sourceTime,live.spotTime)
         XCTAssertEqual(store.displayQuote("AAPL",regularOnly:true,now:now)?.price,100)
-        XCTAssertEqual(store.displayQuote("AAPL",now:now.addingTimeInterval(51))?.price,100)
-        XCTAssertNil(store.weekendValuationQuote("AAPL",now:now.addingTimeInterval(51)))
-        XCTAssertEqual(store.displayQuote("AAPL",now:now)?.price,115)
+        XCTAssertEqual(store.displayQuote("AAPL",now:now.addingTimeInterval(51))?.price,110)
+        XCTAssertEqual(store.displayQuote("AAPL",now:now)?.price,110)
+        store.weekendQuotes=["AAPL":WeekendQuote(price:115,time:now,source:"PERP")]
+        XCTAssertEqual(store.displayQuote("AAPL",now:now)?.price,100)
+        XCTAssertNil(store.weekendValuationQuote("AAPL",now:now))
     }
     private func time(_ hour:Int,_ minute:Int,_ second:Int=0) -> Date {
         ExchangeCalendar.calendar(.usd).date(from:DateComponents(

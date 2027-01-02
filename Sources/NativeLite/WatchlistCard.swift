@@ -1,5 +1,5 @@
 import SwiftUI
-import UniformTypeIdentifiers
+import AppKit
 
 enum WatchlistOrdering {
     // Preserve the positions of symbols hidden by the active filter.
@@ -18,9 +18,254 @@ enum WatchlistOrdering {
         result.remove(at:a); result.insert(from,at:b)
         return result
     }
+    /// Hit-test the dragged card's centre against the original layout slots.
+    static func target(visible:[String], frames:[String:CGRect], source:String,
+                       translation:CGSize, grid:Bool, fallback:String) -> String {
+        guard let frame=frames[source] else { return fallback }
+        let point=CGPoint(x:frame.midX+(grid ? translation.width : 0),y:frame.midY+translation.height)
+        for symbol in visible {
+            if let slot=frames[symbol], slot.contains(point) { return symbol }
+        }
+        if let first=visible.first, let slot=frames[first], point.y<slot.minY { return first }
+        if let last=visible.last, let slot=frames[last], point.y>slot.maxY { return last }
+        return fallback
+    }
+    static func offset(for symbol:String, visible:[String], frames:[String:CGRect],
+                       source:String, target:String, translation:CGSize, grid:Bool) -> CGSize {
+        if symbol==source { return CGSize(width:grid ? translation.width : 0,height:translation.height) }
+        let preview=moved(visible,from:source,to:target)
+        guard let slot=preview.firstIndex(of:symbol), let old=frames[symbol],
+              let new=frames[visible[slot]] else { return .zero }
+        return CGSize(width:new.minX-old.minX,height:new.minY-old.minY)
+    }
 }
 
-private let watchType=UTType(exportedAs:"com.langlicai.lite.watch-symbol")
+private struct WatchSlotFrames:PreferenceKey {
+    static let defaultValue:[String:CGRect]=[:]
+    static func reduce(value:inout [String:CGRect],nextValue:()->[String:CGRect]) {
+        value.merge(nextValue(),uniquingKeysWith:{_,new in new})
+    }
+}
+private struct WatchReorderDrag {
+    let source:String
+    var target:String
+    var translation:CGSize = .zero
+    var start:CGPoint?
+}
+private let watchReorderSpace="watchlist-reorder"
+
+enum WatchPressPolicy {
+    static let duration=0.32
+    static let slop:CGFloat=10
+    enum Action:Equatable { case detail, menu, reorder, none }
+    static func action(longPress:Bool,distance:CGFloat=0,changedSlot:Bool=false,cancelled:Bool=false,
+                       dragging:Bool=false,recentLongPress:Bool=false) -> Action {
+        guard !cancelled else { return .none }
+        if longPress {
+            if changedSlot { return .reorder }
+            return distance<slop ? .menu : .none
+        }
+        return dragging || recentLongPress ? .none : .detail
+    }
+}
+
+/// Tracks one mouse press in window coordinates. Long presses consume the click.
+struct WatchPointerTracker {
+    enum Event:Equatable { case none, click, begin, move, finish, cancel }
+    private enum State { case idle, pressed(CGPoint), dragging, cancelled }
+    private var state:State = .idle
+    mutating func down(at point:CGPoint) { state = .pressed(point) }
+    mutating func hold(at point:CGPoint) -> Event {
+        guard case .pressed(let start)=state else { return .none }
+        guard hypot(point.x-start.x,point.y-start.y)<=WatchPressPolicy.slop else {
+            state = .cancelled; return .none
+        }
+        state = .dragging
+        return .begin
+    }
+    mutating func move(to point:CGPoint) -> Event {
+        switch state {
+        case .pressed(let start):
+            if hypot(point.x-start.x,point.y-start.y)>WatchPressPolicy.slop { state = .cancelled; return .cancel }
+            return .none
+        case .dragging: return .move
+        default: return .none
+        }
+    }
+    mutating func up(at point:CGPoint) -> Event {
+        let previous=state
+        state = .idle
+        switch previous {
+        case .pressed(let start):
+            return hypot(point.x-start.x,point.y-start.y)<=WatchPressPolicy.slop ? .click : .none
+        case .dragging: return .finish
+        default: return .none
+        }
+    }
+    mutating func cancel() -> Event {
+        defer { state = .idle }
+        if case .dragging=state { return .cancel }
+        return .none
+    }
+}
+
+private struct WatchPressSurface:NSViewRepresentable {
+    var label:String
+    var click:()->Void
+    var begin:(CGPoint)->Void
+    var move:(CGPoint)->Void
+    var finish:(CGPoint)->Void
+    var cancel:()->Void
+    var menu:()->Void
+    final class Surface:NSView {
+        var callbacks:WatchPressSurface?
+        private var tracker=WatchPointerTracker()
+        private var timer:Timer?
+        private var lastPoint:CGPoint?
+        override var acceptsFirstResponder:Bool { true }
+        override func accessibilityPerformPress() -> Bool {
+            guard let callbacks else { return false }
+            callbacks.click()
+            return true
+        }
+        override func keyDown(with event:NSEvent) {
+            if [36,49,76].contains(event.keyCode) { _=accessibilityPerformPress() }
+            else { super.keyDown(with:event) }
+        }
+        override func acceptsFirstMouse(for event:NSEvent?) -> Bool { true }
+        override func mouseDown(with event:NSEvent) {
+            timer?.invalidate()
+            lastPoint=event.locationInWindow
+            tracker.down(at:event.locationInWindow)
+            let timer=Timer(timeInterval:WatchPressPolicy.duration,repeats:false) { [weak self] _ in
+                Task { @MainActor in self?.held() }
+            }
+            self.timer=timer
+            RunLoop.main.add(timer,forMode:.common)
+            RunLoop.main.add(timer,forMode:.eventTracking)
+        }
+        private func held() {
+            guard window != nil, let point=lastPoint else { return }
+            if tracker.hold(at:point) == .begin { callbacks?.begin(point) }
+        }
+        override func mouseDragged(with event:NSEvent) {
+            lastPoint=event.locationInWindow
+            let result=tracker.move(to:event.locationInWindow)
+            if result == .move { callbacks?.move(event.locationInWindow) }
+            else if result == .cancel { timer?.invalidate() }
+        }
+        override func mouseUp(with event:NSEvent) {
+            timer?.invalidate(); timer=nil
+            lastPoint=nil
+            switch tracker.up(at:event.locationInWindow) {
+            case .click: callbacks?.click()
+            case .finish: callbacks?.finish(event.locationInWindow)
+            default: break
+            }
+        }
+        override func rightMouseDown(with event:NSEvent) { callbacks?.menu() }
+        func stop() {
+            timer?.invalidate(); timer=nil
+            lastPoint=nil
+            if tracker.cancel() == .cancel { callbacks?.cancel() }
+        }
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            if window==nil { stop() }
+        }
+    }
+    func makeNSView(context:Context) -> Surface {
+        let view=Surface()
+        view.callbacks=self
+        view.setAccessibilityElement(true)
+        view.setAccessibilityRole(.button)
+        view.setAccessibilityLabel(label)
+        return view
+    }
+    func updateNSView(_ view:Surface,context:Context) {
+        view.callbacks=self
+        view.setAccessibilityLabel(label)
+    }
+    static func dismantleNSView(_ view:Surface,coordinator:()) { view.stop(); view.callbacks=nil }
+}
+
+/// Scroll speed in points per tick, measured from the viewport's top edge.
+enum WatchDragScrollPolicy {
+    static func step(y:CGFloat,height:CGFloat) -> CGFloat {
+        guard height>0, y.isFinite, height.isFinite else { return 0 }
+        if y<=0 { return -9 }
+        if y>=height { return 9 }
+        let edge=min(64,height/3)
+        guard edge>0 else { return 0 }
+        if y<edge { return -max(1,9*(edge-y)/edge) }
+        if y>height-edge { return max(1,9*(y-(height-edge))/edge) }
+        return 0
+    }
+}
+
+/// Locates the enclosing SwiftUI scroll view through the local view hierarchy.
+/// No event monitor is installed. The timer exists only during a drag.
+@MainActor final class WatchDragScroll:ObservableObject {
+    weak var probe:NSView?
+    private var timer:Timer?
+    private var moved:((CGPoint)->Void)?
+    private var pointer:CGPoint?
+    func start(at point:CGPoint,moved:@escaping (CGPoint)->Void) {
+        pointer=point
+        self.moved=moved
+        guard timer==nil else { return }
+        let timer=Timer(timeInterval:1.0/60.0,repeats:true) { [weak self] _ in
+            Task { @MainActor in self?.tick() }
+        }
+        self.timer=timer
+        RunLoop.main.add(timer,forMode:.common)
+    }
+    func stop() {
+        timer?.invalidate()
+        timer=nil
+        moved=nil
+        pointer=nil
+    }
+    func updatePointer(_ point:CGPoint) { pointer=point }
+    private func tick() {
+        guard let probe, probe.window != nil, let pointer else { stop(); return }
+        if let point=scroll(atWindowPoint:pointer) { moved?(point) }
+    }
+    func scroll(atWindowPoint pointer:CGPoint) -> CGPoint? {
+        guard let probe, let window=probe.window, let scroll=probe.enclosingScrollView,
+              scroll.documentView != nil, window === scroll.window else { return nil }
+        let clip=scroll.contentView
+        let local=clip.convert(pointer,from:nil)
+        let bounds=clip.bounds
+        guard local.x>=bounds.minX, local.x<=bounds.maxX else { return nil }
+        let y=clip.isFlipped ? local.y-bounds.minY : bounds.maxY-local.y
+        let step=WatchDragScrollPolicy.step(y:y,height:bounds.height)
+        guard step != 0 else { return nil }
+        var proposed=bounds
+        proposed.origin.y += clip.isFlipped ? step : -step
+        let constrained=clip.constrainBoundsRect(proposed)
+        guard constrained.origin != bounds.origin else { return nil }
+        clip.scroll(to:constrained.origin)
+        scroll.reflectScrolledClipView(clip)
+        // The card's named coordinate space moves with the document.
+        // Converting the stationary pointer keeps the dragged card under it.
+        return probe.convert(pointer,from:nil)
+    }
+}
+
+private struct WatchDragScrollProbe:NSViewRepresentable {
+    let controller:WatchDragScroll
+    final class Probe:NSView {
+        override var isFlipped:Bool { true }
+        override func hitTest(_ point:NSPoint) -> NSView? { nil }
+    }
+    func makeNSView(context:Context) -> Probe {
+        let view=Probe()
+        controller.probe=view
+        return view
+    }
+    func updateNSView(_ view:Probe,context:Context) { controller.probe=view }
+}
 
 struct WatchlistCard: View {
     @EnvironmentObject var store: PortfolioStore
@@ -32,7 +277,10 @@ struct WatchlistCard: View {
     @State private var filter=0
     @State private var searching=false
     @State private var sharing=false
-    @State private var dragging:String?
+    @State private var dragging:WatchReorderDrag?
+    @State private var slotFrames:[String:CGRect]=[:]
+    @StateObject private var dragScroll=WatchDragScroll()
+    @State private var actionSymbol:String?
     @State private var shareMode=false
     @State private var shareFeedback:String?
     private var held:Set<String> { Set(store.state.holdings.map(\.symbol)) }
@@ -89,7 +337,7 @@ struct WatchlistCard: View {
                     if filter == 1 { filter=0 } else { searching=true }
                 }
             } else if compact {
-                LazyVStack(spacing:0) {
+                VStack(spacing:0) {
                     if wide && visible.count >= 2 {
                         HStack(spacing:0) { tableHeader; tableHeader }
                         Divider()
@@ -100,7 +348,7 @@ struct WatchlistCard: View {
                                     Divider().frame(height:42)
                                     item(visible[i+1])
                                 } else { Color.clear.frame(maxWidth:.infinity) }
-                            }
+                            }.zIndex(rowIsDragged(i) ? 2 : 0)
                             if i+2<visible.count { Divider() }
                         }
                     } else {
@@ -108,26 +356,33 @@ struct WatchlistCard: View {
                         Divider()
                         ForEach(visible,id:\.self) { s in
                             item(s)
+                                .zIndex(dragging?.source == s ? 2 : 0)
                             if s != visible.last { Divider().padding(.leading,12) }
                         }
                     }
                 }.background(Ink.cardLow,in:RoundedRectangle(cornerRadius:15))
                     .overlay(RoundedRectangle(cornerRadius:15).strokeBorder(Ink.stroke,lineWidth:1))
             } else if wide && visible.count >= 2 {
-                LazyVStack(spacing:10) {
+                VStack(spacing:10) {
                     ForEach(Array(stride(from:0,to:visible.count,by:2)),id:\.self) { i in
                         EqualHeightColumns(spacing:10) {
                             item(visible[i])
                             if i+1<visible.count { item(visible[i+1]) } else { Color.clear }
-                        }
+                        }.zIndex(rowIsDragged(i) ? 2 : 0)
                     }
                 }
             } else {
-                LazyVStack(spacing:10) {
-                    ForEach(visible,id:\.self) { item($0) }
+                VStack(spacing:10) {
+                    ForEach(visible,id:\.self) { s in item(s).zIndex(dragging?.source == s ? 2 : 0) }
                 }
             }
         }.foregroundStyle(Ink.text).padding(16).frame(maxWidth:.infinity,alignment:.leading).surface()
+            .coordinateSpace(name:watchReorderSpace)
+            .background { WatchDragScrollProbe(controller:dragScroll).allowsHitTesting(false) }
+            .onPreferenceChange(WatchSlotFrames.self) { frames in
+                if dragging != nil { slotFrames.merge(frames,uniquingKeysWith:{_,new in new}) }
+                else { slotFrames=frames }
+            }
             .windowSheet(isPresented:$searching,width:500,height:600) { WatchSearchPage().environmentObject(store) }
             .windowSheet(isPresented:$sharing,width:380,height:260) {
                 WindowChoiceContent(title:"选择分享自选口径",actions:[
@@ -136,10 +391,35 @@ struct WatchlistCard: View {
                     ("取消",{ sharing=false })
                 ])
             }
+            .windowSheet(isPresented:Binding(get:{actionSymbol != nil},set:{if !$0 { actionSymbol=nil }}),
+                         width:380,height:WindowChoiceLayout.preferredHeight(
+                            actionCount:actionSymbol.map {actions(for:$0).count} ?? 3)) {
+                if let symbol=actionSymbol {
+                    WindowChoiceContent(title:name(symbol)+" · "+symbol,actions:actions(for:symbol))
+                }
+            }
             .windowSheet(isPresented:Binding(get:{shareFeedback != nil},set:{if !$0 { shareFeedback=nil }}),width:380,height:190) {
                 WindowNoticeContent(title:shareFeedback ?? "",message:"",actions:[("好",{ shareFeedback=nil })])
             }
-            .onDisappear { dragging=nil }
+            .onDisappear { dragScroll.stop(); dragging=nil }
+    }
+    private func rowIsDragged(_ index:Int) -> Bool {
+        guard let source=dragging?.source, let i=visible.firstIndex(of:source) else { return false }
+        return i==index || i==index+1
+    }
+    private func actions(for symbol:String) -> [(String,()->Void)] {
+        var result:[(String,()->Void)]=[
+            ("查看行情详情",{ actionSymbol=nil; open(symbol) }),
+            ("分享自选标的",{ actionSymbol=nil; shareSingle(symbol) })
+        ]
+        if store.advanced && currencyForSymbol(symbol) == .usd {
+            result.append((store.isRowRegular(symbol) ? "使用智能时段" : "只看盘中",{
+                actionSymbol=nil; store.setWatchRegular(symbol)
+            }))
+        }
+        result.append(("移出 MyPicks Watchlist",{ actionSymbol=nil; store.toggleWatch(symbol) }))
+        result.append(("取消",{ actionSymbol=nil }))
+        return result
     }
     private func empty(_ text:String, action:@escaping ()->Void) -> some View {
         Button(action:action) {
@@ -155,12 +435,15 @@ struct WatchlistCard: View {
         }.font(.system(size:10)).foregroundStyle(Ink.muted).padding(.horizontal,12).padding(.vertical,9)
             .frame(maxWidth:.infinity)
     }
+    private func rowQuote(_ s:String) -> Quote? {
+        store.rowDisplayQuote(s,regularOnly:store.isRowRegular(s))
+    }
     private func name(_ s:String) -> String {
         let n=store.data.watchRecords?[s]?.name
-        return n != nil && n != s ? n! : store.state.holdings.first(where:{$0.symbol == s})?.name ?? store.watchQuote(s)?.name ?? s
+        return n != nil && n != s ? n! : store.state.holdings.first(where:{$0.symbol == s})?.name ?? rowQuote(s)?.name ?? s
     }
     private func change(_ s:String) -> Decimal? {
-        guard let q=store.watchQuote(s), let base=q.previousClose, base>0 else { return nil }
+        guard let q=rowQuote(s), let base=q.previousClose, base>0 else { return nil }
         return q.price-base
     }
     private func elapsed(_ s:String) -> String {
@@ -193,15 +476,15 @@ struct WatchlistCard: View {
         (value > 0 ? "+" : "") + percent(value,base)
     }
     private func since(_ s:String) -> String {
-        guard let q=store.watchQuote(s), let base=store.watchReference(s), base>0 else { return "—" }
+        guard let q=rowQuote(s), let base=store.watchReference(s), base>0 else { return "—" }
         return signedPercent(q.price-base,base)
     }
     private func changeText(_ s:String) -> String {
-        guard let d=change(s), let base=store.watchQuote(s)?.previousClose else { return "—" }
+        guard let d=change(s), let base=rowQuote(s)?.previousClose else { return "—" }
         return signedPercent(d,base)
     }
     private func item(_ s:String) -> some View {
-        let q=store.watchQuote(s)
+        let q=rowQuote(s)
         let d=change(s)
         let identity=HStack(spacing:8) {
             StockBadge(symbol:s,size:30)
@@ -212,7 +495,7 @@ struct WatchlistCard: View {
                     if held.contains(s) { Image(systemName:"briefcase.fill").font(.system(size:9)).foregroundStyle(Ink.muted).help("已持仓") }
                     if let kind=store.compactSession(s,regularOnly:store.isRowRegular(s)) {
                         SessionBadge(kind:kind,bare:true)
-                            .help(store.valuationMarks[s]?.source ?? kind.rawValue)
+                            .help(rowQuote(s)?.vendor ?? kind.rawValue)
                     }
                 }
             }.frame(maxWidth:.infinity,alignment:.leading)
@@ -225,21 +508,22 @@ struct WatchlistCard: View {
                 .padding(.horizontal,5).padding(.vertical,2)
                 .background((d.map(Ink.movement) ?? Ink.muted).opacity(0.12),in:RoundedRectangle(cornerRadius:5))
         }
-        return Group {
+        return ZStack {
+          Group {
             if compact {
-                CompactTrendColumns {
+                interactive(CompactTrendColumns {
                     identity
                     MiniTrend(symbol:s,preview:store.preview,
                         reference:q?.previousClose.map { NSDecimalNumber(decimal:$0).doubleValue },revision:q?.sourceTime)
                     latest.frame(maxWidth:.infinity,alignment:.trailing)
-                }.padding(.horizontal,12).padding(.vertical,8).frame(maxWidth:.infinity,minHeight:66)
+                }.padding(.horizontal,12).padding(.vertical,8).frame(maxWidth:.infinity,minHeight:66),s)
             } else {
                 VStack(alignment:.leading,spacing:10) {
                     HStack {
-                        identity
+                        interactive(identity,s)
                         QuoteSessionControl(symbol:s,regular:store.isRowRegular(s)) { store.setWatchRegular(s) }
                     }
-                    HStack(alignment:.bottom) {
+                    interactive(HStack(alignment:.bottom) {
                         VStack(alignment:.leading,spacing:4) {
                             Text("最新价").font(.system(size:11)).foregroundStyle(Ink.muted)
                             Text(q.map { money($0.price,currencyForSymbol(s)) } ?? "—")
@@ -254,66 +538,107 @@ struct WatchlistCard: View {
                                 .padding(.horizontal,8).padding(.vertical,3)
                                 .background((d.map(Ink.movement) ?? Ink.muted).opacity(0.12),in:RoundedRectangle(cornerRadius:8))
                         }
-                    }
+                    },s)
                     HoldingChart(symbol:s,currency:currencyForSymbol(s),
                                  average:held.contains(s) ? store.watchReference(s) : nil)
-                    HStack {
+                    interactive(HStack {
                         Text((held.contains(s) ? "开仓价 " : "加入时价 ") + (store.watchReference(s).map { money($0,currencyForSymbol(s)) } ?? "—"))
                         Spacer(minLength:4)
                         Text((held.contains(s) ? "开仓至今" : "加入至今") + elapsed(s) + "  " + since(s))
                             .foregroundStyle(q.flatMap { quote in store.watchReference(s).map { Ink.movement(quote.price-$0) } } ?? Ink.muted)
-                    }.font(.system(size:11)).foregroundStyle(Ink.muted)
+                    }.font(.system(size:11)).foregroundStyle(Ink.muted),s)
                 }.padding(13).frame(maxWidth:.infinity,maxHeight:wide ? .infinity : nil,alignment:.topLeading)
                     .background(Ink.cardLow,in:RoundedRectangle(cornerRadius:15))
                     .overlay(RoundedRectangle(cornerRadius:15).strokeBorder(Ink.stroke,lineWidth:1))
             }
+          }
+          .scaleEffect(dragging?.source == s ? (compact ? 1.015 : 1.03) : 1)
+          .shadow(color:dragging?.source == s ? .black.opacity(0.22) : .clear,radius:8,y:3)
+          .offset(dragOffset(s))
+          .animation(.easeOut(duration:0.17),value:dragging?.source == s ? nil : dragging?.target)
+        }
+        .background {
+            GeometryReader { geometry in
+                Color.clear.preference(key:WatchSlotFrames.self,
+                    value:[s:geometry.frame(in:.named(watchReorderSpace))])
+            }
         }
         .contentShape(Rectangle())
-        .onTapGesture { open(s) }
-        .contextMenu {
-            Button("查看行情详情") { open(s) }
-            Button("分享自选标的") { shareSingle(s) }
-            if store.advanced && currencyForSymbol(s) == .usd {
-                Button(store.isRowRegular(s) ? "使用智能时段" : "只看盘中") { store.setWatchRegular(s) }
-            }
-            Button("移出 MyPicks Watchlist") { store.toggleWatch(s) }
+        .zIndex(dragging?.source == s ? 2 : 0)
+    }
+    private func dragOffset(_ symbol:String) -> CGSize {
+        guard let dragging else { return .zero }
+        return WatchlistOrdering.offset(for:symbol,visible:visible,frames:slotFrames,source:dragging.source,
+            target:dragging.target,translation:dragging.translation,grid:wide && visible.count>=2)
+    }
+    private func updateDrag(_ symbol:String,location:CGPoint) {
+        guard var current=dragging, current.source==symbol, let start=current.start else { return }
+        current.translation=CGSize(width:location.x-start.x,height:location.y-start.y)
+        let target=WatchlistOrdering.target(visible:visible,frames:slotFrames,source:symbol,
+            translation:current.translation,grid:wide && visible.count>=2,fallback:current.target)
+        if target != current.target {
+            current.target=target
+            NSHapticFeedbackManager.defaultPerformer.perform(.alignment,performanceTime:.now)
         }
-        .onDrag {
-            dragging=s
-            let provider=NSItemProvider()
-            provider.registerDataRepresentation(forTypeIdentifier:watchType.identifier,visibility:.ownProcess) { completion in
-                Task { @MainActor in completion(Data(s.utf8),nil) }
-                return nil
-            }
-            return provider
+        dragging=current
+    }
+    private func interactive<V:View>(_ view:V,_ symbol:String) -> some View {
+        view.overlay {
+            WatchPressSurface(label:name(symbol)+" · "+symbol,click:{ open(symbol) },begin:{ point in
+                guard dragging==nil, let probe=dragScroll.probe else { return }
+                let start=probe.convert(point,from:nil)
+                dragging=WatchReorderDrag(source:symbol,target:symbol,start:start)
+                NSHapticFeedbackManager.defaultPerformer.perform(.generic,performanceTime:.now)
+                dragScroll.start(at:point) { location in updateDrag(symbol,location:location) }
+            },move:{ point in
+                dragScroll.updatePointer(point)
+                if let probe=dragScroll.probe { updateDrag(symbol,location:probe.convert(point,from:nil)) }
+            },finish:{ point in
+                if let probe=dragScroll.probe { updateDrag(symbol,location:probe.convert(point,from:nil)) }
+                finishDrag(symbol)
+            },cancel:{
+                dragScroll.stop()
+                if dragging?.source==symbol { dragging=nil }
+            },menu:{ actionSymbol=symbol })
         }
-        .onDrop(of:[watchType],delegate:WatchDrop(target:s,dragging:$dragging) { from,to in
-            store.reorderWatch(visible:WatchlistOrdering.moved(visible,from:from,to:to))
-        })
+    }
+    private func finishDrag(_ symbol:String) {
+        dragScroll.stop()
+        guard let current=dragging, current.source==symbol else { return }
+        let distance=hypot(current.translation.width,current.translation.height)
+        switch WatchPressPolicy.action(longPress:true,distance:distance,changedSlot:current.target != current.source) {
+        case .reorder:
+            store.reorderWatch(visible:WatchlistOrdering.moved(visible,from:current.source,to:current.target))
+        case .menu: actionSymbol=symbol
+        default: break
+        }
+        dragging=nil
     }
     private func shareSingle(_ s:String) {
-        let q=store.watchQuote(s)
+        let q=rowQuote(s)
         let cost=shareAmounts ? q?.previousClose.map {money($0,currencyForSymbol(s))} : nil
         let price=shareAmounts ? q.map {money($0.price,currencyForSymbol(s))} : nil
         let ok=copyArtwork(ReturnArtwork(title:name(s),rate:changeText(s),symbol:s,cost:cost,price:price,
-            rateTitle:"最新行情涨跌",dark:scheme == .dark,sample:store.preview,footerLabel:"MyPicks Watchlist"))
+            rateTitle:"最新行情涨跌",dark:scheme == .dark,sample:store.preview,footerLabel:"MyPicks Watchlist",
+            sessionLabel:store.compactSession(s,regularOnly:store.isRowRegular(s))?.rawValue))
         shareFeedback=ok ? "已复制 · ⌘V" : "复制失败"
     }
     private func share(_ sinceAdded:Bool) {
         let held=Set(store.state.holdings.map(\.symbol))
         let rows=visible.map { s in
             WatchArtworkRow(symbol:s,name:name(s),value:sinceAdded ? since(s) : changeText(s),
-                price:shareAmounts ? store.watchQuote(s).map { money($0.price,currencyForSymbol(s)) } : nil,
-                positive:sinceAdded ? store.watchQuote(s).flatMap { q in store.watchReference(s).map { q.price >= $0 } } : change(s).map { $0 >= 0 },
+                price:shareAmounts ? rowQuote(s).map { money($0.price,currencyForSymbol(s)) } : nil,
+                positive:sinceAdded ? rowQuote(s).flatMap { q in store.watchReference(s).map { q.price >= $0 } } : change(s).map { $0 >= 0 },
                 held:held.contains(s))
         }
         if rows.count == 1,let row=rows.first,row.rate != nil {
-            let q=store.watchQuote(row.symbol)
+            let q=rowQuote(row.symbol)
             let reference=sinceAdded ? store.watchReference(row.symbol) : q?.previousClose
             let art=ReturnArtwork(title:row.name,rate:row.value,symbol:row.symbol,
                 cost:shareAmounts ? reference.map {money($0,currencyForSymbol(row.symbol))} : nil,
                 price:row.price,rateTitle:sinceAdded ? "加入至今表现" : "最新行情涨跌",
-                dark:scheme == .dark,sample:store.preview,footerLabel:"MyPicks Watchlist",costLabel:sinceAdded ? "加入价" : "昨收")
+                dark:scheme == .dark,sample:store.preview,footerLabel:"MyPicks Watchlist",costLabel:sinceAdded ? "加入价" : "昨收",
+                sessionLabel:store.compactSession(row.symbol,regularOnly:store.isRowRegular(row.symbol))?.rawValue)
             shareFeedback=copyArtwork(art) ? "已复制 · ⌘V" : "复制失败"
             return
         }
@@ -324,21 +649,6 @@ struct WatchlistCard: View {
         shareFeedback=ok ? "已复制 · ⌘V" : "复制失败"
     }
 }
-private struct WatchDrop:DropDelegate {
-    let target:String
-    @Binding var dragging:String?
-    var move:(String,String)->Void
-    func dropEntered(info:DropInfo) {
-        if let from=dragging, from != target { move(from,target) }
-    }
-    func performDrop(info:DropInfo) -> Bool {
-        guard dragging != nil else { return false }
-        dragging=nil
-        return true
-    }
-    func validateDrop(info:DropInfo) -> Bool { dragging != nil }
-}
-
 struct WatchArtworkRow {
     let symbol:String
     let name:String

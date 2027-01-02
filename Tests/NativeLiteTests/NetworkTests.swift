@@ -1,6 +1,26 @@
 import XCTest
 @testable import NativeLite
 final class NetworkTests: XCTestCase {
+    func testPublicQQQWeekendQuote() async throws {
+        guard ProcessInfo.processInfo.environment["NATIVE_LITE_NETWORK_TESTS"]=="1" else {
+            throw XCTSkip("需显式启用公网测试")
+        }
+        let now=Date()
+        guard WeekendMarket.context(now:now) != nil else { throw XCTSkip("当前不在美股周末休市窗口") }
+        let quotes=try await MarketService.quotes(["QQQ"])
+        let closes=WeekendMarket.closes(symbols:["QQQ"],quotes:quotes,now:Date())
+        XCTAssertNotNil(closes["QQQ"],"缺少最近交易日收盘参考")
+        let marks=await WeekendMarket.fetch(closes,now:Date())
+        let mark=try XCTUnwrap(marks["QQQ"],"公开行情源未返回有效的 QQQ 周末标记价")
+        XCTAssertGreaterThan(mark.price,0)
+        XCTAssertFalse(mark.source.isEmpty)
+        let posts=await WeekendMarket.fetchPosts(quotes:quotes.filter {$0.key=="QQQ"},now:Date())
+        let post=try XCTUnwrap(posts["QQQ"],"公开行情源未返回有效的 QQQ 盘后快照")
+        XCTAssertEqual(post.phase,.post)
+        XCTAssertGreaterThan(post.quote.price,0)
+        XCTAssertLessThanOrEqual(post.quote.sourceTime,Date())
+        print("公开 QQQ 周末来源 \(mark.source)")
+    }
     func testPublicStockCandlePeriods() async throws {
         guard ProcessInfo.processInfo.environment["NATIVE_LITE_NETWORK_TESTS"]=="1" else {
             throw XCTSkip("需显式启用公网测试")

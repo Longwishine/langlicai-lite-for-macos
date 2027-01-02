@@ -6,7 +6,7 @@ enum HoldingQuoteSelection {
     @MainActor static func quotes(_ positions:[Position],store:PortfolioStore,now:Date=Date()) -> [String:Quote] {
         var quotes:[String:Quote]=[:]
         for p in positions {
-            quotes[p.symbol]=store.displayQuote(p.symbol,regularOnly:store.isRowRegular(p.symbol),now:now)
+            quotes[p.symbol]=store.rowDisplayQuote(p.symbol,regularOnly:store.isRowRegular(p.symbol),now:now)
         }
         return quotes
     }
@@ -202,15 +202,14 @@ enum HoldingsWeatherSamples {
                           weekend:[String:WeekendQuote],archive:[String:[String:ExtendedMark]],
                           fx:FX?,advanced:Bool,now:Date) -> [(Double,Double)] {
         let phase=ExchangeCalendar.phase(now)
+        let markClock=ExtendedMark.Clock(now:now)
         let weekendContext=advanced ? WeekendMarket.context(now:now) : nil
         return positions.compactMap { p in
             let cal=ExchangeCalendar.calendar(p.currency)
             let today=cal.startOfDay(for:now)
             if p.currency != .usd && !(2026...2027).contains(cal.component(.year,from:today)) { return nil }
             let mark=advanced ? extended[p.symbol].flatMap { m -> ExtendedMark? in
-                guard [.pre,.post,.night].contains(phase), !m.snapshot, m.phase==phase,
-                      m.quote.sourceTime>=m.start, m.quote.sourceTime<=now,
-                      m.quote.price>0 else { return nil }
+                guard [.pre,.post,.night].contains(phase), !m.snapshot, m.isCurrent(clock:markClock) else { return nil }
                 return m
             } : nil
             guard let q=mark?.quote ?? regular[p.symbol],
@@ -507,7 +506,7 @@ struct HoldingRow: View {
     var open: (() -> Void)? = nil
 
     private var position:Position { metrics.position }
-    private var quote:Quote? { store.displayQuote(position.symbol,regularOnly:store.isRowRegular(position.symbol)) }
+    private var quote:Quote? { store.rowDisplayQuote(position.symbol,regularOnly:store.isRowRegular(position.symbol)) }
     private func converted(_ amount:Decimal) -> Decimal? {
         if position.currency == store.currency { return amount }
         return store.data.fx?.safeConvert(amount,from:position.currency,to:store.currency)

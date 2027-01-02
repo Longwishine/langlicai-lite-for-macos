@@ -1157,6 +1157,12 @@ struct HeatmapPage: View {
             async let spots=HeatmapBatchQuotes.weekendPost(usd,now:now)
             let (p,s)=await (perps,spots)
             guard active() else { return }
+            let embeddedSpots=p.compactMapValues { mark -> WeekendQuote? in
+                guard let price=mark.spotPrice, let time=mark.spotTime, let source=mark.spotSource else { return nil }
+                return WeekendQuote(price:price,time:time,source:source)
+            }
+            let retainedSpots=s.merging(embeddedSpots) { old,new in new.time>old.time ? new : old }
+            book.rememberWeekendSpots(retainedSpots,regular:usd,now:Date())
             let marks=s.merging(p) { _,preferred in preferred }
             var updates:[String:Quote]=[:]
             for (symbol,mark) in marks {

@@ -98,15 +98,30 @@ struct SymbolDetail: View {
         [fetched,fundamentals?.quote,store.data.quotes[symbol]].compactMap {$0}
             .max {$0.sourceTime<$1.sourceTime}
     }
-    private var activeWeekend:WeekendQuote? { weekend ?? store.weekendQuotes[symbol] }
-    private var activeMark:ExtendedMark? { extended ?? store.valuationMarks[symbol] }
+    private var extendedEnabled:Bool { store.advanced && !store.isRowRegular(symbol) && currency == .usd }
+    private var activeMark:ExtendedMark? {
+        guard extendedEnabled else { return nil }
+        let now=Date()
+        if let mark=store.valuationMark(symbol,now:now) { return mark }
+        guard let mark=extended, mark.phase==ExchangeCalendar.phase(now) else { return nil }
+        let observed=mark.snapshot ? mark.quote.fetchedAt : mark.quote.sourceTime
+        guard (0...900).contains(now.timeIntervalSince(observed)) else { return nil }
+        return mark
+    }
+    private var activeWeekendQuote:Quote? {
+        guard extendedEnabled, activeMark == nil, let regular else { return nil }
+        let now=Date()
+        guard let context=WeekendMarket.context(now:now) else { return nil }
+        let standard=store.weekendValuationQuote(symbol,now:now) ?? WeekendMarket.valuationQuote(
+            regular:regular,live:weekend,archive:store.data.extendedArchive?[symbol] ?? [:],now:now)
+        let live=WeekendMarket.liveMark(store.weekendQuotes[symbol],now:now,context:context) ??
+            WeekendMarket.liveMark(weekend,now:now,context:context)
+        guard standard != nil || live != nil else { return nil }
+        return RowQuotePresentation.select(regular:regular,standard:standard,activeExtended:false,
+            regularOnly:false,live:live,context:context,now:now)
+    }
     private var quote:Quote? {
-        if store.advanced, let weekend=activeWeekend, ExchangeCalendar.weekendWindow(Date()) != nil, var q=regular {
-            q.previousClose=q.price; q.price=weekend.price; q.sourceTime=weekend.time; q.vendor=weekend.source
-            return q
-        }
-        if store.advanced, let mark=activeMark, mark.phase==ExchangeCalendar.phase(Date()) { return mark.quote }
-        return regular
+        DetailQuotePresentation.select(regular:[regular],selected:activeWeekendQuote ?? activeMark?.quote)
     }
     private var position:Position? { store.state.holdings.first {$0.symbol==symbol} }
     private var name:String { SecuritySearch.resolvedName(symbol,position:position?.name ?? "",quote:quote?.name) }
@@ -115,24 +130,14 @@ struct SymbolDetail: View {
         return q.price-previous
     }
     private var session:String {
-        if !store.advanced || currency != .usd { return "盘中" }
-        switch ExchangeCalendar.phase(Date()) {
-        case .pre: return "盘前"
-        case .post: return "盘后"
-        case .night: return "夜盘"
-        case .regular: return "盘中"
-        case .closed: return ExchangeCalendar.weekendWindow(Date()) == nil ? "休市" : "周末"
-        }
+        if let quote=activeWeekendQuote { return SessionBadgeKind.weekendQuote(quote,now:Date()).rawValue }
+        guard let mark=activeMark else { return "盘中" }
+        return mark.source.contains("继承估值") ? mark.source :
+            ([.pre:"盘前",.post:"盘后",.night:"夜盘",.regular:"盘中",.closed:"休市"][mark.phase] ?? "盘中")
     }
     private var source:String {
-        if let weekend=activeWeekend, store.advanced, ExchangeCalendar.weekendWindow(Date()) != nil {
-            return weekend.source+" · "+weekend.time.formatted(date:.abbreviated,time:.shortened)
-        }
-        if let extended=activeMark, store.advanced, extended.phase==ExchangeCalendar.phase(Date()) {
-            return extended.source+(extended.snapshot ? " · 快照" : " · "+extended.quote.sourceTime.formatted(date:.abbreviated,time:.shortened))
-        }
         guard let q=quote else { return quoteLoading ? "正在查询" : "暂无报价" }
-        return q.displaySource+" · "+shortStamp(q.sourceTime)
+        return DetailQuotePresentation.stamp(quote:q,mark:activeMark,weekend:activeWeekendQuote != nil)
     }
     private func shortStamp(_ date:Date) -> String {
         let f=DateFormatter(); f.locale=Locale(identifier:"zh_CN"); f.dateFormat="MM-dd HH:mm"
@@ -171,7 +176,7 @@ struct SymbolDetail: View {
                                     price:shareAmounts ? quoteMoney(q.price,p.currency) : nil,
                                     rateTitle:store.state.heldDays(p).map {"已持仓 \($0) 天"} ?? "",
                                     amountLabel:"未实现盈亏",dark:scheme == .dark,sample:store.preview,
-                                    footerLabel:"MyHoldings Watchlist",sessionLabel:store.compactSession(symbol)?.rawValue)
+                                    footerLabel:"MyHoldings Watchlist",sessionLabel:store.compactSession(symbol,regularOnly:store.isRowRegular(symbol))?.rawValue)
                             }
                         }
                         Button { store.toggleWatch(symbol); Task { await store.refresh() } } label: {
@@ -182,7 +187,7 @@ struct SymbolDetail: View {
                         HStack {
                             Text("最新价").font(.caption).foregroundStyle(Ink.muted)
                             Spacer()
-                            if store.advanced && currency == .usd {
+                            if extendedEnabled {
                                 Text(session).font(.caption.weight(.semibold)).padding(6).background(Ink.pill,in:Capsule())
                             }
                         }
@@ -270,14 +275,14 @@ struct SymbolDetail: View {
             }
         }
         .windowSheet(isPresented:$news,width:500,height:560) { SymbolNewsPage(symbol:symbol).environmentObject(store) }
-        .task(id:symbol) {
+        .task(id:"\(symbol)|\(extendedEnabled)|\(store.autoRefresh)") {
             guard !store.preview else { return }
             while !Task.isCancelled {
                 quoteLoading=true
                 let f=await HeatmapFundamentals.fetch(symbol)
                 if !Task.isCancelled, let f { fundamentals=f; fetched=f.quote }
                 if f==nil, let q=try? await MarketService.quotes([symbol]), !Task.isCancelled { fetched=q[symbol] }
-                if let regular, store.advanced, currency == .usd {
+                if let regular, extendedEnabled {
                     let phase=ExchangeCalendar.phase(Date())
                     if phase != .regular && phase != .closed {
                         let mark=await MarketService.extended(symbol,regular:regular,now:Date())
@@ -287,7 +292,7 @@ struct SymbolDetail: View {
                         let values=await WeekendMarket.fetch([symbol:regular.price],now:Date())
                         if !Task.isCancelled { weekend=values[symbol] }
                     } else { weekend=nil }
-                }
+                } else { extended=nil; weekend=nil }
                 quoteLoading=false
                 if !store.autoRefresh { break }
                 try? await Task.sleep(for:.seconds(30))

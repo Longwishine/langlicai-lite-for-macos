@@ -6,6 +6,36 @@ struct ExtendedMark: Codable {
     var start: Date
     var source: String
     var snapshot: Bool = false
+
+    struct Clock {
+        let now:Date
+        let phase:ExchangeCalendar.Phase
+        let close:Date?
+        let began:Date?
+        init(now:Date) {
+            self.now=now
+            phase=ExchangeCalendar.phase(now)
+            let closeDate=ExchangeCalendar.latestClosed(now,.usd).map {ExchangeCalendar.close($0,.usd)}
+            close=closeDate
+            let cal=ExchangeCalendar.calendar(.usd), day=cal.startOfDay(for:now)
+            switch phase {
+            case .pre: began=ExchangeCalendar.at(day,minute:240,currency:.usd)
+            case .post: began=closeDate
+            case .night:
+                let prior=cal.component(.hour,from:now)>=20 ? day : cal.date(byAdding:.day,value:-1,to:day)
+                began=prior.map {ExchangeCalendar.at($0,minute:1200,currency:.usd)}
+            default: began=nil
+            }
+        }
+    }
+    /// A cached observation belongs to one session and one regular close.
+    /// Snapshots have an observation time but no verified trade timestamp.
+    func isCurrent(at now:Date) -> Bool { isCurrent(clock:Clock(now:now)) }
+    func isCurrent(clock:Clock) -> Bool {
+        guard clock.phase==phase, start==clock.close, let began=clock.began, quote.price>0 else { return false }
+        let stamp=snapshot ? quote.fetchedAt : quote.sourceTime
+        return stamp>=began && stamp<=clock.now
+    }
 }
 enum ExtendedArchive {
     static func merge(_ old:[String:[String:ExtendedMark]],_ fresh:[String:ExtendedMark],now:Date) -> [String:[String:ExtendedMark]] {
@@ -38,38 +68,80 @@ enum ExtendedArchive {
     }
 }
 extension MarketService {
-    static func extended(_ symbol: String, regular: Quote, now: Date) async -> ExtendedMark? {
+    /// Eastmoney's extended fields are snapshots without a verified trade
+    /// timestamp. Keep the observation time separate from the trade time.
+    static func eastmoneySnapshot(data:Data,symbol:String,market:Int,regular:Quote,now:Date) -> ExtendedMark? {
+        guard let root=try? JSONSerialization.jsonObject(with:data) as? [String:Any],
+              root["rc"] as? Int==0, let row=root["data"] as? [String:Any],
+              (row["f57"] as? String)?.uppercased()==symbol.replacingOccurrences(of:".",with:"_").uppercased(),
+              row["f107"] as? Int==market, let precision=row["f59"] as? Int, (0...8).contains(precision),
+              let regularStamp=row["f86"] as? NSNumber,
+              let day=ExchangeCalendar.latestClosed(now,.usd) else { return nil }
+        let close=ExchangeCalendar.close(day,.usd), cal=ExchangeCalendar.calendar(.usd)
+        let stamp=Date(timeIntervalSince1970:regularStamp.doubleValue)
+        guard cal.isDate(stamp,inSameDayAs:day), stamp>=close.addingTimeInterval(-60), stamp<=now else { return nil }
+        let phase=ExchangeCalendar.phase(now), field:String
+        switch phase {
+        case .pre: guard row["f833"] as? Int==5 else { return nil }; field="f482"
+        case .post: field="f486"
+        case .night: guard row["f833"] as? Int==2 else { return nil }; field="f826"
+        default: return nil
+        }
+        guard let raw=Decimal(string:String(describing:row[field] ?? "")), raw>0 else { return nil }
+        let price=raw/pow(Decimal(10),precision)
+        let quote=Quote(symbol:symbol,name:regular.name,price:price,previousClose:nil,sourceTime:.distantPast,
+                        fetchedAt:now,capitalization:regular.capitalization)
+        return ExtendedMark(quote:quote,phase:phase,start:close,source:"东方财富",snapshot:true)
+    }
+    static func extended(_ symbol: String, regular: Quote, now: Date, deadline:Date?=nil) async -> ExtendedMark? {
+        let limit=deadline ?? now.addingTimeInterval(24)
         let phase=ExchangeCalendar.phase(now)
+        func get(_ address:String) async -> Data? {
+            let remaining=limit.timeIntervalSinceNow
+            guard !Task.isCancelled, remaining>0, ExchangeCalendar.phase(Date())==phase else { return nil }
+            return try? await request(address,timeout:min(5,remaining))
+        }
         guard currencyForSymbol(symbol) == .usd, [.pre,.post,.night].contains(phase),
               let code=code(symbol), let lastDay=ExchangeCalendar.latestClosed(now,.usd) else { return nil }
         let cal=ExchangeCalendar.calendar(.usd), start=ExchangeCalendar.close(lastDay,.usd)
         guard cal.isDate(regular.sourceTime,inSameDayAs:lastDay), regular.sourceTime<=now,
               regular.sourceTime>=ExchangeCalendar.at(lastDay,minute:570,currency:.usd) else { return nil }
         func mark(_ price: Decimal,_ time: Date,_ source: String) -> ExtendedMark? {
-            guard price>0, time>=start || phase == .pre, time<=now, ExchangeCalendar.phase(time)==phase else { return nil }
+            let received=Date()
+            guard !Task.isCancelled, received<limit, ExchangeCalendar.phase(received)==phase,
+                  price>0, time>=start || phase == .pre, time<=received,
+                  ExchangeCalendar.phase(time)==phase else { return nil }
             return ExtendedMark(quote:Quote(symbol:symbol,name:regular.name,price:price,previousClose:regular.price,
-                sourceTime:time,fetchedAt:now,capitalization:regular.capitalization),phase:phase,start:start,source:source)
+                sourceTime:time,fetchedAt:received,capitalization:regular.capitalization),phase:phase,start:start,source:source)
         }
         let fmt=DateFormatter(); fmt.locale=Locale(identifier:"en_US_POSIX"); fmt.timeZone=cal.timeZone
         fmt.dateFormat="yyyy-MM-dd HH:mm:ss"
-        if phase == .night,
-           let bytes=try? await request("https://finance.pae.baidu.com/sapi/v1/quotation?financeType=stock&market=us&code=\(symbol)&period=overnight&nightSource=merge&quoteMode=realtime"),
-           let root=try? JSONSerialization.jsonObject(with:bytes) as? [String:Any], String(describing:root["ResultCode"] ?? "")=="0",
-           let data=root["Result"] as? [String:Any], data["period"] as? String=="overnight", data["currentSection"] as? String=="NIGHT",
-           let info=data["basicinfos"] as? [String:Any], (info["code"] as? String)?.uppercased()==symbol,
-           info["exchange"] as? String=="US" {
-            let details=data["detailInfos"] as? [[String:Any]] ?? []
-            var best: ExtendedMark?
-            for row in details {
-                guard let seconds=Double(String(describing:row["time"] ?? "")), let volume=Double(String(describing:row["volume"] ?? "")), volume>0,
-                      let price=Decimal(string:String(describing:row["price"] ?? "")) else { continue }
-                if let candidate=mark(price,Date(timeIntervalSince1970:seconds),"百度股市通"),
-                   candidate.quote.sourceTime > (best?.quote.sourceTime ?? .distantPast) { best=candidate }
+        if phase == .night {
+            let preferred=regular.name.localizedCaseInsensitiveContains("ETF") ? "etf" : "stock"
+            let alternate=preferred=="etf" ? "stock" : "etf"
+            var best:ExtendedMark?
+            for source in ["merge","blueocean"] {
+                for kind in [preferred,alternate] {
+                    guard let bytes=await get("https://finance.pae.baidu.com/sapi/v1/quotation?financeType=\(kind)&market=us&code=\(symbol)&period=overnight&nightSource=\(source)&quoteMode=realtime") else { break }
+                    guard let root=try? JSONSerialization.jsonObject(with:bytes) as? [String:Any],
+                          String(describing:root["ResultCode"] ?? "")=="0",
+                          let data=root["Result"] as? [String:Any], data["period"] as? String=="overnight",
+                          data["currentSection"] as? String=="NIGHT",
+                          let info=data["basicinfos"] as? [String:Any], (info["code"] as? String)?.uppercased()==symbol,
+                          info["exchange"] as? String=="US" else { continue }
+                    for row in data["detailInfos"] as? [[String:Any]] ?? [] {
+                        guard let seconds=Double(String(describing:row["time"] ?? "")),
+                              let volume=Double(String(describing:row["volume"] ?? "")), volume>0,
+                              let price=Decimal(string:String(describing:row["price"] ?? "")) else { continue }
+                        if let candidate=mark(price,Date(timeIntervalSince1970:seconds),"百度股市通"),
+                           candidate.quote.sourceTime > (best?.quote.sourceTime ?? .distantPast) { best=candidate }
+                    }
+                    if let best, Date().timeIntervalSince(best.quote.sourceTime)<=900 { return best }
+                }
             }
-            if let best, now.timeIntervalSince(best.quote.sourceTime)<=900 { return best }
         }
         if phase != .night,
-           let bytes=try? await request("https://finance.pae.baidu.com/selfselect/getstockquotation?group=quotation_minute_us&market_type=us&code=\(symbol)&newFormat=1&all=1"),
+           let bytes=await get("https://finance.pae.baidu.com/selfselect/getstockquotation?group=quotation_minute_us&market_type=us&code=\(symbol)&newFormat=1&all=1"),
            let root=try? JSONSerialization.jsonObject(with:bytes) as? [String:Any], String(describing:root["ResultCode"] ?? "")=="0",
            let data=root["Result"] as? [String:Any], data["code"]==nil,
            let info=data["basicinfos"] as? [String:Any], (info["code"] as? String)?.uppercased()==symbol, info["exchange"] as? String=="US",
@@ -81,9 +153,27 @@ extension MarketService {
             fmt.dateFormat="yyyy-MM-dd HH:mm:ss"
             if let time=fmt.date(from:stamp), let candidate=mark(price,time,"百度股市通") { return candidate }
         }
+        func eastmoney() async -> ExtendedMark? {
+            let em=symbol.replacingOccurrences(of:".",with:"_")
+            let preferred=regular.vendor.flatMap { vendor -> Int? in
+                if vendor.hasSuffix(".OQ") { return 105 }
+                if vendor.hasSuffix(".N") { return 106 }
+                if vendor.hasSuffix(".AM") { return 107 }
+                return nil
+            }
+            var markets:[Int]=[]
+            for market in [preferred,105,106,107].compactMap({$0}) where !markets.contains(market) { markets.append(market) }
+            for market in markets {
+                let url="https://push2highdec.eastmoney.com/api/qt/stock/get?secid=\(market).\(em)&forcect=1&fields=f43,f57,f86,f107,f59,f833,f482,f483,f484,f486,f487,f488,f826&ut=f057cbcbce2a86e2866ab8877db1d059&fltt=1&invt=2&dect=1"
+                if let bytes=await get(url), let snapshot=eastmoneySnapshot(data:bytes,symbol:symbol,market:market,regular:regular,now:Date()),
+                   snapshot.phase==phase { return snapshot }
+            }
+            return nil
+        }
+        if phase != .night, let snapshot=await eastmoney() { return snapshot }
         var tencent: ExtendedMark?
         let vendor=regular.vendor.map {"us"+$0} ?? code
-        if let bytes=try? await request("https://web.ifzq.gtimg.cn/appstock/app/usfqkline/get?param=\(vendor),day,,,1,qfq"),
+        if let bytes=await get("https://web.ifzq.gtimg.cn/appstock/app/usfqkline/get?param=\(vendor),day,,,1,qfq"),
            let root=try? JSONSerialization.jsonObject(with:bytes) as? [String:Any],
            let all=root["data"] as? [String:Any], let stock=all[vendor] as? [String:Any], let pan=stock["pandata"] as? [String:Any] {
             let tag=pan["tag"] as? String ?? ""
@@ -93,68 +183,13 @@ extension MarketService {
                let time=fmt.date(from:pan["time"] as? String ?? "") { tencent=mark(price,time,"腾讯自选股") }
         }
         if phase == .night {
-            if let tencent, now.timeIntervalSince(tencent.quote.sourceTime)<=900 { return tencent }
-            if let boat=await boats(symbol,regular:regular,start:start,now:now) { return boat }
+            if let tencent, Date().timeIntervalSince(tencent.quote.sourceTime)<=900 { return tencent }
             if let tencent { return tencent }
-            for market in [105,106,107] {
-                let em=symbol.replacingOccurrences(of:".",with:"_")
-                let url="https://push2highdec.eastmoney.com/api/qt/stock/get?secid=\(market).\(em)&forcect=1&fields=f43,f57,f107,f59,f833,f826&ut=f057cbcbce2a86e2866ab8877db1d059&fltt=1&invt=2&dect=1"
-                guard let bytes=try? await request(url), let root=try? JSONSerialization.jsonObject(with:bytes) as? [String:Any],
-                      let row=root["data"] as? [String:Any], row["f57"] as? String==em,
-                      (row["f107"] as? Int ?? market)==market, row["f833"] as? Int==2,
-                      let precision=row["f59"] as? Int, (0...8).contains(precision),
-                      let raw=Decimal(string:String(describing:row["f826"] ?? "")), raw>0 else { continue }
-                let price=raw / pow(Decimal(10),precision)
-                let q=Quote(symbol:symbol,name:regular.name,price:price,previousClose:nil,sourceTime:.distantPast,fetchedAt:now,
-                    capitalization:regular.capitalization)
-                return ExtendedMark(quote:q,phase:phase,start:start,source:"东方财富快照",snapshot:true)
-            }
+            if let snapshot=await eastmoney() { return snapshot }
         }
         return tencent
     }
-    static func boats(_ symbol: String, regular: Quote, start: Date, now: Date) async -> ExtendedMark? {
-        guard symbol.range(of:"^[A-Z][A-Z0-9.\\-]{0,19}$",options:.regularExpression) != nil else { return nil }
-        var req=URLRequest(url:URL(string:"wss://data.tradingview.com/socket.io/websocket")!)
-        req.setValue("https://www.tradingview.com",forHTTPHeaderField:"Origin")
-        let ws=URLSession.shared.webSocketTask(with:req)
-        ws.resume()
-        let timeout=Task { try? await Task.sleep(for:.seconds(10)); ws.cancel(with:.goingAway,reason:nil) }
-        defer { timeout.cancel(); ws.cancel(with:.normalClosure,reason:nil) }
-        let session="qs_" + UUID().uuidString.replacingOccurrences(of:"-",with:"")
-        func send(_ method: String, _ args: [String]) async throws {
-            let json=try JSONSerialization.data(withJSONObject:["m":method,"p":args])
-            let frame="~m~\(json.count)~m~" + String(decoding:json,as:UTF8.self)
-            try await ws.send(.string(frame))
-        }
-        do {
-            try await send("set_auth_token",["unauthorized_user_token"])
-            try await send("quote_create_session",[session])
-            try await send("quote_set_fields",[session,"lp","lp_time","volume"])
-            try await send("quote_add_symbols",[session,"BOATS:"+symbol])
-            for _ in 0..<80 {
-                let message=try await ws.receive()
-                let text: String
-                switch message { case .string(let s): text=s; case .data(let d): text=String(decoding:d,as:UTF8.self); @unknown default: return nil }
-                let parts=text.components(separatedBy:"~m~")
-                for part in parts where part.first == "{" {
-                    guard let obj=try? JSONSerialization.jsonObject(with:Data(part.utf8)) as? [String:Any],
-                          obj["m"] as? String == "qsd", let p=obj["p"] as? [Any], p.count>1,
-                          p[0] as? String == session, let row=p[1] as? [String:Any],
-                          row["n"] as? String == "BOATS:"+symbol, row["s"] as? String == "ok",
-                          let v=row["v"] as? [String:Any], let price=v["lp"] as? Double, price>0,
-                          let seconds=v["lp_time"] as? Double, let volume=v["volume"] as? Double, volume>0 else { continue }
-                    let stamp=Date(timeIntervalSince1970:seconds)
-                    guard stamp<=now, now.timeIntervalSince(stamp)<=900, ExchangeCalendar.phase(stamp) == .night else { continue }
-                    return ExtendedMark(quote:Quote(symbol:symbol,name:regular.name,price:Decimal(price),previousClose:regular.price,
-                        sourceTime:stamp,fetchedAt:now,capitalization:regular.capitalization),phase:.night,start:start,source:"BOATS")
-                }
-                if let heartbeat=parts.first(where:{$0.hasPrefix("~h~")}) {
-                    try await ws.send(.string("~m~\(heartbeat.utf8.count)~m~"+heartbeat))
-                }
-            }
-        } catch { return nil }
-        return nil
-    }
+
 }
 
 struct SessionResult {
@@ -193,6 +228,7 @@ enum SessionPerformance {
                           weekendStart:Date? = nil, weekendMarks:[String:Mark] = [:]) -> SessionResult {
         let active=entries.filter {!$0.voided && $0.date<=now}
         let state=(try? LedgerState.replay(active)) ?? LedgerState()
+        let markClock=ExtendedMark.Clock(now:now)
         var result=SessionResult()
         func convert(_ v:Decimal,_ c:Currency) -> Decimal? { v==0 || c==currency ? v : fx?.safeConvert(v,from:c,to:currency) }
         var starts:[Currency:Date]=[:]
@@ -209,8 +245,8 @@ enum SessionPerformance {
             guard let selected=starts[c] else { result.unavailable+=1; result.complete=false; continue }
             var mark:Mark?
             if weekendStart != nil { mark=weekendMarks[symbol] }
-            else if let ext=extended[symbol], !ext.snapshot, c == .usd, ext.phase==ExchangeCalendar.phase(now),
-               ext.quote.sourceTime<=now, let base=ext.quote.previousClose, base>0 {
+            else if let ext=extended[symbol], !ext.snapshot, c == .usd, ext.isCurrent(clock:markClock),
+               let base=ext.quote.previousClose, base>0 {
                 mark=Mark(start:ext.start,end:ext.quote.sourceTime,baseline:base,price:ext.quote.price,frozen:false)
             } else if !(advanced && c == .usd && [.pre,.post,.night].contains(ExchangeCalendar.phase(now))),
                       let q=quotes[symbol], let base=q.previousClose, base>0, q.price>0, q.sourceTime<=now {

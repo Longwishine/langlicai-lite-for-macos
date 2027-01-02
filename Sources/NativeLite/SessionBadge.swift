@@ -2,6 +2,10 @@ import SwiftUI
 
 enum SessionBadgeKind:String {
     case pre="盘前", post="盘后", night="夜盘", weekend="周末", closed="休市", regular="盘中"
+    static func weekendQuote(_ quote:Quote,now:Date) -> Self {
+        guard quote.vendor?.hasSuffix("标记价")==true else { return .post }
+        return WeekendMarket.isRealWeekend(now) ? .weekend : .closed
+    }
     /// Market clock used by the heatmap's smart-session control.
     static func marketClock(now:Date) -> Self {
         if ExchangeCalendar.weekendWindow(now) != nil {
@@ -114,11 +118,13 @@ struct SessionBadge:View {
 extension PortfolioStore {
     func compactSession(_ symbol:String,regularOnly:Bool=false,now:Date=Date()) -> SessionBadgeKind? {
         guard advanced && !regularOnly && currencyForSymbol(symbol) == .usd else { return nil }
-        let weekendMark=weekendValuationQuote(symbol,now:now)
-        let live=weekendMark != nil && weekendQuotes[symbol]?.time == weekendMark?.sourceTime
+        if WeekendMarket.context(now:now) != nil,
+           let quote=rowDisplayQuote(symbol,now:now),
+           quote.vendor?.hasSuffix("标记价")==true || weekendValuationQuote(symbol,now:now) != nil {
+            return SessionBadgeKind.weekendQuote(quote,now:now)
+        }
         return SessionBadgeKind.compact(advanced:advanced,regularOnly:regularOnly,currency:currencyForSymbol(symbol),
-            phase:weekendMark != nil && !live ? .post : valuationMark(symbol,now:now)?.phase,
-            weekend:live,realWeekend:WeekendMarket.isRealWeekend(now))
+            phase:valuationMark(symbol,now:now)?.phase)
     }
     func isRowRegular(_ symbol:String) -> Bool {
         rowRegularOverrides[symbol] ?? (data.regularOnlyWatchlist ?? []).contains(symbol)

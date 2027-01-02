@@ -46,6 +46,11 @@ struct FeedReport {
     @Published var darkMode: String = "system" { didSet { UserDefaults.standard.set(darkMode, forKey:"appearance") } }
     @Published var advanced = true {
         didSet {
+            if oldValue != advanced {
+                quoteModeVersion += 1
+                extendedQuotes=[:]
+                weekendQuotes=[:]
+            }
             UserDefaults.standard.set(advanced, forKey:"advanced")
             if !advanced { rowRegularOverrides.removeAll() }
         }
@@ -71,6 +76,8 @@ struct FeedReport {
     private var refreshing = false
     private var regularRequest:Task<[String:Quote]?,Never>?
     private var lastRegularBatch:[String:Quote]=[:]
+    private var weekendPostAttempts:[String:Date]=[:]
+    private var quoteModeVersion=0
     private var originalFetched: Date?
     private var newsGeneration=0
     private var newsRequest:Task<Void,Never>?
@@ -113,11 +120,12 @@ struct FeedReport {
            now>=cachedSnapshot.created, now<cachedSnapshot.expires { return cachedSnapshot }
         cachedValuation=nil
         let phase=ExchangeCalendar.phase(now)
+        let markClock=ExtendedMark.Clock(now:now)
         var marks:[String:ExtendedMark]=[:]
         if advanced && !preview {
             let symbols=Set(extendedQuotes.keys).union((data.extendedArchive ?? [:]).keys)
             for symbol in symbols {
-                if let mark=extendedQuotes[symbol], mark.phase==phase, mark.quote.sourceTime<=now {
+                if let mark=extendedQuotes[symbol], mark.isCurrent(clock:markClock) {
                     marks[symbol]=mark
                 } else if phase == .pre, let archive=data.extendedArchive?[symbol],
                           let inherited=ExtendedArchive.inherited(archive,now:now) {
@@ -461,6 +469,78 @@ struct FeedReport {
         }
         return quotes
     }
+    /// Publish each completed symbol immediately. A mode change or session
+    /// boundary invalidates the remaining work.
+    private func refreshExtended(_ regular:[String:Quote],now:Date,version:Int) async {
+        let phase=ExchangeCalendar.phase(now), deadline=now.addingTimeInterval(24)
+        let primaryDeadline=phase == .night ? now.addingTimeInterval(16) : deadline
+        let eligible=regular.filter { currencyForSymbol($0.key) == .usd }
+        let markClock=ExtendedMark.Clock(now:now)
+        extendedQuotes=extendedQuotes.filter { symbol,mark in
+            eligible[symbol] != nil && mark.isCurrent(clock:markClock)
+        }
+        let pending=Array(eligible)
+        await withTaskGroup(of:(String,ExtendedMark?).self) { group in
+            var next=0, buffered:[String:ExtendedMark]=[:], published=Date()
+            @MainActor func flush() {
+                guard !buffered.isEmpty else { return }
+                var merged=extendedQuotes
+                for (symbol,mark) in buffered {
+                    let old=merged[symbol]
+                    guard !(mark.snapshot && old?.snapshot==false),
+                          mark.snapshot || old?.snapshot==true ||
+                          mark.quote.sourceTime >= (old?.quote.sourceTime ?? .distantPast) else { continue }
+                    merged[symbol]=mark
+                }
+                extendedQuotes=merged
+                buffered=[:]; published=Date()
+            }
+            func start(_ index:Int) {
+                let (symbol,quote)=pending[index]
+                group.addTask {
+                    (symbol,await MarketService.extended(symbol,regular:quote,now:now,deadline:primaryDeadline))
+                }
+            }
+            while next<min(12,pending.count) { start(next); next+=1 }
+            for await (symbol,mark) in group {
+                let current=Date()
+                guard !Task.isCancelled, advanced, !preview, quoteModeVersion==version,
+                      current<primaryDeadline, ExchangeCalendar.phase(current)==phase else {
+                    group.cancelAll()
+                    break
+                }
+                if let mark, mark.phase==phase, mark.quote.symbol==symbol, mark.quote.sourceTime<=current {
+                    buffered[symbol]=mark
+                }
+                if current.timeIntervalSince(published)>=0.15 { flush() }
+                if next<pending.count { start(next); next+=1 }
+            }
+            if !Task.isCancelled, advanced, !preview, quoteModeVersion==version,
+               ExchangeCalendar.phase(Date())==phase { flush() }
+        }
+        if phase == .night, !Task.isCancelled, advanced, !preview, quoteModeVersion==version,
+           Date()<deadline, ExchangeCalendar.phase(Date())==phase {
+            let missing=eligible.filter { symbol,_ in
+                guard let mark=extendedQuotes[symbol], !mark.snapshot else { return true }
+                return Date().timeIntervalSince(mark.quote.sourceTime)>900
+            }
+            let boats=await BoatsBatchQuotes.fetch(missing,now:Date(),deadline:deadline)
+            if !Task.isCancelled, advanced, !preview, quoteModeVersion==version,
+               ExchangeCalendar.phase(Date())==phase {
+                var merged=extendedQuotes
+                for (symbol,mark) in boats where missing[symbol] != nil {
+                    let old=merged[symbol]
+                    if old == nil || old?.snapshot==true || mark.quote.sourceTime >= (old?.quote.sourceTime ?? .distantPast) {
+                        merged[symbol]=mark
+                    }
+                }
+                if !boats.isEmpty { extendedQuotes=merged }
+            }
+        }
+        if advanced, !preview, quoteModeVersion==version {
+            report("extended",count:extendedQuotes.count,expected:eligible.count)
+        }
+    }
     func refresh() async {
         guard !preview, !refreshing else { return }
         refreshing = true; busy = true
@@ -483,32 +563,33 @@ struct FeedReport {
         do { try commit(regularUpdate) }
         catch { self.error=error.localizedDescription; return }
         if advanced && ExchangeCalendar.phase(Date()) != .regular && ExchangeCalendar.phase(Date()) != .closed {
+            let version=quoteModeVersion
             let regular = data.quotes.merging(quotes ?? [:]) { old,new in new.sourceTime >= old.sourceTime ? new : old }
-            let eligible = symbols.compactMap { s -> (String,Quote)? in
-                guard currencyForSymbol(s) == .usd, let q = regular[s] else { return nil }
-                return (s,q)
-            }
-            var marks: [String:ExtendedMark] = [:]
-            for start in stride(from:0,to:eligible.count,by:4) {
-                let batch = Array(eligible[start..<min(start+4,eligible.count)])
-                await withTaskGroup(of:(String,ExtendedMark?).self) { group in
-                    for (s,q) in batch { group.addTask { (s,await MarketService.extended(s,regular:q,now:Date())) } }
-                    for await (s,mark) in group { if let mark { marks[s] = mark } }
-                }
-            }
-            if !preview && advanced {
-                extendedQuotes = marks
-                report("extended",count:marks.count,expected:eligible.count)
-            }
+            let selected=regular.filter { symbols.contains($0.key) }
+            await refreshExtended(selected,now:Date(),version:version)
         } else { extendedQuotes = [:] }
         guard !preview else { return }
-        if advanced, let start=WeekendMarket.windowStart(entries:data.entries,now:Date()) {
-            let regular=data.quotes.merging(quotes ?? [:]) { old,new in new.sourceTime >= old.sourceTime ? new : old }
-            let held=state.holdings.filter {$0.currency == .usd}.map(\.symbol)
-            let sold=data.entries.filter {!$0.voided && $0.kind == .sell && $0.currency == .usd && $0.date>start && $0.date<=Date()}.map(\.symbol)
-            let closes=Dictionary(uniqueKeysWithValues:Set(held+sold).compactMap { s in regular[s].map {(s,$0.price)} })
-            weekendQuotes=await WeekendMarket.fetch(closes,now:Date())
-            report("weekend",count:weekendQuotes.count,expected:closes.count)
+        let weekendNow=Date()
+        var weekendPosts:[String:ExtendedMark]=[:]
+        if advanced, let context=WeekendMarket.context(now:weekendNow) {
+            let version=quoteModeVersion
+            let closes=WeekendMarket.closes(symbols:Set(symbols),quotes:data.quotes,now:weekendNow)
+            let regular=data.quotes.filter { closes[$0.key] != nil }
+            let fetched=await WeekendMarket.fetch(closes,now:weekendNow)
+            guard !preview else { return }
+            if advanced, quoteModeVersion==version, WeekendMarket.context(now:Date())?.start==context.start {
+                weekendQuotes=fetched
+                let attemptTime=Date()
+                weekendPostAttempts=weekendPostAttempts.filter { attemptTime.timeIntervalSince($0.value)<300 }
+                let candidates=WeekendMarket.postCandidates(quotes:regular,live:fetched,
+                    archive:data.extendedArchive ?? [:],attempts:weekendPostAttempts,now:attemptTime)
+                for symbol in candidates.keys { weekendPostAttempts[symbol]=attemptTime }
+                let posts=await WeekendMarket.fetchPosts(quotes:candidates,now:attemptTime)
+                guard !preview else { return }
+                if advanced, quoteModeVersion==version, WeekendMarket.context(now:Date())?.start==context.start { weekendPosts=posts }
+                else { weekendQuotes=[:] }
+                report("weekend",count:fetched.count,expected:closes.count)
+            } else { weekendQuotes=[:] }
         } else { weekendQuotes=[:] }
         guard !preview else { return }
         var next = data
@@ -529,7 +610,10 @@ struct FeedReport {
         }
         if !records.isEmpty { next.watchRecords=records }
         if advanced {
-            next.extendedArchive=ExtendedArchive.merge(next.extendedArchive ?? [:],extendedQuotes,now:Date())
+            let marks=extendedQuotes.merging(weekendPosts) { old,new in
+                new.quote.sourceTime >= old.quote.sourceTime ? new : old
+            }
+            next.extendedArchive=ExtendedArchive.merge(next.extendedArchive ?? [:],marks,now:Date())
         }
         if let quotes {
             for (s,quote) in quotes where quote.sourceTime >= (next.quotes[s]?.sourceTime ?? .distantPast) { next.quotes[s] = quote }

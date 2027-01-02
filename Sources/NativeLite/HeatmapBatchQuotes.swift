@@ -89,7 +89,8 @@ enum HeatmapBatchQuotes {
             let date=Date(timeIntervalSince1970:seconds)
             guard date>=close, date<=start.addingTimeInterval(1200), date<=now,
                   let base=regular[s]?.price, WeekendMarket.sane(Decimal(price),base) else { continue }
-            result[s]=WeekendQuote(price:Decimal(price),time:date,source:"TradingView")
+            result[s]=WeekendQuote(price:Decimal(price),time:date,source:"TradingView",
+                spotPrice:Decimal(price),spotTime:date,spotSource:"TradingView 盘后")
         }
         return result
     }

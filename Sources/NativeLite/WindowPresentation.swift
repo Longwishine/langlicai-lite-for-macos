@@ -262,26 +262,52 @@ extension View {
     }
 }
 
+enum WindowChoiceLayout {
+    static func preferredHeight(actionCount:Int,hasMessage:Bool=false) -> CGFloat {
+        let count=max(0,actionCount)
+        // Padding, title, and room for font metrics plus the action rows.
+        return 40 + 30 + 8 + CGFloat(count)*44 + CGFloat(count)*12 + (hasMessage ? 44 : 0)
+    }
+}
+
 struct WindowChoiceContent:View {
     let title:String
     var message:String=""
     let actions:[(String,()->Void)]
+    private var cancelIndex:Int? { actions.last?.0=="取消" ? actions.indices.last : nil }
+    private var heading:some View {
+        VStack(alignment:.leading,spacing:12) {
+            Text(title).font(.system(size:20,weight:.bold)).foregroundStyle(Ink.text)
+            if !message.isEmpty {
+                Text(message).font(.system(size:14)).foregroundStyle(Ink.muted)
+                    .frame(maxWidth:.infinity,alignment:.leading)
+            }
+        }
+    }
+    private func action(_ i:Int) -> some View {
+        Button(action:actions[i].1) {
+            Text(actions[i].0).font(.system(size:14,weight:.semibold))
+                .frame(maxWidth:.infinity,minHeight:42)
+                .controlSurface(radius:13,pill:true)
+        }.buttonStyle(.plain)
+    }
+    private func list(excludingCancel:Bool) -> some View {
+        VStack(alignment:.leading,spacing:12) {
+            heading
+            ForEach(actions.indices.filter { !excludingCancel || $0 != cancelIndex },id:\.self) { i in
+                action(i)
+            }
+        }.frame(maxWidth:.infinity,alignment:.leading)
+    }
     var body:some View {
-        ScrollView {
+        ViewThatFits(in:.vertical) {
+            list(excludingCancel:false).fixedSize(horizontal:false,vertical:true)
             VStack(alignment:.leading,spacing:12) {
-                Text(title).font(.system(size:20,weight:.bold)).foregroundStyle(Ink.text)
-                if !message.isEmpty {
-                    Text(message).font(.system(size:14)).foregroundStyle(Ink.muted)
-                        .frame(maxWidth:.infinity,alignment:.leading)
-                }
-                ForEach(actions.indices,id:\.self) { i in
-                    Button(action:actions[i].1) {
-                        Text(actions[i].0).font(.system(size:14,weight:.semibold))
-                            .frame(maxWidth:.infinity,minHeight:42)
-                            .controlSurface(radius:13,pill:true)
-                    }.buttonStyle(.plain)
-                }
-            }.padding(20).frame(maxWidth:.infinity,alignment:.leading)
-        }.frame(maxWidth:.infinity,maxHeight:.infinity)
+                ScrollView { list(excludingCancel:cancelIndex != nil) }
+                if let cancelIndex { action(cancelIndex) }
+            }.frame(maxWidth:.infinity,maxHeight:.infinity)
+        }
+        .padding(20)
+        .frame(maxWidth:.infinity,maxHeight:.infinity,alignment:.topLeading)
     }
 }

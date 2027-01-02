@@ -3,6 +3,15 @@ import SwiftUI
 @testable import NativeLite
 
 final class WindowPresentationTests:XCTestCase {
+    func testChoiceHeightGrowsWithActionsAndClampsToWindow() {
+        let three=WindowChoiceLayout.preferredHeight(actionCount:3)
+        let five=WindowChoiceLayout.preferredHeight(actionCount:5)
+        XCTAssertGreaterThan(five,three)
+        XCTAssertGreaterThanOrEqual(five,CGFloat(340))
+        XCTAssertGreaterThan(WindowChoiceLayout.preferredHeight(actionCount:5,hasMessage:true),five)
+        XCTAssertEqual(WindowPresentationLayout.size(requested:CGSize(width:380,height:five),
+            available:CGSize(width:320,height:240)),CGSize(width:296,height:216))
+    }
     func testResponsiveSizeAndResize() {
         let requested=CGSize(width:520,height:640)
         XCTAssertEqual(WindowPresentationLayout.size(requested:requested,available:CGSize(width:320,height:480)),
