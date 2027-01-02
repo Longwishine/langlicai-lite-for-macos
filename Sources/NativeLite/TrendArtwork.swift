@@ -12,10 +12,12 @@ struct TrendArtwork:View {
     private var period:FinancialRange { FinancialRange(range) }
     private var sourceCaption:String {
         if sample { return "示例数据 · 数据仅供参考" }
+        let backfill=plot.bars.contains {$0.valuationInputs?.contains(where:{$0.backfilled}) == true}
+            ? " · 含首期回填估值" : ""
         if period.candle {
-            return PortfolioCoverage.candleSource(plot.bars)+" · 数据仅供参考"
+            return PortfolioCoverage.candleSource(plot.bars)+backfill+" · 数据仅供参考"
         }
-        return "盘中分时加权 · 数据仅供参考"
+        return "盘中分时加权"+backfill+" · 数据仅供参考"
     }
     private let plot:FinancialPlot
     init(bars:[TrendBar],range:String,rate:Double,currency:Currency,showAmounts:Bool,dark:Bool,
@@ -40,9 +42,6 @@ struct TrendArtwork:View {
         guard first != 0 else { return "—" }
         let v=(value-first)/abs(first)*100
         return (v>0 ? "+" : v<0 ? "−" : "")+String(format:"%.2f%%",abs(v))
-    }
-    private func axis(_ value:Double) -> String {
-        showAmounts ? money(Decimal(value),currency) : percent(value)
     }
     private func stamp(_ date:Date,_ pattern:String) -> String {
         let f=DateFormatter(); f.locale=Locale(identifier:"en_US_POSIX")
@@ -81,26 +80,23 @@ struct TrendArtwork:View {
             },y:59,height:30)
             row(Text("持仓组合表现").font(NativeTypography.heading(15)).foregroundStyle(fg),y:106,height:22)
             row(Text(["5分钟":"5分钟","1小时":"1小时","全天":"全天","5日":"5日","日K":"日 K","周K":"周 K","月K":"月 K"][range] ?? range)
-                .font(.system(size:12)).foregroundStyle(muted),y:136,height:20)
+                .font(.system(size:12)).foregroundStyle(muted),y:132,height:20)
             row(Text(showAmounts ? money(Decimal(last),currency) : percent(last))
                 .font(.system(size:58,weight:.medium)).foregroundStyle(showAmounts ? fg : tint)
-                .lineLimit(1).minimumScaleFactor(0.4),y:187,height:70)
+                .lineLimit(1).minimumScaleFactor(0.4),y:183,height:70)
             if showAmounts {
                 let change=last-first
                 row(Text((change>0 ? "+" : change<0 ? "−" : "")+money(Decimal(abs(change)),currency)+"   ("+percent(last)+")")
-                    .font(.system(size:17,weight:.medium)).foregroundStyle(tint),y:229,height:24)
+                    .font(.system(size:17,weight:.medium)).foregroundStyle(tint),y:227,height:24)
             } else {
                 row(Text(hasBaseline ? "相对昨收涨跌" : "相对区间起点涨跌")
-                    .font(.system(size:12)).foregroundStyle(muted),y:229,height:22)
+                    .font(.system(size:12)).foregroundStyle(muted),y:227,height:22)
             }
-            let low=plot.priceLow, high=plot.priceHigh
-            Text(axis(high)).font(.system(size:11)).foregroundStyle(muted)
-                .frame(width:468,alignment:.trailing).position(x:270,y:284)
+            // The Android share uses an open plot with time labels below it.
+            // Keep the chart geometry and series unchanged.
             TrendArtworkPlot(plot:plot,candles:period.candle,tint:tint,showAmounts:showAmounts,
                              baseline:baseline,cost:cost,dark:dark)
                 .frame(width:468,height:521).position(x:270,y:554.5)
-            Text(axis(low)).font(.system(size:11)).foregroundStyle(muted)
-                .frame(width:468,alignment:.trailing).position(x:270,y:829)
             if let firstBar=plot.bars.first, let lastBar=plot.bars.last {
                 let pattern=period.candle ? (period == .monthly ? "yyyy-MM" : "MM/dd") :
                     period == .minutes5 ? "HH:mm:ss" : period == .fiveDays ? "MM/dd" : "HH:mm"

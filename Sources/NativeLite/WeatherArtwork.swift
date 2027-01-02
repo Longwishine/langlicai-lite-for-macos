@@ -1,5 +1,24 @@
 import SwiftUI
 
+enum WeatherArtworkLayout {
+    /// Android's WeatherShare draws in a 1080 × 1920 coordinate space.
+    static let orbCenter=CGPoint(x:540,y:660)
+    static let orbRadius:CGFloat=330
+    static let iconSize:CGFloat=340
+    static func scope(title:String,holdings:Bool,globalRealtime:Bool) -> String? {
+        guard !holdings else { return nil }
+        switch title {
+        case "市场天气": return "交易中"
+        case "全球天气": return globalRealtime ? "交易中" : "最近交易日"
+        default: return nil
+        }
+    }
+    static func metadata(scope:String?,holdings:Bool,count:Int) -> String {
+        [scope,holdings ? "市值加权 · \(count) 个持仓" : "等权 · \(count) 个样本"]
+            .compactMap {$0}.joined(separator:" · ")
+    }
+}
+
 struct WeatherArtwork:View {
     let title:String
     let score:WeatherScore
@@ -8,11 +27,13 @@ struct WeatherArtwork:View {
     let worst:Double
     let dispersion:Double
     let dark:Bool
+    var scopeLabel:String?=nil
+    var generatedAt:Date?=nil
     private var white:UInt32 { dark ? 0xf4f3f0 : 0x14171d }
     private var muted:UInt32 { dark ? 0xaaa9aa : 0x646c7a }
     private var up:UInt32 { dark ? 0x7dcd9e : 0x148e52 }
     private var down:UInt32 { dark ? 0xe8807a : 0xce3e38 }
-    private func pct(_ x:Double) -> String { String(format:"%+.2f%%",x) }
+    private func pct(_ x:Double) -> String { String(format:"%+.2f%%",locale:Locale(identifier:"en_US_POSIX"),x) }
     private func movement(_ x:Double) -> UInt32 { x>0 ? up : x<0 ? down : white }
     var body:some View {
         ZStack(alignment:.topLeading) {
@@ -21,13 +42,16 @@ struct WeatherArtwork:View {
                 func t(_ s:String,_ x:CGFloat,_ y:CGFloat,_ size:CGFloat,_ col:UInt32,_ bold:Bool=false,_ align:CGFloat=0,_ max:CGFloat=936) {
                     ShareCanvas.text(c,s,x,y,size,col,bold:bold,align:align,maxWidth:max)
                 }
-                t("浪理财",148,116,32,white,true); t("Langlicai",260,116,25,muted,true)
-                t(ShareCanvas.stamp(),1008,116,24,muted,false,1,420)
+                ShareCanvas.masthead(c,left:72,top:78,logo:56,title:32,white:white,muted:muted,dark:dark)
+                ShareCanvas.number(c,ShareCanvas.stamp(generatedAt ?? Date()),1008,116,24,muted,align:1,maxWidth:420)
                 ShareCanvas.rule(c,72,174,1008,dark)
                 t(title,72,276,68,white,true)
-                t((holdings ? "市值加权 · \(score.count) 个持仓" : "等权 · \(score.count) 个样本"),74,330,28,muted)
-                c.saveGState(); c.clip(to:CGRect(x:210,y:330,width:660,height:660))
-                ShareCanvas.radial(c,CGPoint(x:540,y:660),330,[ShareCanvas.color(dark ? 0xffffff : 0xd6dce6,0.157),
+                let scope=scopeLabel ?? WeatherArtworkLayout.scope(title:title,holdings:holdings,
+                    globalRealtime:UserDefaults.standard.bool(forKey:"globalRealtime"))
+                t(WeatherArtworkLayout.metadata(scope:scope,holdings:holdings,count:score.count),74,330,28,muted)
+                let orb=WeatherArtworkLayout.orbCenter, radius=WeatherArtworkLayout.orbRadius
+                c.saveGState(); c.clip(to:CGRect(x:orb.x-radius,y:orb.y-radius,width:radius*2,height:radius*2))
+                ShareCanvas.radial(c,orb,radius,[ShareCanvas.color(dark ? 0xffffff : 0xd6dce6,0.157),
                     ShareCanvas.color(dark ? 0xffffff : 0xd6dce6,0.039),
                     ShareCanvas.color(dark ? 0xffffff : 0xd6dce6,0)],locations:[0,0.55,1])
                 c.restoreGState()
@@ -55,13 +79,16 @@ struct WeatherArtwork:View {
                 tile(72,1178,holdings ? "市值加权" : "等权平均",pct(score.average),movement(score.average))
                 tile(552,1178,holdings ? "最弱样本" : "最弱指数",pct(worst),movement(worst))
                 tile(72,1396,"上涨 / 总数","\(positive) / \(score.count)",white)
-                tile(552,1396,"走势分化",String(format:"%.2f",dispersion),white)
+                tile(552,1396,"走势分化",String(format:"%.2f",locale:Locale(identifier:"en_US_POSIX"),dispersion),white)
                 ShareCanvas.rule(c,72,1796,1008,dark)
                 t("浪理财 · 个人投资组合看板",72,1848,22,muted)
                 t("按当前可用行情计算，不预测未来走势",1008,1848,22,muted,false,1,470)
             }.frame(width:540,height:960)
             ArtworkBrandMark(size:28).position(x:50,y:53)
-            WeatherGlyph(temperature:score.temperature).frame(width:170,height:170).position(x:270,y:330)
+            WeatherGlyph(temperature:score.temperature)
+                .frame(width:WeatherArtworkLayout.iconSize/2,height:WeatherArtworkLayout.iconSize/2)
+                .position(x:WeatherArtworkLayout.orbCenter.x/2,y:WeatherArtworkLayout.orbCenter.y/2)
         }.frame(width:540,height:960)
+            .environment(\.colorScheme,dark ? .dark : .light)
     }
 }

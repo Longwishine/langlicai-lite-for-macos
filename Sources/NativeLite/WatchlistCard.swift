@@ -508,8 +508,22 @@ struct WatchlistCard: View {
                 .padding(.horizontal,5).padding(.vertical,2)
                 .background(Ink.changeBadge(d),in:RoundedRectangle(cornerRadius:6))
         }
-        return ZStack {
-          Group {
+        return itemContent(s,identity:identity,latest:latest,quote:q,delta:d)
+            .scaleEffect(dragging?.source == s ? (compact ? 1.015 : 1.03) : 1)
+            .shadow(color:dragging?.source == s ? .black.opacity(0.22) : .clear,radius:8,y:3)
+            .offset(dragOffset(s))
+            .animation(.easeOut(duration:0.17),value:dragging?.source == s ? nil : dragging?.target)
+            .background {
+                GeometryReader { geometry in
+                    Color.clear.preference(key:WatchSlotFrames.self,
+                        value:[s:geometry.frame(in:.named(watchReorderSpace))])
+                }
+            }
+            .contentShape(Rectangle())
+            .zIndex(dragging?.source == s ? 2 : 0)
+    }
+    @ViewBuilder private func itemContent(_ s:String,identity:some View,latest:some View,
+                                          quote q:Quote?,delta d:Decimal?) -> some View {
             if compact {
                 interactive(CompactTrendColumns {
                     identity
@@ -554,20 +568,6 @@ struct WatchlistCard: View {
                     .background(Ink.cardLow,in:RoundedRectangle(cornerRadius:15))
                     .overlay(RoundedRectangle(cornerRadius:15).strokeBorder(Ink.stroke,lineWidth:1))
             }
-          }
-          .scaleEffect(dragging?.source == s ? (compact ? 1.015 : 1.03) : 1)
-          .shadow(color:dragging?.source == s ? .black.opacity(0.22) : .clear,radius:8,y:3)
-          .offset(dragOffset(s))
-          .animation(.easeOut(duration:0.17),value:dragging?.source == s ? nil : dragging?.target)
-        }
-        .background {
-            GeometryReader { geometry in
-                Color.clear.preference(key:WatchSlotFrames.self,
-                    value:[s:geometry.frame(in:.named(watchReorderSpace))])
-            }
-        }
-        .contentShape(Rectangle())
-        .zIndex(dragging?.source == s ? 2 : 0)
     }
     private func dragOffset(_ symbol:String) -> CGSize {
         guard let dragging else { return .zero }
@@ -629,19 +629,27 @@ struct WatchlistCard: View {
     private func share(_ sinceAdded:Bool) {
         let held=Set(store.state.holdings.map(\.symbol))
         let rows=visible.map { s in
-            WatchArtworkRow(symbol:s,name:name(s),value:sinceAdded ? since(s) : changeText(s),
-                price:shareAmounts ? rowQuote(s).map { money($0.price,currencyForSymbol(s)) } : nil,
+            let q=rowQuote(s), session=store.compactSession(s,regularOnly:store.isRowRegular(s))?.rawValue
+            let reference=sinceAdded ? store.watchReference(s) : q?.previousClose
+            let label=sinceAdded ? (held.contains(s) ? "开仓价" : "加入时价") : (session == nil ? "昨收" : "基准价")
+            let days=elapsed(s)
+            let dayLabel=days.isEmpty ? nil : String(days.dropFirst().dropLast()).replacingOccurrences(of:"d",with:"天")
+            return WatchArtworkRow(symbol:s,name:name(s),value:sinceAdded ? since(s) : changeText(s),
+                price:shareAmounts ? q.map { money($0.price,currencyForSymbol(s)) } : nil,
                 positive:sinceAdded ? rowQuote(s).flatMap { q in store.watchReference(s).map { q.price >= $0 } } : change(s).map { $0 >= 0 },
-                held:held.contains(s))
+                held:held.contains(s),refLabel:label,reference:shareAmounts ? reference.map {money($0,currencyForSymbol(s))} : nil,
+                daysLabel:sinceAdded ? dayLabel : nil,sessionLabel:session)
         }
         if rows.count == 1,let row=rows.first,row.rate != nil {
             let q=rowQuote(row.symbol)
             let reference=sinceAdded ? store.watchReference(row.symbol) : q?.previousClose
+            let baseTitle=sinceAdded ? "自选清单 · 加入至今平均涨跌" : "自选清单 · 最新行情平均涨跌"
+            let title=baseTitle+(row.daysLabel.map {" · 已加入 "+$0} ?? "")
             let art=ReturnArtwork(title:row.name,rate:row.value,symbol:row.symbol,
                 cost:shareAmounts ? reference.map {money($0,currencyForSymbol(row.symbol))} : nil,
-                price:row.price,rateTitle:sinceAdded ? "加入至今表现" : "最新行情涨跌",
-                dark:scheme == .dark,sample:store.preview,footerLabel:"MyPicks Watchlist",costLabel:sinceAdded ? "加入价" : "昨收",
-                sessionLabel:store.compactSession(row.symbol,regularOnly:store.isRowRegular(row.symbol))?.rawValue)
+                price:row.price,rateTitle:title,
+                dark:scheme == .dark,sample:store.preview,footerLabel:"MyPicks Watchlist",costLabel:row.refLabel,
+                sessionLabel:row.sessionLabel)
             shareFeedback=copyArtwork(art) ? "已复制 · ⌘V" : "复制失败"
             return
         }
@@ -659,6 +667,10 @@ struct WatchArtworkRow {
     let price:String?
     let positive:Bool?
     let held:Bool
+    var refLabel:String="昨收"
+    var reference:String?=nil
+    var daysLabel:String?=nil
+    var sessionLabel:String?=nil
     var rate:Double? {
         Double(value.replacingOccurrences(of:"%",with:"").replacingOccurrences(of:"−",with:"-")
             .trimmingCharacters(in:.whitespacesAndNewlines))
@@ -682,8 +694,13 @@ struct WatchlistArtwork:View {
             return $0.offset<$1.offset
         }.map(\.element)
     }
-    private func pct(_ n:Double) -> String { (n>=0 ? "+" : "−")+String(format:"%.2f%%",abs(n)) }
+    static func formattedRate(_ n:Double) -> String {
+        guard n.isFinite else { return "—" }
+        return (n>0 ? "+" : n<0 ? "−" : "")+String(format:"%.2f%%",abs(n))
+    }
+    private func pct(_ n:Double) -> String { Self.formattedRate(n) }
     private func tint(_ row:WatchArtworkRow) -> UInt32 { (row.rate ?? 0)<0 ? down : (row.rate ?? 0)>0 ? up : muted }
+    private func rateText(_ row:WatchArtworkRow) -> String { row.rate.map(pct) ?? "—" }
     private var stageTop:CGFloat { 420 }
     private var ribbonTop:CGFloat { stageTop+(ranked.isEmpty ? 16 : 420) }
     private var ledgerTop:CGFloat { ribbonTop+74 }
@@ -727,7 +744,7 @@ struct WatchlistArtwork:View {
                 func t(_ s:String,_ x:CGFloat,_ y:CGFloat,_ size:CGFloat,_ col:UInt32,_ bold:Bool=false,_ align:CGFloat=0,_ max:CGFloat=936) {
                     ShareCanvas.text(c,s,x,y,size,col,bold:bold,align:align,maxWidth:max)
                 }
-                t("浪理财",140,113,34,white,true); t("Langlicai",260,112,25,muted,true)
+                ShareCanvas.masthead(c,left:72,top:72,logo:60,title:34,white:white,muted:muted,dark:dark)
                 t(sample ? "示例预览" : ShareCanvas.stamp(),1008,113,26,muted,false,1,420)
                 ShareCanvas.rule(c,72,178,1008,dark)
                 if let avg { ShareCanvas.percentage(c,pct(avg),66,360,128,white,maxWidth:620) }
@@ -742,22 +759,43 @@ struct WatchlistArtwork:View {
                 t("等权统计 · 实时同步自选",74,404,23,muted)
                 if !ranked.isEmpty {
                     c.saveGState()
+                    c.translateBy(x:540,y:stageTop+196); c.scaleBy(x:1,y:0.36)
+                    ShareCanvas.radial(c,.zero,480,[ShareCanvas.color(0xb99b6b,dark ? 46/255.0 : 40/255.0),
+                                                   ShareCanvas.color(0xb99b6b,0)])
+                    c.restoreGState()
+                    c.saveGState()
                     c.translateBy(x:540,y:stageTop+206); c.rotate(by:-4 * .pi/180)
-                    c.setStrokeColor(ShareCanvas.color(0xb99b6b,0.5)); c.setLineWidth(3); c.setLineDash(phase:0,lengths:[10,8])
-                    c.strokeEllipse(in:CGRect(x:-420,y:-96,width:840,height:192)); c.restoreGState()
+                    c.setLineWidth(3); c.setLineDash(phase:0,lengths:[10,8])
+                    c.addEllipse(in:CGRect(x:-420,y:-96,width:840,height:192)); c.replacePathWithStrokedPath(); c.clip()
+                    ShareCanvas.gradient(c,CGRect(x:-420,y:-96,width:840,height:192),
+                        [ShareCanvas.color(0xb99b6b,0),ShareCanvas.color(0xb99b6b,140/255.0),ShareCanvas.color(0xb99b6b,0)],
+                        CGPoint(x:-420,y:0),CGPoint(x:420,y:0))
+                    c.restoreGState()
                     if let overflow {
                         let rect=CGRect(x:overflow.x-overflow.d/2,y:overflow.y-overflow.d/2,width:overflow.d,height:overflow.d)
+                        let r=overflow.d/2
+                        c.setFillColor(ShareCanvas.color(0x000000,dark ? 0.33 : 0.09))
+                        c.fillEllipse(in:CGRect(x:overflow.x-r*0.9,y:overflow.y+r*0.85,width:r*1.8,height:r*0.25))
+                        c.setFillColor(ShareCanvas.color(dark ? 0x2a2218 : 0x5e4a30))
+                        c.fillEllipse(in:rect.offsetBy(dx:0,dy:r*0.1))
                         c.setFillColor(ShareCanvas.color(dark ? 0x2c2f37 : 0xf3ede3)); c.fillEllipse(in:rect)
-                        t("+\(ranked.count-5)",overflow.x,overflow.y+10,30,white,true,0.5,overflow.d*0.75)
+                        c.saveGState(); c.setStrokeColor(ShareCanvas.color(dark ? 0x8a7656 : 0xb99b6b))
+                        c.setLineWidth(2.5); c.setLineDash(phase:0,lengths:[8,6]); c.strokeEllipse(in:rect.insetBy(dx:3,dy:3)); c.restoreGState()
+                        let label="+\(ranked.count-5)", size=min(36,max(24,overflow.d*0.27))
+                        let font=NSFont.systemFont(ofSize:size,weight:.medium)
+                        let width=(label as NSString).size(withAttributes:[.font:font]).width
+                        ShareCanvas.number(c,label,overflow.x-width/2,overflow.y+11,size,white,maxWidth:overflow.d*0.72)
                     }
                     for i in spots.indices {
-                        let p=spots[i], row=ranked[i], label=row.value
+                        let p=spots[i], row=ranked[i], label=rateText(row)
+                        let col:UInt32=(row.rate ?? 0)<0 ? down : up
                         let y=p.y+p.d/2+p.d*(18/532)+20
                         let w:CGFloat=i==0 ? max(132,36+CGFloat(label.count)*16) : max(112,28+CGFloat(label.count)*14)
                         let rect=CGRect(x:p.x-w/2,y:y,width:w,height:i==0 ? 44 : 40)
                         c.addPath(CGPath(roundedRect:rect,cornerWidth:22,cornerHeight:22,transform:nil))
-                        c.setFillColor(ShareCanvas.color(tint(row),i==0 ? 1 : 0.18)); c.fillPath()
-                        t(label,p.x,y+(i==0 ? 31 : 28),i==0 ? 26 : 23,i==0 ? (dark ? 0x15171b : 0xffffff) : tint(row),false,0.5,w-16)
+                        c.setFillColor(ShareCanvas.color(col,i==0 ? 1 : 0.18)); c.fillPath()
+                        ShareCanvas.number(c,label,p.x,y+(i==0 ? 31 : 28),i==0 ? 26 : 23,
+                            i==0 ? (dark ? 0x15171b : 0xffffff) : col,align:0.5,maxWidth:w-16)
                     }
                 }
                 t("表现分布",74,ribbonTop+24,24,muted,true)
@@ -787,15 +825,34 @@ struct WatchlistArtwork:View {
                         c.addPath(CGPath(roundedRect:CGRect(x:left,y:top,width:452,height:96),cornerWidth:20,cornerHeight:20,transform:nil))
                         c.setFillColor(ShareCanvas.color(white,0.06)); c.fillPath()
                     }
-                    t(label,x,cy-(single ? 8 : 6),single ? 29 : 25,white,true,0,single ? 470 : 218)
-                    let sub=row.price.map {"现价 "+$0} ?? row.symbol
-                    t(sub,x,cy+(single ? 32 : 25),single ? 21 : 19,muted,false,0,single ? 470 : 218)
+                    t(label,x,cy-(single ? 8 : 6),single ? 29 : 25,white,true,0,single ? 480 : 228)
+                    let sub:String
+                    if single {
+                        sub=row.refLabel+" "+(row.reference ?? "—")+"  ·  现价 "+(row.price ?? "—")
+                    } else {
+                        let parts=[row.price.map {"现价 "+$0},row.daysLabel,row.sessionLabel].compactMap {$0}
+                        sub=parts.isEmpty ? row.symbol : parts.joined(separator:" · ")
+                    }
+                    ShareCanvas.number(c,sub,x,cy+(single ? 32 : 25),single ? 21 : 19,muted,
+                        maxWidth:single ? 470 : 228)
+                    if single {
+                        let meta=[row.daysLabel,row.sessionLabel].compactMap {$0}.filter {!$0.isEmpty}.joined(separator:" · ")
+                        t(meta,792,cy+8,21,muted,false,1,148)
+                    }
                     let pw:CGFloat=single ? 176 : 136
                     let right:CGFloat=single ? 988 : 80+CGFloat(col)*468+452-14
                     let rect=CGRect(x:right-pw,y:cy-(single ? 26 : 22),width:pw,height:single ? 52 : 44)
                     c.addPath(CGPath(roundedRect:rect,cornerWidth:22,cornerHeight:22,transform:nil))
-                    c.setFillColor(ShareCanvas.color(tint(row),0.15)); c.fillPath()
-                    t(row.rate == nil ? (single ? "等待行情" : "等待") : row.value,rect.midX,cy+9,single ? 27 : 22,tint(row),false,0.5,pw-16)
+                    let flat=row.rate == nil || row.rate == 0
+                    let bg:UInt32=flat ? (dark ? 0x2c2f37 : 0xf3ede3) : (row.rate ?? 0)<0
+                        ? (dark ? 0x45282a : 0xfbe9e8) : (dark ? 0x1f3a2e : 0xe6f4ec)
+                    c.setFillColor(ShareCanvas.color(bg)); c.fillPath()
+                    if row.rate == nil {
+                        t(single ? "等待行情" : "等待",rect.midX,cy+9,single ? 22 : 20,muted,true,0.5,pw-16)
+                    } else {
+                        ShareCanvas.number(c,rateText(row),rect.midX,cy+(single ? 10 : 8),single ? 27 : 22,
+                            tint(row),align:0.5,maxWidth:pw-16)
+                    }
                     if single && i<rows.count-1 { ShareCanvas.rule(c,176,ledgerTop+128+CGFloat(i)*116,988,dark) }
                 }
                 ShareCanvas.rule(c,72,footer,1008,dark)
@@ -812,7 +869,7 @@ struct WatchlistArtwork:View {
                 let single=rows.count<=6
                 let x:CGFloat=single ? 122 : 122+CGFloat(i%2)*468
                 let cy:CGFloat=single ? ledgerTop+70+CGFloat(i)*116 : ledgerTop+72+CGFloat(i/2)*112
-                ShareCoin(symbol:row.symbol,diameter:single ? 33 : 24,tilt:0,dark:dark).position(x:x/2,y:cy/2)
+                ShareMiniCoin(symbol:row.symbol,diameter:single ? 33 : 24,dark:dark).position(x:x/2,y:cy/2)
             }
         }.frame(width:540,height:height/2)
     }
@@ -821,12 +878,12 @@ struct WatchlistArtwork:View {
             ReturnFooterBadge(kind:.pick,dark:dark).frame(width:14,height:14)
             watchlistTitle("MyPicks Watchlist").font(.system(size:11.5,weight:.bold))
                 .foregroundStyle(Color(cgColor:ShareCanvas.color(muted)))
-        }.position(x:100,y:footer/2+25)
+        }.frame(width:468,alignment:.leading).position(x:270,y:footer/2+24)
     }
     private var headerTitle:some View {
         HStack(spacing:5) {
             Text(sinceAdded ? "自选清单 · 加入至今平均涨跌" : "自选清单 · 最新行情平均涨跌")
-                .font(.system(size:12.7,weight:.bold)).lineLimit(1).minimumScaleFactor(0.65)
+                .font(.system(size:14,weight:.bold)).lineLimit(1).minimumScaleFactor(0.65)
             if filter != "全部" {
                 Text(filter).font(.system(size:10,weight:.bold)).padding(.horizontal,7).padding(.vertical,3)
                     .background(Ink.pill,in:RoundedRectangle(cornerRadius:5))

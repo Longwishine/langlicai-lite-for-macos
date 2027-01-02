@@ -132,10 +132,10 @@ private actor IndexTrendCache {
         release()
         return result
     }
-    func snapshot(_ ids:[String]) -> [String:[TrendBar]] {
-        var result:[String:[TrendBar]]=[:]
+    func snapshot(_ ids:[String]) -> [String:IndexSeriesResult] {
+        var result:[String:IndexSeriesResult]=[:]
         for id in ids {
-            if let (series,date)=cache[id], Date().timeIntervalSince(date)<120 { result[id]=series.bars }
+            if let (series,date)=cache[id], Date().timeIntervalSince(date)<120 { result[id]=series }
         }
         return result
     }
@@ -529,8 +529,9 @@ private struct MarketIndicesShareButton:View {
     var body:some View {
         Button {
             Task { @MainActor in
-                let bars=await IndexTrendCache.shared.snapshot(items.map(\.id))
-                let artwork=MarketIndicesArtwork(items:items,dark:dark,fetched:fetched,favorites:favorites,bars:bars,
+                let series=await IndexTrendCache.shared.snapshot(items.map(\.id))
+                let artwork=MarketIndicesArtwork(items:items,dark:dark,fetched:fetched,favorites:favorites,
+                                                bars:series.mapValues(\.bars),previous:series.compactMapValues(\.previous),
                                                 scope:scope,liveOnly:liveOnly,allIndices:allIndices)
                 let ok=copyArtwork(artwork,scale:artwork.exportScale)
                 feedback=ok ? "已复制 · ⌘V" : "复制失败"

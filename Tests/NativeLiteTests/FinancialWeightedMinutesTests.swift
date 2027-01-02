@@ -26,6 +26,30 @@ final class FinancialWeightedMinutesTests:XCTestCase {
         XCTAssertTrue(FinancialPlot.weightedMinutes(series:[[a]],factors:[.nan],cash:0,currencies:[.usd]).isEmpty)
         XCTAssertTrue(FinancialPlot.weightedMinutes(series:[[a]],factors:[1],cash:0,currencies:[]).isEmpty)
     }
+    func testExplicitLeadingBackfillRetainsObservationTimeInShortWindow() {
+        let t=date(9,30,.usd), later=t.addingTimeInterval(120)
+        let a=point(t,100), b=point(later,20)
+        let result=FinancialPlot.weightedMinutes(series:[[a,point(later,105)],[b]],factors:[1,2],cash:10,
+            currencies:[.usd,.usd],allowPartial:true,backfillLeading:true)
+        XCTAssertEqual(result.map(\.date),[t,later])
+        XCTAssertEqual(result.map(\.close),[150,155])
+        XCTAssertEqual(result.first?.valuationInputs?.last?.observedAt,later)
+        XCTAssertEqual(result.first?.valuationInputs?.last?.backfilled,true)
+        XCTAssertEqual(result.first?.source,"含首期回填估值")
+        XCTAssertEqual(result.last?.valuationInputs?.last?.backfilled,false)
+        XCTAssertEqual(FinancialPlot(bars:result,range:.minutes5,markets:[.usd]).bars.count,2)
+    }
+    func testMixedMarketLeadingBackfillDoesNotMovePrimaryAxisToFuture() {
+        let us=date(9,30,.usd), nextUS=us.addingTimeInterval(86400)
+        let hk=date(9,30,.hkd).addingTimeInterval(86400)
+        let rows=FinancialPlot.weightedMinutes(series:[[point(us,100),point(nextUS,105)],[point(hk,20)]],
+            factors:[1,2],cash:10,currencies:[.usd,.hkd],activeMarkets:true,allowPartial:true,backfillLeading:true)
+        XCTAssertEqual(rows.map(\.date),[us,nextUS])
+        XCTAssertEqual(rows.map(\.close),[150,155])
+        XCTAssertEqual(rows.first?.valuationInputs?.last?.observedAt,hk)
+        XCTAssertEqual(rows.first?.valuationInputs?.last?.backfilled,true)
+        XCTAssertEqual(rows.last?.valuationInputs?.last?.backfilled,false)
+    }
     func testSourceAttributionSurvivesWeighting() {
         let t=date(9,30,.usd)
         let a=TrendBar(date:t,open:100,high:100,low:100,close:100,source:"腾讯")

@@ -35,10 +35,12 @@ struct NewsArtwork:View {
                 let sw=min(420,(src as NSString).size(withAttributes:[.font:font]).width+40)
                 let pill=CGPath(roundedRect:CGRect(x:1008-sw,y:84,width:sw,height:46),cornerWidth:23,cornerHeight:23,transform:nil)
                 c.addPath(pill); c.setFillColor(ShareCanvas.color(dark ? 0xffffff : 0x000000,dark ? 0.14 : 0.06)); c.fillPath()
+                c.addPath(pill); c.setStrokeColor(ShareCanvas.color(dark ? 0xffffff : 0x000000,dark ? 0.18 : 0.11))
+                c.setLineWidth(1.2); c.strokePath()
                 t(src,1008-sw/2,116,23,white,true,0.5,sw-32)
                 ShareCanvas.rule(c,72,190,1008,dark)
                 let f=DateFormatter(); f.locale=Locale(identifier:"en_US_POSIX"); f.timeZone=TimeZone(identifier:"Asia/Shanghai"); f.dateFormat="yyyy.MM.dd  HH:mm"
-                t(f.string(from:item.date),72,272,24,muted)
+                ShareCanvas.number(c,f.string(from:item.date),72,272,24,muted,maxWidth:460)
                 ShareCanvas.paragraphDraw(c,headline.0,CGRect(x:72,y:318,width:936,height:headline.1))
                 if !copy.summary.isEmpty {
                     ShareCanvas.paragraphDraw(c,summary.0,CGRect(x:72,y:bodyTop,width:936,height:summary.1))
@@ -54,7 +56,7 @@ struct NewsArtwork:View {
                 }
                 ShareCanvas.rule(c,72,divider,1008,dark)
                 t("浪理财",72,divider+80,25,white,true)
-                t("Langlicai",160,divider+79,22,muted,true)
+                ShareCanvas.wordmark(c,160,divider+79,22,muted,dark:dark)
                 t("·  个人投资组合看板",268,divider+80,22,muted)
                 t("资讯来自公开信源 · 内容仅供参考，不构成投资建议",72,divider+116,20,muted)
             }.frame(width:540,height:height/2)
@@ -65,17 +67,26 @@ struct NewsArtwork:View {
             }
             if let qr=Self.qr(item.url) {
                 Image(nsImage:qr).resizable().interpolation(.none).frame(width:60,height:60)
+                    .background(.white,in:RoundedRectangle(cornerRadius:2))
+                    .clipShape(RoundedRectangle(cornerRadius:2))
                     .position(x:474,y:(divider+88)/2)
             }
         }.frame(width:540,height:height/2).environment(\.colorScheme,dark ? .dark : .light)
     }
     static func qr(_ url:URL) -> NSImage? {
-        guard url.scheme=="https", let data=url.absoluteString.data(using:.utf8) else { return nil }
+        func fallback() -> NSImage? {
+            guard let path=NativeResources.bundle.url(forResource:"share_brand_qr",withExtension:"png",subdirectory:"Artwork") else { return nil }
+            return NSImage(contentsOf:path)
+        }
+        let value=url.absoluteString.trimmingCharacters(in:.whitespacesAndNewlines)
+        guard !value.isEmpty, let data=value.data(using:.utf8) else { return fallback() }
         let filter=CIFilter.qrCodeGenerator()
         filter.message=data
-        filter.correctionLevel="M"
-        guard let code=filter.outputImage else { return nil }
-        let enlarged=code.transformed(by:CGAffineTransform(scaleX:4,y:4))
+        filter.correctionLevel=value.count>140 ? "L" : "M"
+        guard let code=filter.outputImage else { return fallback() }
+        let padded=code.applyingFilter("CIFalseColor",parameters:["inputColor0":CIColor(red:0.067,green:0.075,blue:0.09),"inputColor1":CIColor(red:1,green:1,blue:1)])
+        let white=CIImage(color:.white).cropped(to:code.extent.insetBy(dx:-1,dy:-1))
+        let enlarged=padded.composited(over:white).transformed(by:CGAffineTransform(scaleX:4,y:4))
         guard let cg=CIContext().createCGImage(enlarged,from:enlarged.extent) else { return nil }
         return NSImage(cgImage:cg,size:NSSize(width:cg.width,height:cg.height))
     }

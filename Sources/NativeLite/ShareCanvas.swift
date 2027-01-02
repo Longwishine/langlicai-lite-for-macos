@@ -77,21 +77,21 @@ enum ShareCanvas {
         }
         c.restoreGState()
     }
-    static func background(_ c:CGContext,height:CGFloat=1920,dark:Bool) {
-        let rect=CGRect(x:0,y:0,width:1080,height:height)
+    static func background(_ c:CGContext,width:CGFloat=1080,height:CGFloat=1920,dark:Bool) {
+        let rect=CGRect(x:0,y:0,width:width,height:height)
         if dark {
             c.setFillColor(color(0x0d0e10)); c.fill(rect)
             c.saveGState(); c.clip(to:rect)
-            radial(c,CGPoint(x:875,y:0),745,[color(0x3f3129,0.22),color(0x443229,0)])
+            radial(c,CGPoint(x:width*0.81,y:0),width*0.69,[color(0x3f3129,0.22),color(0x443229,0)])
             c.restoreGState()
         } else {
             gradient(c,rect,[color(0xfafbfd),color(0xf2f5f9),color(0xeef1f6)],.zero,CGPoint(x:0,y:height))
             c.saveGState(); c.clip(to:rect)
-            radial(c,CGPoint(x:875,y:0),778,[color(0xe4c8a6,0.157),color(0xe4c8a6,0)])
+            radial(c,CGPoint(x:width*0.81,y:0),width*0.72,[color(0xe4c8a6,0.157),color(0xe4c8a6,0)])
             c.restoreGState()
         }
         c.saveGState(); c.clip(to:rect)
-        orbit(c,at:CGPoint(x:842.4,y:-59.4),scale:0.6,dark:dark)
+        orbit(c,at:CGPoint(x:width*0.78,y:-width*0.055),scale:width/1800,dark:dark)
         c.restoreGState()
     }
     static func number(_ c:CGContext,_ value:String,_ x:CGFloat,_ y:CGFloat,_ size:CGFloat,_ rgb:UInt32,

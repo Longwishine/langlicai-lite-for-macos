@@ -18,5 +18,6 @@ Path(sys.argv[2]).write_text('package com.langlicai.portfolio\nimport java.math.
 PY
 "$compiler" "$tmp/Reducer.kt" scripts/interop/HoldingsCandleOracle.kt -d "$tmp/oracle.jar"
 java -cp "$tmp/oracle.jar:$stdlib" com.langlicai.portfolio.HoldingsCandleOracleKt > "$tmp/cases.txt"
-NATIVE_LITE_CANDLE_ORACLE="$tmp/cases.txt" swift test --build-system native -debug-info-format none \
+java -cp "$tmp/oracle.jar:$stdlib" com.langlicai.portfolio.HoldingsCandleOracleKt sparse > "$tmp/sparse.txt"
+NATIVE_LITE_CANDLE_ORACLE="$tmp/cases.txt" NATIVE_LITE_CANDLE_SPARSE_ORACLE="$tmp/sparse.txt" swift test --build-system native -debug-info-format none \
   -j 4 -Xswiftc -gnone --filter AndroidHoldingsCandleParityTests

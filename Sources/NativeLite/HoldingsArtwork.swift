@@ -22,6 +22,20 @@ struct HoldingShareRow:Identifiable {
     }
 }
 enum HoldingShareLayout {
+    /// Coordinates in the 484-point ledger panel, matching the Android
+    /// 1080-pixel artwork at half scale.
+    struct SingleRow:Equatable {
+        let nameWidth:CGFloat
+        let weightX:CGFloat
+        let barWidth:CGFloat
+        let amountRight:CGFloat?
+        let pillCenter:CGFloat=422
+        let pillWidth:CGFloat=88
+    }
+    static func singleRow(amounts:Bool) -> SingleRow {
+        SingleRow(nameWidth:amounts ? 160 : 195,weightX:amounts ? 227 : 267,
+                  barWidth:amounts ? 57.5 : 75,amountRight:amounts ? 369 : nil)
+    }
     // All holdings are rendered. Export resolution is bounded by the bitmap budget.
     static func visibleCount(_ count:Int) -> Int { max(0,count) }
     static func height(count:Int,hasStage:Bool,hasAmount:Bool) -> CGFloat {
@@ -213,11 +227,12 @@ struct HoldingsArtwork:View {
                 Circle().fill(loss).frame(width:6,height:6)
                 Text("\(ranked.filter {($0.rate ?? 0)<0}.count) 亏")
                 Text("\(rows.count) 只").foregroundStyle(muted)
-            }.font(.system(size:11,weight:.semibold)).padding(.horizontal,10).frame(height:29)
-                .background(card,in:Capsule()).position(x:426,y:160)
+            }.font(.system(size:11.5,weight:.semibold)).padding(.horizontal,8).frame(width:144,height:29)
+                .background(card,in:Capsule()).position(x:432,y:160.5)
             if let pnl {
                 Text(pnl).font(.system(size:20,weight:.medium)).foregroundStyle(color(summary.rate))
-                    .frame(width:300,alignment:.leading).position(x:187,y:208)
+                    .lineLimit(1).minimumScaleFactor(0.55)
+                    .frame(width:300,alignment:.leading).position(x:187,y:200)
             }
         }.frame(width:540,height:pnl == nil ? 191 : 216)
     }
@@ -326,24 +341,15 @@ struct HoldingsArtwork:View {
             if rows.count<=6 {
                 VStack(spacing:0) {
                     ForEach(shown) { row in
-                        HStack(spacing:10) {
-                            ShareMiniCoin(symbol:row.position.symbol,diameter:33,dark:dark)
-                            VStack(alignment:.leading,spacing:3) {
-                                Text(displayName(row)).font(.system(size:14.5,weight:.bold)).lineLimit(1)
-                                Text(priceLine(row)).font(.system(size:10.5)).foregroundStyle(muted).lineLimit(1)
-                            }.frame(maxWidth:.infinity,alignment:.leading)
-                            VStack(alignment:.leading,spacing:3) {
-                                Text(share(row)).font(.system(size:11))
-                                weightBar(row).frame(width:65,height:4)
-                            }.frame(width:65,alignment:.leading)
-                            if showAmounts, let amount=rowAmount(row) {
-                                Text(money(amount,currency,signed:true)).font(.system(size:11)).foregroundStyle(color(amount))
+                        singleCell(row)
+                            .overlay(alignment:.bottomTrailing) {
+                                if row.id != shown.last?.id {
+                                    Rectangle().fill(fg.opacity(0.10)).frame(width:406,height:0.75)
+                                        .padding(.trailing,18)
+                                }
                             }
-                            ratePill(row.rate)
-                        }.frame(height:58)
-                        if row.id != shown.last?.id { rule }
                     }
-                }.padding(.horizontal,12).padding(.vertical,6).shareSurface(dark:dark)
+                }.frame(width:484).padding(.vertical,6).shareSurface(dark:dark)
             } else {
                 VStack(spacing:8) {
                     ForEach(Array(stride(from:0,to:shown.count,by:2)),id:\.self) { i in
@@ -358,6 +364,35 @@ struct HoldingsArtwork:View {
             }
         }.frame(width:484)
     }
+    private var hasLedgerAmounts:Bool { showAmounts && rows.contains { rowAmount($0) != nil } }
+    private func singleCell(_ row:HoldingShareRow) -> some View {
+        let layout=HoldingShareLayout.singleRow(amounts:hasLedgerAmounts)
+        return ZStack(alignment:.topLeading) {
+            ShareMiniCoin(symbol:row.position.symbol,diameter:33,dark:dark).position(x:33,y:29)
+            Text(displayName(row)).font(.system(size:14.5,weight:.bold))
+                .lineLimit(1).truncationMode(.tail)
+                .frame(width:layout.nameWidth,alignment:.leading)
+                .position(x:60+layout.nameWidth/2,y:22)
+            Text(priceLine(row)).font(.system(size:10.5)).foregroundStyle(muted)
+                .lineLimit(1).minimumScaleFactor(0.65)
+                .frame(width:layout.nameWidth,alignment:.leading)
+                .position(x:60+layout.nameWidth/2,y:44)
+            Text(share(row)).font(.system(size:12,weight:.medium)).lineLimit(1)
+                .frame(width:layout.barWidth,alignment:.leading)
+                .position(x:layout.weightX+layout.barWidth/2,y:23)
+            weightBar(row).frame(width:layout.barWidth,height:4)
+                .position(x:layout.weightX+layout.barWidth/2,y:37)
+            if let right=layout.amountRight {
+                let amount=rowAmount(row)
+                Text(amount.map {money($0,currency,signed:true)} ?? "—")
+                    .font(.system(size:12.5,weight:.medium)).foregroundStyle(color(amount))
+                    .lineLimit(1).minimumScaleFactor(0.6)
+                    .frame(width:75,alignment:.trailing).position(x:right-37.5,y:29)
+            }
+            ratePill(row.rate).frame(width:layout.pillWidth,height:26)
+                .position(x:layout.pillCenter,y:29)
+        }.frame(width:484,height:58)
+    }
     private func displayName(_ row:HoldingShareRow) -> String {
         row.name == row.position.symbol ? row.position.symbol : row.name+" ("+row.position.symbol+")"
     }
@@ -371,8 +406,9 @@ struct HoldingsArtwork:View {
         return value-cost
     }
     private func ratePill(_ value:Decimal?) -> some View {
-        Text(value == nil ? "等待行情" : rate(value)).font(.system(size:11,weight:.semibold))
-            .foregroundStyle(color(value)).frame(width:76,height:24)
+        Text(value == nil ? "等待行情" : rate(value)).font(.system(size:13.5,weight:.medium))
+            .lineLimit(1).minimumScaleFactor(0.6)
+            .foregroundStyle(color(value)).frame(width:88,height:26)
             .background(pillBackground(value),in:Capsule())
     }
     private func weightBar(_ row:HoldingShareRow) -> some View {
@@ -471,10 +507,13 @@ struct ShareWatchlistBadge:View {
 }
 private extension View {
     func shareSurface(dark:Bool) -> some View {
-        let shape=RoundedRectangle(cornerRadius:16)
-        return background(shape.fill(LinearGradient(colors:dark
-            ? [Color(white:0.125),Color(white:0.09)]
-            : [Color.white,Color(red:0.96,green:0.97,blue:0.98)],startPoint:.topLeading,endPoint:.bottomTrailing)))
-            .overlay(shape.strokeBorder(dark ? Color.white.opacity(0.16) : Color.black.opacity(0.1),lineWidth:1))
+        background {
+            GeometryReader { geo in
+                ShareCanvas.canvas { c in
+                    ShareCanvas.card(c,CGRect(x:0.625,y:0.625,width:max(0,geo.size.width*2-1.25),
+                        height:max(0,geo.size.height*2-1.25)),32,dark)
+                }
+            }
+        }
     }
 }

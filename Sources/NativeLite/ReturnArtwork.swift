@@ -227,6 +227,12 @@ struct ReturnFooterBadge:View {
     }
 }
 
+enum ReturnArtworkLayout {
+    // Android draws the square account logo at (345, 615), size 390,
+    // on its 1080 × 1920 canvas. SwiftUI uses half-scale coordinates.
+    static let accountLogo=CGRect(x:172.5,y:307.5,width:195,height:195)
+}
+
 struct ReturnArtwork:View {
     let title:String
     let rate:String
@@ -311,7 +317,9 @@ struct ReturnArtwork:View {
                     .frame(width:540,height:960,alignment:.topLeading)
             }
             if account {
-                ArtworkBrandMark(size:195).frame(width:195,height:43).position(x:270,y:329)
+                let logo=ReturnArtworkLayout.accountLogo
+                ArtworkBrandMark(size:logo.width)
+                    .position(x:logo.midX,y:logo.midY)
             } else if let symbol {
                 ShareCoin(symbol:symbol,diameter:260,dark:dark).position(x:267.5,y:407.5)
             }

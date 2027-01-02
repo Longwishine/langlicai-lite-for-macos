@@ -21,6 +21,13 @@ struct WelcomePanel:View {
         let chart:Bool
     }
     private let releases:[(String,[Highlight])]=[
+        ("0.10.169",[
+            .init(title:"组合 K 线",detail:"缺期行情沿用完整 OHLC，保留观测时间。日、周、月 K 已与安卓源码逐根对照。",chart:true),
+            .init(title:"分享图排版",detail:"调整持仓、收益、天气、市场和自选分享图，补齐地图、参考价与时段信息。",chart:false),
+            .init(title:"数据与新闻设置",detail:"调整流水管理和数据页布局，支持分别管理关注词与屏蔽词。",chart:false)]),
+        ("0.10.168",[
+            .init(title:"组合历史覆盖",detail:"完善历史缺期估值和来源标识，调整分时与 K 线提示。",chart:true),
+            .init(title:"数据页与分享卡",detail:"调整流水管理、数据页和持仓分享图的布局。",chart:false)]),
         ("0.10.141",[
             .init(title:"持仓热力图面积",detail:"按当前选用的现货价格分配面积，周末永续标记价仅用于涨跌着色。",chart:false)]),
         ("0.10.140",[

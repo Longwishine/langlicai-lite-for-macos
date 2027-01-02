@@ -2,6 +2,11 @@ import SwiftUI
 
 /// The same holdings must contribute to both ends of a return calculation.
 enum PortfolioCoverage {
+    /// The cost reference is known for the whole ledger even when a historical
+    /// candle covers only some positions. Keep it visible on candle charts.
+    static func chartCost(_ cost:Double?,candle:Bool,partial:Bool) -> Double? {
+        partial && !candle ? nil : cost
+    }
     static func candleSource(_ bars:[TrendBar]) -> String {
         var yahoo=false, other=false
         for bar in bars {
@@ -70,7 +75,8 @@ struct PortfolioCoveragePanel:View {
                             }
                             Spacer()
                             VStack(alignment:.trailing,spacing:3) {
-                                Text(!covered.contains(index) ? "缺少历史" : input?.carried == true ? "继承价格" : "已覆盖")
+                                Text(!covered.contains(index) ? "缺少历史" : input?.backfilled == true ? "首期回填" :
+                                     input?.carried == true ? "继承价格" : "已覆盖")
                                     .font(.system(size:12,weight:.medium))
                                 if let input {
                                     Text(input.observedAt.formatted(date:.abbreviated,time:.shortened))

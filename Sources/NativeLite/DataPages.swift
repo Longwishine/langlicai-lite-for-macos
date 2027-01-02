@@ -4,8 +4,9 @@ import UniformTypeIdentifiers
 
 enum DataHomeGroup:CaseIterable {
     case shortcuts, realized, quotes, stockPool, appearance, management
-    static let primary:[Self]=[.shortcuts,.realized,.management]
-    static let secondary:[Self]=[.quotes,.stockPool,.appearance]
+}
+enum DataPageLayout {
+    static let maximumWidth=LiteContentLayout.androidPoints(720)
 }
 
 struct DataPage: View {
@@ -19,6 +20,7 @@ struct DataPage: View {
     var wide=false
     @AppStorage("realizedGroup") private var realizedGroup = "按标的"
     var body: some View {
+        VStack(alignment:.leading,spacing:14) {
         if section == "交易流水" {
             LedgerPage(back:{section="数据"},presentEntry:edit,manageEntry:manage,wide:wide)
         } else if section == "迁移与备份" {
@@ -26,18 +28,8 @@ struct DataPage: View {
         } else {
             Text("数据").font(NativeTypography.heading(24)).offset(y:-0.5)
                 .frame(maxWidth:.infinity,minHeight:45,alignment:.leading).padding(.leading,4).padding(.bottom,-4)
-            if wide {
-                HStack(alignment:.top,spacing:14) {
-                    VStack(alignment:.leading,spacing:14) {
-                        ForEach(DataHomeGroup.primary,id:\.self) { group in homeGroup(group) }
-                    }.frame(maxWidth:.infinity,alignment:.topLeading)
-                    VStack(alignment:.leading,spacing:14) {
-                        ForEach(DataHomeGroup.secondary,id:\.self) { group in homeGroup(group) }
-                    }.frame(maxWidth:.infinity,alignment:.topLeading)
-                }
-            } else {
-                ForEach(DataHomeGroup.allCases,id:\.self) { group in homeGroup(group) }
-            }
+            // Android's data and migration pages remain a single reading column.
+            ForEach(DataHomeGroup.allCases,id:\.self) { group in homeGroup(group) }
             VStack(spacing:3) {
                 HStack(spacing:4) {
                     Text("Co-Engineered with OpenAI")
@@ -49,6 +41,8 @@ struct DataPage: View {
             }.font(.system(size:10.3)).foregroundStyle(Ink.muted).frame(maxWidth:.infinity)
                 .padding(.top,17).padding(.bottom,11)
         }
+        }.frame(maxWidth:DataPageLayout.maximumWidth,alignment:.leading)
+            .frame(maxWidth:.infinity,alignment:.center)
     }
     @ViewBuilder private func homeGroup(_ group:DataHomeGroup) -> some View {
         switch group {
@@ -371,7 +365,7 @@ struct DataNewsKeywords:View {
     }
 }
 
-private struct DataWordFlow:Layout {
+struct DataWordFlow:Layout {
     private func arrange(_ subviews:Subviews,width:CGFloat) -> (CGSize,[CGPoint]) {
         let gap:CGFloat=6.6
         var x:CGFloat=0, y:CGFloat=0, rowHeight:CGFloat=0
@@ -854,14 +848,18 @@ struct LedgerPage: View {
     @State private var filter:LedgerFilter = .all
     @State private var visibleEntries:[Entry]=[]
     private func refreshEntries() {
-        visibleEntries=store.data.entries.reversed().filter { filter.includes($0.kind) }
+        visibleEntries=LedgerPresentation.entries(store.data.entries,filter:filter)
     }
     var body:some View {
         Group {
             if back == nil { ScrollView { pageContent } } else { pageContent }
         }
         .onChange(of:store.data.entries,initial:true) { _,_ in refreshEntries() }
-        .onChange(of:filter) { _,_ in refreshEntries() }
+        .onAppear { filter=LedgerPresentation.lastFilter }
+        .onChange(of:filter) { _,value in
+            LedgerPresentation.lastFilter=value
+            refreshEntries()
+        }
     }
     private var pageContent:some View {
         return VStack(alignment:.leading,spacing:14) {
@@ -877,7 +875,11 @@ struct LedgerPage: View {
             }.frame(minHeight:45).padding(.bottom,-4)
             HStack(spacing:0) {
                 ForEach(LedgerFilter.allCases,id:\.self) { item in
-                    Button { withAnimation(.easeInOut(duration:0.16)) { filter=item } } label: {
+                    Button {
+                        guard filter != item else { return }
+                        NSHapticFeedbackManager.defaultPerformer.perform(.alignment,performanceTime:.now)
+                        withAnimation(.easeInOut(duration:0.16)) { filter=item }
+                    } label: {
                         Text(item.rawValue).font(.system(size:12.2,weight:filter==item ? .bold : .regular))
                             .foregroundStyle(filter==item ? Ink.text : Ink.muted)
                             .frame(maxWidth:.infinity,minHeight:35.625)
@@ -955,18 +957,17 @@ struct LedgerPage: View {
         .padding(back == nil ? 22 : 0)
         .frame(maxWidth:back == nil ? 480 : .infinity,alignment:.leading)
         .frame(minHeight:back == nil ? 480 : nil,alignment:.topLeading)
-        .windowSheet(item:$pending,width:440,height:240) { e in
-            WindowNoticeContent(title:"管理流水",message:e.voided ? "恢复后将重新计入账本。" : "作废后不再计入账本。后续卖出持仓不足时操作会被拒绝。",actions:[
-                ("编辑流水",{ pending=nil; if let presentEntry { presentEntry(e) } else { editing=e } }),
-                (e.voided ? "恢复流水" : "作废流水",{ pending=nil; operation=e }),
-                ("取消",{ pending=nil })])
+        .windowSheet(item:$pending,width:440,height:300) { e in
+            LedgerActionPanel(entry:e,confirming:false,edit:{
+                pending=nil
+                if let presentEntry { presentEntry(e) } else { editing=e }
+            },proceed:{ pending=nil; operation=e },confirm:{},cancel:{ pending=nil })
         }
-        .windowSheet(item:$operation,width:440,height:230) { e in
-            WindowNoticeContent(title:e.voided ? "恢复这条流水？" : "作废这条流水？",
-                message:operationError ?? (e.voided ? "恢复后将重新计入账本。" : "作废后不再计入账本。后续卖出持仓不足时操作会被拒绝。"),actions:[
-                    ("取消",{ operation=nil; operationError=nil }),
-                    ("确认",{ do { try store.setVoided(e.id,!e.voided); operation=nil; operationError=nil }
-                               catch { operationError=error.localizedDescription } })])
+        .windowSheet(item:$operation,width:440,height:300) { e in
+            LedgerActionPanel(entry:e,confirming:true,error:operationError,edit:{},proceed:{},confirm:{
+                do { try store.setVoided(e.id,!e.voided); operation=nil; operationError=nil }
+                catch { operationError=error.localizedDescription }
+            },cancel:{ operation=nil; operationError=nil })
         }
         .windowSheet(item:$editing) { EntryStandalone(existing:$0).environmentObject(store) }
         .windowSheet(isPresented:$creating) { EntryStandalone().environmentObject(store) }
@@ -994,6 +995,11 @@ enum LedgerFilter:String,CaseIterable {
 }
 
 enum LedgerPresentation {
+    // Android keeps the selected filter while navigating within the activity.
+    @MainActor static var lastFilter:LedgerFilter = .all
+    static func entries(_ entries:[Entry],filter:LedgerFilter) -> [Entry] {
+        entries.reversed().filter { filter.includes($0.kind) }
+    }
     private static let formatter:DateFormatter = {
         let formatter=DateFormatter()
         formatter.locale=Locale(identifier:"en_US_POSIX")

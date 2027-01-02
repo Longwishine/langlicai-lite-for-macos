@@ -22,23 +22,18 @@ final class FinancialCursorTooltipTests:XCTestCase {
         XCTAssertNotEqual(a,b)
         XCTAssertEqual(FinancialDateLabels.shared.string(date,zone:us,pattern:"yyyy-MM-dd HH:mm"),a)
     }
-    func testPlacementStaysInsidePlotAndAvoidsCursorWhenSpaceAllows() {
-        let plot=CGRect(x:5,y:11,width:620,height:160)
-        for point in [CGPoint(x:10,y:20),CGPoint(x:610,y:150),CGPoint(x:300,y:80)] {
-            let placement=FinancialTooltipPlacement(plotRect:plot,cursor:point,candle:true,hasNote:true)
-            XCTAssertTrue(plot.contains(placement.rect))
-            XCTAssertFalse(placement.rect.contains(point))
-            XCTAssertEqual(placement.columns,3)
+    func testCaptionPlacementClampsToChartAndMovesAwayFromPrice() {
+        let area=CGRect(x:0,y:12,width:620,height:160)
+        let lines=["12/28    60,000.00","开61,000.00   高62,000.00   低59,000.00"]
+        for point in [CGPoint(x:0,y:20),CGPoint(x:620,y:150),CGPoint(x:300,y:80)] {
+            let rect=FinancialCaptionPlacement(area:area,cursor:point,lines:lines).rect
+            XCTAssertTrue(area.contains(rect))
+            XCTAssertEqual(rect.height,43,accuracy:0.001)
+            XCTAssertEqual(rect.minY,point.y>area.midY ? area.minY : area.maxY-43,accuracy:0.001)
         }
-    }
-    func testTooltipCentersOnCursorAndClampsAtEdges() {
-        let plot=CGRect(x:5,y:11,width:620,height:160)
-        func placement(_ x:CGFloat) -> CGRect {
-            FinancialTooltipPlacement(plotRect:plot,cursor:CGPoint(x:x,y:40),candle:true,hasNote:false).rect
-        }
-        XCTAssertEqual(placement(310).midX,310,accuracy:0.001)
-        XCTAssertEqual(placement(6).minX,plot.minX+4,accuracy:0.001)
-        XCTAssertEqual(placement(624).maxX,plot.maxX-4,accuracy:0.001)
+        let narrow=CGRect(x:0,y:0,width:80,height:40)
+        let rect=FinancialCaptionPlacement(area:narrow,cursor:.zero,lines:lines).rect
+        XCTAssertTrue(narrow.contains(rect))
     }
     func testCandleBodyMinimumIsCenteredOnOpenAndClose() {
         let flat=FinancialCandleGeometry.body(x:20,openY:50,closeY:50,width:4,stock:false)
@@ -60,16 +55,6 @@ final class FinancialCursorTooltipTests:XCTestCase {
         XCTAssertEqual(normal.height,10,accuracy:0.001)
         XCTAssertEqual(FinancialCandleGeometry.wickWidth(stock:true),1)
         XCTAssertEqual(FinancialCandleGeometry.wickWidth(stock:false),0.9)
-    }
-    func testNarrowPlacementReflowsOHLC() {
-        let compact=FinancialTooltipPlacement(plotRect:CGRect(x:5,y:11,width:180,height:160),
-            cursor:CGPoint(x:90,y:20),candle:true,hasNote:false)
-        XCTAssertEqual(compact.columns,2)
-        let narrow=FinancialTooltipPlacement(plotRect:CGRect(x:5,y:11,width:130,height:160),
-            cursor:CGPoint(x:60,y:130),candle:true,hasNote:true)
-        XCTAssertEqual(narrow.columns,1)
-        XCTAssertGreaterThan(narrow.rect.height,compact.rect.height)
-        XCTAssertTrue(CGRect(x:5,y:11,width:130,height:160).contains(narrow.rect))
     }
     func testContentPrioritizesCloseAndExplainsCarriedOrPartialValues() {
         let date=Date(timeIntervalSince1970:1_780_321_800)
@@ -93,6 +78,8 @@ final class FinancialCursorTooltipTests:XCTestCase {
         XCTAssertEqual(cny.details.map {$0.1},[100,110,90].map {Currency.cny.mark+FinancialPlot.number(Double($0))})
         let hkd=FinancialTooltipContent(bar:bar,plot:plot,range:.daily,currency:.hkd)
         XCTAssertTrue(hkd.details.allSatisfy {$0.1.hasPrefix(Currency.hkd.mark)})
-        XCTAssertTrue(FinancialTooltipContent(bar:bar,plot:plot,range:.weekly).date.hasPrefix("周起 "))
+        XCTAssertEqual(candle.captionLines.count,3)
+        XCTAssertTrue(candle.captionLines[1].hasPrefix("开"))
+        XCTAssertEqual(FinancialTooltipContent(bar:bar,plot:plot,range:.weekly).date,plot.label(bar.date,pattern:"MM/dd"))
     }
 }

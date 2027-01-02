@@ -1,5 +1,11 @@
 import SwiftUI
 
+enum RealizedArtworkLayout {
+    static let settlementOrbit=CGPoint(x:540,y:825)
+    static let settlementCoin=CGPoint(x:535,y:815)
+    static let settlementCoinDiameter:CGFloat=520
+}
+
 struct RealizedArtwork:View {
     let title:String
     let currency:Currency
@@ -32,10 +38,11 @@ struct RealizedArtwork:View {
                     ShareCanvas.text(c,s,x,y,size,col,bold:bold,align:align,maxWidth:max)
                 }
                 if let sale=settlement {
+                    ShareCanvas.orbit(c,at:RealizedArtworkLayout.settlementOrbit,scale:1.02,dark:dark)
                     ShareCanvas.masthead(c,left:80,top:84,logo:58,title:32,white:white,muted:muted,dark:dark)
                     t(ShareCanvas.stamp(),1000,124,26,muted,false,1,420)
                     ShareCanvas.rule(c,80,178,1000,dark)
-                    t(sale.symbol,76,304,90,white,true)
+                    ShareCanvas.number(c,sale.symbol,76,304,90,white,maxWidth:928)
                     t(title == sale.symbol ? "" : title.replacingOccurrences(of:" · "+sale.symbol,with:""),81,366,33,muted)
                     t("已实现收益率",81,1217,30,dark ? 0xeab78d : 0x8c6239)
                     ShareCanvas.percentage(c,rate,74,1365,148,white,maxWidth:925)
@@ -83,7 +90,8 @@ struct RealizedArtwork:View {
             if settlement != nil { ArtworkBrandMark(size:29).position(x:54.5,y:56) }
             else { ArtworkBrandMark(size:28).position(x:50,y:53) }
             if let sale=settlement {
-                ShareCoin(symbol:sale.symbol,diameter:260,dark:dark).position(x:267.5,y:407.5)
+                ShareCoin(symbol:sale.symbol,diameter:RealizedArtworkLayout.settlementCoinDiameter/2,dark:dark)
+                    .position(x:RealizedArtworkLayout.settlementCoin.x/2,y:RealizedArtworkLayout.settlementCoin.y/2)
             } else {
                 ForEach(Array(top.prefix(4).enumerated()),id:\.offset) { i,row in
                     ShareCoin(symbol:row.symbol,diameter:48,dark:dark).position(x:76,y:CGFloat(1108+i*176)/2)

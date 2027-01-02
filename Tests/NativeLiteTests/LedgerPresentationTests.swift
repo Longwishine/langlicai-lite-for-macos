@@ -2,6 +2,17 @@ import XCTest
 @testable import NativeLite
 
 final class LedgerPresentationTests:XCTestCase {
+    func testEntriesFollowAndroidReverseInsertionOrderIncludingVoided() {
+        let entries=[
+            Entry(kind:.deposit,currency:.usd,date:Date(timeIntervalSince1970:300),amount:100),
+            Entry(kind:.buy,currency:.usd,date:Date(timeIntervalSince1970:200),amount:10),
+            Entry(kind:.withdrawal,currency:.usd,date:Date(timeIntervalSince1970:100),amount:5,voided:true)
+        ]
+        XCTAssertEqual(LedgerPresentation.entries(entries,filter:.all).map(\.id),entries.reversed().map(\.id))
+        XCTAssertEqual(LedgerPresentation.entries(entries,filter:.cash).map(\.id),[entries[2].id,entries[0].id])
+        XCTAssertEqual(LedgerPresentation.entries(entries,filter:.buy).map(\.id),[entries[1].id])
+        XCTAssertTrue(LedgerPresentation.entries(entries,filter:.sell).isEmpty)
+    }
     func testLedgerTotalsKeepEightDecimalPlacesWithoutGrouping() throws {
         let cases=[("1234567.12000000","1234567.12"),("0.000000005","0.00000001"),
                    ("100","100"),("0.123456784","0.12345678")]

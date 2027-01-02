@@ -101,20 +101,20 @@ final class FinancialPlotTests:XCTestCase {
         XCTAssertEqual(out[0].low,10+98*2+19*3)
         XCTAssertTrue(FinancialPlot.weightedCandles(series:[a,[]],factors:[1,1],cash:0,range:.daily,markets:[.usd]).isEmpty)
     }
-    func testClosedMarketCarriesCloseWithoutRepeatingOldOHLC() {
+    func testClosedMarketCarriesCompleteAndroidOHLC() {
         let d1=day(2026,6,1), d2=day(2026,6,2), d3=day(2026,6,3)
         let a=[bar(d1,100,102),bar(d2,102,104)]
         let b=[bar(d1,20,21),bar(d3,22,23)]
         let out=FinancialPlot.weightedCandles(series:[a,b],factors:[1,1],cash:10,range:.daily,markets:[.usd])
         XCTAssertEqual(out.count,3)
         guard out.count==3 else { return }
-        XCTAssertEqual(out[1].open,133)
-        XCTAssertEqual(out[1].high,137)
-        XCTAssertEqual(out[1].low,132)
+        XCTAssertEqual(out[1].open,132)
+        XCTAssertEqual(out[1].high,139)
+        XCTAssertEqual(out[1].low,130)
         XCTAssertEqual(out[1].close,135)
-        XCTAssertEqual(out[2].open,136)
-        XCTAssertEqual(out[2].high,139)
-        XCTAssertEqual(out[2].low,135)
+        XCTAssertEqual(out[2].open,134)
+        XCTAssertEqual(out[2].high,141)
+        XCTAssertEqual(out[2].low,132)
         XCTAssertEqual(out[2].close,137)
     }
     func testPartialCandlesKeepOriginalIndicesAndNeverUseFuturePrices() {
@@ -402,8 +402,11 @@ extension FinancialPlotTests {
         XCTAssertEqual(p.upper,100.02,accuracy:0.00001)
         let wide=TrendBar(date:t,open:100,high:110,low:90,close:101)
         let scaled=FinancialPlot(bars:[wide],range:.day,markets:[.usd],rate:2)
-        XCTAssertEqual(scaled.lower,176.4,accuracy:0.00001)
-        XCTAssertEqual(scaled.upper,223.6,accuracy:0.00001)
+        XCTAssertEqual(scaled.lower,201.98,accuracy:0.00001)
+        XCTAssertEqual(scaled.upper,202.02,accuracy:0.00001)
+        let candle=FinancialPlot(bars:[wide],range:.daily,markets:[.usd],rate:2)
+        XCTAssertEqual(candle.lower,176.4,accuracy:0.00001)
+        XCTAssertEqual(candle.upper,223.6,accuracy:0.00001)
         let invalid=TrendBar(date:t,open:100,high:99,low:90,close:101)
         let nan=TrendBar(date:t,open:100,high:.nan,low:90,close:101)
         XCTAssertTrue(FinancialPlot(bars:[invalid,nan],range:.day,markets:[.usd]).bars.isEmpty)

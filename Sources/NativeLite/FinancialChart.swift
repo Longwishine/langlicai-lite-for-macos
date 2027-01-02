@@ -428,9 +428,10 @@ private struct FinancialCursorLayer:View {
                 }
                 if !stock {
                     let content=FinancialTooltipContent(bar:bar,plot:plot,range:range,currency:currency)
-                    let placement=FinancialTooltipPlacement(plotRect:layout.rect,cursor:point,
-                        candle:range.candle,hasNote:content.note != nil)
-                    FinancialTooltipView(content:content,columns:placement.columns,scheme:scheme)
+                    let lines=content.captionLines
+                    let area=CGRect(x:0,y:layout.rect.minY,width:size.width,height:layout.rect.height)
+                    let placement=FinancialCaptionPlacement(area:area,cursor:point,lines:lines)
+                    FinancialCaptionView(lines:lines,scheme:scheme)
                         .frame(width:placement.rect.width,height:placement.rect.height,alignment:.topLeading)
                         .position(x:placement.rect.midX,y:placement.rect.midY)
                 }
@@ -448,89 +449,60 @@ struct FinancialTooltipContent {
     let value:String
     let details:[(String,String)]
     let note:String?
+    let captionLines:[String]
     init(bar:TrendBar,plot:FinancialPlot,range:FinancialRange,currency:Currency?=nil) {
         let pattern=range == .monthly ? "yyyy-MM" :
-            range == .weekly || range == .daily ? "yyyy-MM-dd" :
+            range == .weekly || range == .daily ? "MM/dd" :
             range.candle ? "yyyy-MM-dd HH:mm" : range == .minutes5 ? "HH:mm:ss" :
             range == .hour || range == .day ? "HH:mm" : "MM/dd HH:mm"
         let stamp=plot.label(bar.date,pattern:pattern)
-        date=range == .weekly ? "周起 "+stamp : stamp
+        date=stamp
         title=range.candle ? "收盘估值" : "组合估值"
         value=(currency?.mark ?? "")+FinancialPlot.number(bar.close)
         let prefix=currency?.mark ?? ""
         details=range.candle ? [("开",prefix+FinancialPlot.number(bar.open)),("高",prefix+FinancialPlot.number(bar.high)),
                                 ("低",prefix+FinancialPlot.number(bar.low))] : []
         if bar.source?.contains("部分估值")==true { note="部分持仓估值" }
+        else if bar.valuationInputs?.contains(where:{$0.backfilled})==true { note="含首期回填估值" }
         else if bar.valuationInputs?.contains(where:{$0.carried})==true { note="含沿用报价" }
         else { note=nil }
+        var lines=[stamp+"    "+FinancialPlot.number(bar.close)]
+        if range.candle {
+            lines.append("开"+FinancialPlot.number(bar.open)+"   高"+FinancialPlot.number(bar.high)+"   低"+FinancialPlot.number(bar.low))
+        }
+        if let note { lines.append(note) }
+        captionLines=lines
     }
 }
 
-/// Constrain the tooltip to the plot and prefer the side away from the cursor.
-struct FinancialTooltipPlacement {
+struct FinancialCaptionPlacement {
     let rect:CGRect
-    let columns:Int
-    init(plotRect:CGRect,cursor:CGPoint,candle:Bool,hasNote:Bool) {
-        let inset:CGFloat=4
-        let availableWidth=max(1,plotRect.width-2*inset)
-        let width=min(availableWidth,candle ? 246 : 184)
-        columns=width>=220 ? 3 : width>=145 ? 2 : 1
-        let detailRows=candle ? (3+columns-1)/columns : 0
-        let height=min(max(1,plotRect.height-2*inset),52+CGFloat(detailRows)*29+(hasNote ? 15 : 0))
-        let left=plotRect.minX+inset, right=plotRect.maxX-inset
-        let top=plotRect.minY+inset, bottom=plotRect.maxY-inset
-        var x=min(max(left,cursor.x-width/2),max(left,right-width))
-        let y=cursor.y>plotRect.midY ? top : max(top,bottom-height)
-        // A tall tooltip can cross the midpoint. Keep the cursor visible when possible.
-        if cursor.y>=y && cursor.y<=y+height {
-            if cursor.x+8+width<=right { x=cursor.x+8 }
-            else if cursor.x-8-width>=left { x=cursor.x-8-width }
-        }
+    init(area:CGRect,cursor:CGPoint,lines:[String]) {
+        let font=NSFont.systemFont(ofSize:11)
+        let measured=lines.map {($0 as NSString).size(withAttributes:[.font:font]).width}.max() ?? 0
+        let width=min(max(1,area.width),measured+18)
+        let height=min(max(1,area.height),CGFloat(lines.count)*17+9)
+        let x=min(max(area.minX,cursor.x-width/2),max(area.minX,area.maxX-width))
+        let y=cursor.y>area.midY ? area.minY : area.maxY-height
         rect=CGRect(x:x,y:y,width:width,height:height)
     }
 }
 
-private struct FinancialTooltipView:View {
-    let content:FinancialTooltipContent
-    let columns:Int
+private struct FinancialCaptionView:View {
+    let lines:[String]
     let scheme:ColorScheme
-    private var foreground:Color { scheme == .dark ? Color(white:0.94) : Color(white:0.12) }
-    private var surface:Color { scheme == .dark ? Color(red:0.19,green:0.20,blue:0.22) : .white }
     var body:some View {
-        VStack(alignment:.leading,spacing:3) {
-            Text(content.date).font(.system(size:10,weight:.medium)).opacity(0.78)
-            HStack(alignment:.firstTextBaseline,spacing:5) {
-                Text(content.title).font(.system(size:10,weight:.medium)).opacity(0.85)
-                Spacer(minLength:0)
-                Text(content.value).font(.system(size:15,weight:.semibold).monospacedDigit())
-                    .lineLimit(1).minimumScaleFactor(0.55)
+        VStack(alignment:.leading,spacing:0) {
+            ForEach(Array(lines.enumerated()),id:\.offset) { _,line in
+                Text(line).font(.system(size:11)).lineLimit(1).minimumScaleFactor(0.55)
+                    .frame(maxWidth:.infinity,minHeight:17,alignment:.leading)
             }
-            if !content.details.isEmpty {
-                let rows=(content.details.count+columns-1)/columns
-                ForEach(0..<rows,id:\.self) { row in
-                    HStack(alignment:.top,spacing:4) {
-                        ForEach(0..<columns,id:\.self) { col in
-                            let index=row*columns+col
-                            if index<content.details.count {
-                                VStack(alignment:.leading,spacing:0) {
-                                    Text(content.details[index].0).font(.system(size:9)).opacity(0.75)
-                                    Text(content.details[index].1).font(.system(size:10,weight:.medium).monospacedDigit())
-                                        .lineLimit(1).minimumScaleFactor(0.5)
-                                }.frame(maxWidth:.infinity,alignment:.leading)
-                            } else { Color.clear.frame(maxWidth:.infinity) }
-                        }
-                    }
-                }
-            }
-            if let note=content.note { Text(note).font(.system(size:9)).opacity(0.78) }
         }
-        .foregroundStyle(foreground)
-        .padding(.horizontal,9).padding(.vertical,7)
-        .frame(maxWidth:.infinity,maxHeight:.infinity,alignment:.topLeading)
-        .background(surface,in:RoundedRectangle(cornerRadius:8))
-        .overlay(RoundedRectangle(cornerRadius:8)
-            .strokeBorder(scheme == .dark ? Color.white.opacity(0.16) : Color.black.opacity(0.14),lineWidth:0.8))
-        .shadow(color:.black.opacity(scheme == .dark ? 0.28 : 0.12),radius:4,y:2)
+        .padding(.horizontal,9).padding(.vertical,4.5)
+        .foregroundStyle(scheme == .dark ? Color.black : Color.white)
+        .background(scheme == .dark ? Color(white:0.93) : Color(red:0.12,green:0.14,blue:0.16),
+                    in:RoundedRectangle(cornerRadius:7)
+        )
         .accessibilityElement(children:.combine)
     }
 }

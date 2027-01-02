@@ -9,6 +9,7 @@ struct TrendValuationInput: Equatable, Sendable {
     let observedAt:Date
     let source:String?
     let carried:Bool
+    var backfilled:Bool=false
 }
 struct TrendBar: Identifiable, Equatable, Sendable {
     var date: Date
@@ -299,11 +300,12 @@ enum PortfolioHistory {
         if ["day","week","month"].contains(period) {
             let range:FinancialRange = period=="day" ? .daily : period=="week" ? .weekly : .monthly
             return FinancialPlot.weightedCandles(series:series,factors:factors,cash:cashUSD,
-                range:range,markets:Set(positions.map(\.currency)),currencies:positions.map(\.currency),allowPartial:true)
+                range:range,markets:Set(positions.map(\.currency)),currencies:positions.map(\.currency),
+                allowPartial:true,backfillLeading:true)
         }
         let currencies=positions.map(\.currency)
         let out=FinancialPlot.weightedMinutes(series:series,factors:factors,cash:cashUSD,
-            currencies:currencies,activeMarkets:mixed,allowPartial:true)
+            currencies:currencies,activeMarkets:mixed,allowPartial:true,backfillLeading:true)
         if mixed { return PortfolioMinuteWindows.window(out,period:period,currencies:currencies) }
         if period=="5m" { return out.filter {$0.date >= (out.last?.date ?? .distantPast).addingTimeInterval(-300)} }
         if period=="1h" { return out.filter {$0.date >= (out.last?.date ?? .distantPast).addingTimeInterval(-3600)} }
@@ -405,26 +407,24 @@ struct PortfolioTrend: View {
                                      currency:store.currency,range:range,preview:store.preview)+";\(retry);\(yahooHistoryFallback)"
     }
     private var plotBars:[TrendBar] {
-        guard !store.preview, !["日K","周K","月K"].contains(range) else { return bars }
-        let currencies=store.state.holdings.map(\.currency)
-        let period=["5分钟":"5m","1小时":"1h","全天":"1d","5日":"5d"][range] ?? "1d"
-        let lookback:TimeInterval=period=="5m" ? 300 : period=="1h" ? 3600 : 21*86400
-        let bucket:TimeInterval=period=="5m" ? 5 : 60
-        let latest=store.liveTrendSamples.last(where:{$0.origin=="regularLive"})
-        let end=max(latest?.date ?? .distantPast,bars.last?.date ?? .distantPast)
-        let samples=LiveTrendSampling.visibleSamples(store.liveTrendSamples,since:end.addingTimeInterval(-lookback),bucket:bucket)
-        let local=samples.filter { sample in
-            currencies.contains { LiveTrendSampling.regular(sample.date,$0) }
-        }.map { sample -> TrendBar in
-            let value=NSDecimalNumber(decimal:sample.usd).doubleValue
-            return TrendBar(date:sample.date,open:value,high:value,low:value,close:value,source:"本地采样")
+        guard !store.preview else { return bars }
+        if bars.isEmpty && !FinancialRange(range).candle {
+            let currencies=store.state.holdings.map(\.currency)
+            let period=["5分钟":"5m","1小时":"1h","全天":"1d","5日":"5d"][range] ?? "1d"
+            let lookback:TimeInterval=period=="5m" ? 300 : period=="1h" ? 3600 : 21*86400
+            let bucket:TimeInterval=period=="5m" ? 5 : 60
+            let samples=LiveTrendSampling.visibleSamples(store.liveTrendSamples,since:Date().addingTimeInterval(-lookback),bucket:bucket)
+            let local=samples.filter { sample in currencies.contains { LiveTrendSampling.regular(sample.date,$0) } }
+                .map { sample -> TrendBar in
+                    let value=NSDecimalNumber(decimal:sample.usd).doubleValue
+                    return TrendBar(date:sample.date,open:value,high:value,low:value,close:value,source:"本地采样")
+                }
+            return PortfolioMinuteWindows.merge(history:[],local:local,period:period,currencies:currencies)
         }
-        let merged=PortfolioMinuteWindows.merge(history:bars,local:local,period:period,currencies:currencies)
-        if range=="全天", regularSpotFullDay,
-           let sample=LiveTrendSampling.sample(state:store.state,quotes:store.data.quotes,fx:store.data.fx,now:Date()) {
-            return PortfolioMinuteWindows.appendingLive(merged,sample:sample,positions:currencies.count)
-        }
-        return merged
+        guard range=="全天", regularSpotFullDay else { return bars }
+        guard let sample=LiveTrendSampling.sample(state:store.state,quotes:store.data.quotes,fx:store.data.fx,now:Date())
+        else { return bars }
+        return PortfolioMinuteWindows.appendingLive(bars,sample:sample,positions:store.state.holdings.count)
     }
     private var conversionRate:Double {
         store.currency == .usd ? 1 : NSDecimalNumber(decimal:store.currency == .cny ? store.data.fx?.cny ?? 0 : store.data.fx?.hkd ?? 0).doubleValue
@@ -495,7 +495,9 @@ struct PortfolioTrend: View {
     }
     private func chartValue(_ visible:[TrendBar]) -> String {
         guard let last=visible.last, conversionRate>0 else { return "—" }
-        return money(Decimal(last.close*conversionRate),store.currency)
+        let count=PortfolioCoverage.indices(last,expected:store.state.holdings.count).count
+        let prefix=count<store.state.holdings.count ? "部分估值 " : ""
+        return prefix+money(Decimal(last.close*conversionRate),store.currency)
     }
     private func chartStamp(_ visible:[TrendBar]) -> String {
         guard let date=visible.last?.date else { return "等待更多数据点" }
@@ -507,7 +509,10 @@ struct PortfolioTrend: View {
         let source=store.preview ? "示例预览" : (["日K","周K","月K"].contains(range) ? candleSource :
             feed=="本地采样" ? "本地盘中采样" : feed?.contains("百度")==true ? "\(feed ?? "百度")盘中加权" : "腾讯盘中加权")
         let carried=visible.last?.valuationInputs?.contains(where:{$0.carried}) == true
-        return formatter.string(from:date)+" · "+source+(carried ? " · 含继承估值" : "")+" · 当前汇率"
+        let backfilled=visible.contains { $0.valuationInputs?.contains(where:{$0.backfilled}) == true }
+        let estimateNote=backfilled ? " · 含首期回填估值" : ""
+        let carryNote=carried ? " · 含继承估值" : ""
+        return formatter.string(from:date)+" · "+source+estimateNote+carryNote+" · 当前汇率"
     }
     var body: some View {
         let visible=plotBars
@@ -516,9 +521,17 @@ struct PortfolioTrend: View {
         let consistent=segment.count==visible.count
         let delta=change(visible,segment:segment)
         let partial=partialCoverage(visible,expected:expected)
+        let backfilled=visible.contains { $0.valuationInputs?.contains(where:{$0.backfilled}) == true }
         VStack(alignment:.leading,spacing:0) {
             HStack(spacing:5.6) {
                 Text("持仓组合表现").font(NativeTypography.heading(15.94)); Spacer(minLength:2)
+                if backfilled {
+                    Text("含首期回填")
+                        .font(.system(size:9.4)).foregroundStyle(Ink.muted)
+                        .padding(.horizontal,7.5).padding(.vertical,2.8)
+                        .background(Ink.pill,in:RoundedRectangle(cornerRadius:8))
+                        .help("缺少早期历史的持仓使用首个可用价格估值，非当期成交")
+                }
                 if !compactTitle, let partial {
                     Button { showingCoverage=true } label: {
                         Text("覆盖最低 \(partial)/\(expected)")
@@ -579,7 +592,8 @@ struct PortfolioTrend: View {
             if !visible.isEmpty && rate>0 {
                 PortfolioFinancialChart(bars:visible,range:FinancialRange(range),
                     markets:Set(store.state.holdings.map(\.currency)),rate:rate,currency:store.currency,
-                    cost:partial == nil ? chartCost : nil,baseline:partial == nil ? chartBaseline : nil)
+                    cost:PortfolioCoverage.chartCost(chartCost,candle:FinancialRange(range).candle,partial:partial != nil),
+                    baseline:partial == nil ? chartBaseline : nil)
                     .id(range)
                     .frame(minHeight:chartHeight,maxHeight:fillHeight ? .infinity : chartHeight).padding(.top,6.6)
             } else {

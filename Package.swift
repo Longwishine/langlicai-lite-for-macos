@@ -14,6 +14,7 @@ let package = Package(
             .copy("Resources/Badges"),
             .copy("Resources/Weather"),
             .copy("Resources/market_land_dots.txt"),
+            .copy("Resources/market_coastlines.txt"),
             .copy("Resources/token_pool_us.json"),
             .copy("Resources/security_aliases.json"),
             .copy("Resources/news_security_aliases.json"),

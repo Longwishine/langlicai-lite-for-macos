@@ -311,7 +311,11 @@ struct FinancialPlot {
             }
         }
         self.segmentStarts=breaks
-        let lo=values.map(\.low).min() ?? 0, hi=values.map(\.high).max() ?? 0
+        // Portfolio intraday lines plot each observed valuation. Their scale
+        // must follow those points even if a provider also supplies OHLC.
+        let lineValues = !stock && !range.candle
+        let lo=(lineValues ? values.map(\.close) : values.map(\.low)).min() ?? 0
+        let hi=(lineValues ? values.map(\.close) : values.map(\.high)).max() ?? 0
         priceLow=lo; priceHigh=hi
         let mid=lo+(hi-lo)/2, half=max((hi-lo)*0.59,abs(mid)*0.000001,0.02)
         lower=mid-half; upper=mid+half
@@ -353,10 +357,11 @@ struct FinancialPlot {
         return FinancialDateLabels.shared.string(value,zone:zone,pattern:pattern)
     }
 
-    /// Align observations to exchange minutes and carry only prices already observed.
+    /// Align observations to exchange minutes. Optional leading backfill is an
+    /// estimate with the original observation time retained in the inputs.
     static func weightedMinutes(series:[[TrendBar]],factors:[Double],cash:Double,
                                 currencies:[Currency],activeMarkets:Bool=false,
-                                allowPartial:Bool=false) -> [TrendBar] {
+                                allowPartial:Bool=false,backfillLeading:Bool=false) -> [TrendBar] {
         guard !series.isEmpty, series.count==factors.count, series.count==currencies.count,
               cash.isFinite, factors.allSatisfy({$0.isFinite && $0>0}) else { return [] }
         let calendars=Dictionary(uniqueKeysWithValues:Set(currencies).map {($0,ExchangeCalendar.calendar($0))})
@@ -389,12 +394,15 @@ struct FinancialPlot {
               allowPartial || maps.allSatisfy({ !$0.isEmpty }) else { return [] }
         let markets=Set(currencies), primary=primaryMarket(markets)
         let times=Set(maps.flatMap { $0.keys }).sorted()
+        let first=maps.map {$0.min(by:{$0.key<$1.key})?.value}
         var last=[TrendBar?](repeating:nil,count:maps.count), result:[TrendBar]=[]
         for t in times {
             var total=cash, covered=0
             for i in maps.indices {
                 if let bar=maps[i][t] { last[i]=bar }
-                if let bar=last[i] { total+=bar.close*factors[i]; covered+=1 }
+                if let bar=last[i] ?? (backfillLeading ? first[i] : nil) {
+                    total+=bar.close*factors[i]; covered+=1
+                }
             }
             let complete=covered==maps.count
             // Android's portfolio history uses the primary exchange's regular
@@ -405,13 +413,17 @@ struct FinancialPlot {
                 // A minute bucket may contain observations with seconds. Publish
                 // no earlier than the latest constituent observation in it.
                 let observedTime=last.compactMap {$0?.date}.max() ?? t
-                let sources=Set(last.compactMap {$0?.source}).sorted()
+                let chosen=last.indices.map {last[$0] ?? (backfillLeading ? first[$0] : nil)}
+                let sources=Set(chosen.compactMap {$0?.source}).sorted()
                 let inputs:[TrendValuationInput]=last.enumerated().compactMap { index,bar in
-                    guard let bar else { return nil }
-                    return TrendValuationInput(positionIndex:index,currency:currencies[index],observedAt:bar.date,
-                        source:bar.source,carried:maps[index][t]==nil)
+                    guard let selected=bar ?? (backfillLeading ? first[index] : nil) else { return nil }
+                    return TrendValuationInput(positionIndex:index,currency:currencies[index],observedAt:selected.date,
+                        source:selected.source,carried:maps[index][t]==nil,backfilled:bar==nil)
                 }
-                let source=complete ? (sources.isEmpty ? nil : sources.joined(separator:"/")) : "部分估值 \(covered)/\(maps.count)"
+                let source:String?
+                if !complete { source="部分估值 \(covered)/\(maps.count)" }
+                else if inputs.contains(where:{$0.backfilled}) { source="含首期回填估值" }
+                else { source=sources.isEmpty ? nil : sources.joined(separator:"/") }
                 result.append(TrendBar(date:observedTime,open:total,high:total,low:total,close:total,
                                        source:source,
                                        valuationInputs:inputs))
@@ -420,11 +432,14 @@ struct FinancialPlot {
         return result
     }
 
-    /// Aggregate like-for-like calendar bars. Missing older bars can carry forward,
-    /// but a later observation is never used to value an earlier date.
+    /// Aggregate calendar bars. Missing periods carry the last complete OHLC,
+    /// matching Android's floor-entry selection for each constituent.
+    /// When explicitly enabled, backfillLeading estimates periods before a
+    /// holding's first observation and preserves its original observation time.
     static func weightedCandles(series:[[TrendBar]], factors:[Double], cash:Double,
                                 range:FinancialRange, markets:Set<Currency>,
-                                currencies:[Currency]?=nil, allowPartial:Bool=false) -> [TrendBar] {
+                                currencies:[Currency]?=nil, allowPartial:Bool=false,
+                                backfillLeading:Bool=false) -> [TrendBar] {
         guard range.candle, !series.isEmpty, series.count==factors.count,
               currencies == nil || currencies?.count==series.count,
               !allowPartial || currencies?.count==series.count,
@@ -457,36 +472,34 @@ struct FinancialPlot {
         }
         guard maps.contains(where:{ !$0.isEmpty }),
               allowPartial || maps.allSatisfy({ !$0.isEmpty }) else { return [] }
-        let allKeys=Array(Set(maps.flatMap {$0.keys})).sorted().suffix(portfolioCandleLimit)
         let sorted=maps.map {$0.keys.sorted()}
+        let allKeys=Array(Set(maps.flatMap {$0.keys})).sorted().suffix(portfolioCandleLimit)
         var cursors=Array(repeating:0,count:maps.count), result:[TrendBar]=[]
         for key in allKeys {
-            var o=cash,h=cash,l=cash,c=cash,covered=0,barTime=Date.distantPast
+            var o=cash,h=cash,l=cash,c=cash,covered=0,barTime=Date.distantPast, usedBackfill=false
             var inputs:[TrendValuationInput]=[]
             for i in maps.indices {
                 guard !sorted[i].isEmpty else { continue }
                 while cursors[i]+1<sorted[i].count && sorted[i][cursors[i]+1]<=key { cursors[i]+=1 }
                 let k=sorted[i][cursors[i]]
-                guard k<=key, let bar=maps[i][k] else { continue }
+                let leading=k>key
+                guard (!leading || backfillLeading), let bar=maps[i][k] else { continue }
+                if leading { usedBackfill=true }
                 covered+=1
                 if let currencies {
                     inputs.append(TrendValuationInput(positionIndex:i,currency:currencies[i],
-                        observedAt:bar.date,source:bar.source,carried:k != key))
+                        observedAt:bar.date,source:bar.source,carried:k != key,backfilled:leading))
                 }
-                barTime=max(barTime,bar.date)
+                if !leading { barTime=max(barTime,bar.date) }
                 let factor=factors[i]
-                if k==key {
-                    o+=bar.open*factor; h+=bar.high*factor; l+=bar.low*factor; c+=bar.close*factor
-                } else {
-                    // Unlike Android's older reducer, carry only the last close.
-                    // Reusing its OHLC would repeat a move and wick on a closed day.
-                    let value=bar.close*factor
-                    o+=value; h+=value; l+=value; c+=value
-                }
+                // Android selects the entire floor candle, or the first candle
+                // for leading backfill. Preserve its observation metadata.
+                o+=bar.open*factor; h+=bar.high*factor; l+=bar.low*factor; c+=bar.close*factor
             }
             let complete=covered==maps.count
             if covered>0 && (complete || allowPartial) && l>0 && [o,h,l,c].allSatisfy(\.isFinite) {
-                let source=complete ? nil : "部分估值 \(covered)/\(maps.count)"
+                let source=complete ? (usedBackfill ? "含首期回填估值" : nil)
+                    : "部分估值 \(covered)/\(maps.count)"
                 result.append(TrendBar(date:barTime,open:o,high:max(h,o,c),low:min(l,o,c),close:c,
                     source:source,valuationInputs:currencies == nil ? nil : inputs))
             }

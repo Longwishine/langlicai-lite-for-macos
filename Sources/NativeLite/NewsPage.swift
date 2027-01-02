@@ -223,7 +223,7 @@ struct NewsPage: View, Equatable {
             if let symbol=selectedSymbol { SymbolDetail(symbol:symbol).environmentObject(store) }
         }
         .windowSheet(item:$reader,width:700,height:760) { NewsReader(item:$0).environmentObject(store) }
-        .windowSheet(isPresented:$settings,width:500,height:580) { NewsSettings().environmentObject(store) }
+        .windowSheet(isPresented:$settings,width:380,height:WindowChoiceLayout.preferredHeight(actionCount:store.news.isEmpty ? 3 : 4)) { NewsSettings().environmentObject(store) }
         .overlay(alignment:.bottom) {
             if let shareFeedback {
                 Text(shareFeedback).font(.caption.weight(.medium)).padding(10)

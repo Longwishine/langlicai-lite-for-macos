@@ -88,6 +88,92 @@ struct WorldMap: View {
         }.frame(height:height)
     }
 }
+
+/// The market export uses a region-centered projection and separates venues at the same location.
+struct MarketSnapshotMap: View {
+    let indices:[MarketIndex]
+    let scope:String
+    var body:some View { WorldMap.snapshot(indices:indices,scope:scope) }
+}
+
+extension WorldMap {
+    private static let coastlines:[[CGPoint]] = {
+        guard let url=NativeResources.bundle.url(forResource:"market_coastlines",withExtension:"txt"),
+              let text=try? String(contentsOf:url,encoding:.utf8) else { return [] }
+        return text.split(separator:"\n").filter { !$0.hasPrefix("#") }.compactMap { line in
+            let points=line.split(separator:" ").compactMap { pair -> CGPoint? in
+                let values=pair.split(separator:",")
+                guard values.count==2, let x=Double(values[0]), let y=Double(values[1]) else { return nil }
+                return CGPoint(x:x,y:y)
+            }
+            return points.count>2 ? points : nil
+        }
+    }()
+    fileprivate static func snapshot(indices:[MarketIndex],scope:String) -> some View {
+        let center:(CGFloat,CGFloat,CGFloat)
+        switch scope {
+        case "美洲": center=(-82,24,1.8)
+        case "欧洲": center=(10,48,4.2)
+        case "亚洲": center=(105,24,2.25)
+        case "大洋洲","澳洲": center=(138,-25,3.3)
+        default: center=(12,17,1.08)
+        }
+        let groups=Dictionary(grouping:indices.compactMap { index -> (Projection.Point,MarketIndex)? in
+            guard let p=venues[index.id] else { return nil }
+            return (Projection.Point(x:p.x,y:p.y),index)
+        },by:{$0.0})
+        return Canvas { context,size in
+            var c=context
+            c.scaleBy(x:size.width/1072,y:size.height/348)
+            c.clip(to:Path(roundedRect:CGRect(x:0,y:0,width:1072,height:348),cornerRadius:8))
+            let scale=max(CGFloat(1072)/360,CGFloat(348)/130)*center.2
+            func p(_ lon:CGFloat,_ lat:CGFloat) -> CGPoint {
+                CGPoint(x:536+(lon-center.0)*scale,y:174+(center.1-min(75,max(-55,lat)))*scale)
+            }
+            var grid=Path()
+            for lon in stride(from:-150,through:150,by:30) {
+                grid.move(to:p(CGFloat(lon),-55)); grid.addLine(to:p(CGFloat(lon),75))
+            }
+            for lat in stride(from:-45,through:60,by:15) {
+                grid.move(to:p(-175,CGFloat(lat))); grid.addLine(to:p(175,CGFloat(lat)))
+            }
+            c.stroke(grid,with:.color(Color(white:0.75).opacity(30/255)),lineWidth:0.6)
+            for coast in coastlines {
+                var shape=Path()
+                shape.move(to:p(coast[0].x,coast[0].y))
+                for point in coast.dropFirst() { shape.addLine(to:p(point.x,point.y)) }
+                shape.closeSubpath()
+                c.fill(shape,with:.color(Color(white:117/255.0).opacity(122/255.0)))
+                c.stroke(shape,with:.color(Color(white:209/255.0).opacity(61/255.0)),lineWidth:0.75)
+            }
+            var land=Path()
+            for point in points {
+                let lat=86-point.y
+                guard (-55...75).contains(lat) else { continue }
+                let q=p(point.x-180,lat)
+                land.addEllipse(in:CGRect(x:q.x-0.99,y:q.y-0.99,width:1.98,height:1.98))
+            }
+            c.fill(land,with:.color(Color(white:148/255.0).opacity(143/255.0)))
+            for (venue,items) in groups {
+                let q=p(venue.x-180,86-venue.y)
+                for (i,pair) in items.enumerated() {
+                    let angle=Double(i)*2*Double.pi/Double(items.count)
+                    let spread=items.count>1 ? min(34,14+items.count*3) : 0
+                    let x=q.x+CGFloat(cos(angle))*CGFloat(spread), y=q.y+CGFloat(sin(angle))*CGFloat(spread)
+                    let value=Double(pair.1.change)
+                    let rgb:UInt32
+                    if let value, value.isFinite, value != 0 {
+                        let tier=abs(value)<1 ? 0 : abs(value)<2 ? 1 : 2
+                        rgb=(value>0 ? [UInt32(0x7ae6a3),0x30d158,0x00a83d] : [UInt32(0xff7a7a),0xff453a,0xbd0d1f])[tier]
+                    } else { rgb=0x9d9d9d }
+                    let color=Color(red:Double((rgb>>16)&255)/255,green:Double((rgb>>8)&255)/255,blue:Double(rgb&255)/255)
+                    c.fill(Path(ellipseIn:CGRect(x:x-13,y:y-13,width:26,height:26)),with:.color(color.opacity(58/255.0)))
+                    c.fill(Path(ellipseIn:CGRect(x:x-6,y:y-6,width:12,height:12)),with:.color(color))
+                }
+            }
+        }
+    }
+}
 enum WorldMapViewport {
     static func clamp(_ pan:CGSize,zoom:CGFloat,size:CGSize) -> CGSize {
         let x=max(0,size.width*(zoom-1)/2), y=max(0,size.height*(zoom-1)/2)

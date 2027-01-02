@@ -16,8 +16,8 @@ final class FinancialPlotPerformanceTests:XCTestCase {
         let input=intraday()
         let plot=FinancialPlot(bars:input,range:.fiveDays,markets:[.usd])
         XCTAssertEqual(plot.bars.count,1950)
-        XCTAssertEqual(plot.priceLow,input.map(\.low).min())
-        XCTAssertEqual(plot.priceHigh,input.map(\.high).max())
+        XCTAssertEqual(plot.priceLow,input.map(\.close).min())
+        XCTAssertEqual(plot.priceHigh,input.map(\.close).max())
         let labels=(0...2).map {FinancialPlot.number(plot.upper-(plot.upper-plot.lower)*Double($0)/2).count}
         XCTAssertEqual(plot.axisLabelCharacterCount,labels.max())
         for index in stride(from:0,to:plot.bars.count,by:17) {

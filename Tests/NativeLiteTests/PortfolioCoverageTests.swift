@@ -2,6 +2,12 @@ import XCTest
 @testable import NativeLite
 
 final class PortfolioCoverageTests:XCTestCase {
+    func testCandleKeepsKnownTotalCostReferenceWithPartialHistory() {
+        XCTAssertEqual(PortfolioCoverage.chartCost(120,candle:true,partial:true),120)
+        XCTAssertNil(PortfolioCoverage.chartCost(120,candle:false,partial:true))
+        XCTAssertEqual(PortfolioCoverage.chartCost(120,candle:false,partial:false),120)
+        XCTAssertNil(PortfolioCoverage.chartCost(nil,candle:true,partial:true))
+    }
     private func bar(_ time:Double,_ indices:[Int]?) -> TrendBar {
         let date=Date(timeIntervalSince1970:time)
         return TrendBar(date:date,open:100,high:101,low:99,close:100,
