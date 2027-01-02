@@ -895,7 +895,7 @@ struct LedgerPage: View {
                             .frame(width:39.4,height:39.4).dataSurface(radius:14.1,pill:true)
                     }.buttonStyle(.plain).accessibilityLabel("返回数据")
                 }
-                Text("交易流水 · \(store.data.entries.count) 条").font(.system(size:19.7,weight:.bold))
+                Text("交易流水 · \(store.data.entries.count) 条").font(NativeTypography.heading(19.7))
                 Spacer(minLength:0)
             }.frame(minHeight:45).padding(.bottom,-4)
             HStack(spacing:0) {
@@ -943,27 +943,27 @@ struct LedgerPage: View {
                                 VStack(alignment:.leading,spacing:2.8) {
                                     HStack(spacing:5.6) {
                                         Text(e.symbol.isEmpty ? e.kind.title : e.symbol+(e.name.isEmpty || e.name==e.symbol ? "" : "  "+e.name))
-                                            .font(.system(size:13.6,weight:.bold)).lineLimit(1).truncationMode(.tail)
+                                            .font(NativeTypography.heading(13.6)).lineLimit(1).truncationMode(.tail)
                                         if !e.symbol.isEmpty {
-                                            Text(e.kind.title).font(.system(size:9.85,weight:.bold))
+                                            Text(e.kind.title).font(NativeTypography.heading(9.85))
                                                 .foregroundStyle(kindColor(e)).fixedSize()
                                                 .padding(.horizontal,5.6).padding(.vertical,2)
                                                 .background(kindBackground(e),in:RoundedRectangle(cornerRadius:5.6))
                                         }
                                         if e.voided {
-                                            Text("已作废").font(.system(size:9.85,weight:.bold)).foregroundStyle(Ink.muted)
+                                            Text("已作废").font(NativeTypography.heading(9.85)).foregroundStyle(Ink.muted)
                                                 .fixedSize().padding(.horizontal,5.6).padding(.vertical,2)
                                                 .background(Ink.pill,in:RoundedRectangle(cornerRadius:5.6))
                                         }
                                     }
                                     Text(LedgerPresentation.timestamp(e.date)+(e.note.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty ? "" : " · "+e.note))
-                                        .font(.system(size:10.8)).foregroundStyle(Ink.muted).lineLimit(1)
+                                        .font(NativeTypography.regular(10.8)).foregroundStyle(Ink.muted).lineLimit(1)
                                 }.padding(.leading,9.375).padding(.trailing,7.5)
                                 Spacer(minLength:0)
                                 VStack(alignment:.trailing,spacing:2.8) {
-                                    Text((e.kind == .deposit ? "+" : e.kind == .withdrawal ? "−" : "")+e.currency.rawValue+" "+EntryInput.displayTotal(e.amount)).font(.system(size:13.6,weight:.bold)).monospacedDigit().fixedSize()
+                                    Text((e.kind == .deposit ? "+" : e.kind == .withdrawal ? "−" : "")+e.currency.rawValue+" "+EntryInput.displayTotal(e.amount)).font(NativeTypography.heading(13.6)).fixedSize()
                                     if e.kind.isTrade {
-                                        Text(EntryInput.displayTotal(e.shares)+" 股 · "+EntryInput.displayTotal(e.price)).font(.system(size:10.8)).foregroundStyle(Ink.muted).fixedSize()
+                                        Text(EntryInput.displayTotal(e.shares)+" 股 · "+EntryInput.displayTotal(e.price)).font(NativeTypography.regular(10.8)).foregroundStyle(Ink.muted).fixedSize()
                                     }
                                 }
                             }.foregroundStyle(Ink.text).padding(.horizontal,14).padding(.vertical,11.75)

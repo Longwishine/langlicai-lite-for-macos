@@ -14,7 +14,9 @@ enum NativeTypography {
     private static let androidRegularName:String? = {
         guard let url=NativeResources.bundle.url(forResource:"Roboto-AOSP",withExtension:"ttf",subdirectory:"Fonts"),
               let descriptors=CTFontManagerCreateFontDescriptorsFromURL(url as CFURL) as? [CTFontDescriptor],
-              let descriptor=descriptors.first,
+              let descriptor=descriptors.first(where: { descriptor in
+                  (CTFontDescriptorCopyAttribute(descriptor,kCTFontNameAttribute) as? String) == "Roboto-Regular"
+              }),
               let name=CTFontDescriptorCopyAttribute(descriptor,kCTFontNameAttribute) as? String else { return nil }
         var error:Unmanaged<CFError>?
         _=CTFontManagerRegisterFontsForURL(url as CFURL,.process,&error)
@@ -22,6 +24,9 @@ enum NativeTypography {
     }()
     static func androidRegular(_ size:CGFloat) -> NSFont {
         androidRegularName.flatMap { NSFont(name:$0,size:size) } ?? NSFont.systemFont(ofSize:size)
+    }
+    static func regular(_ size:CGFloat) -> Font {
+        androidRegularName.map { .custom($0,fixedSize:size) } ?? .system(size:size)
     }
     static func heading(_ size:CGFloat=23) -> Font {
         registered ? .custom("NotoSansCJKsc-Bold",fixedSize:size) : .system(size:size,weight:.bold)

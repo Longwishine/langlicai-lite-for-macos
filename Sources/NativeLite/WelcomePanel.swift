@@ -21,6 +21,10 @@ struct WelcomePanel:View {
         let chart:Bool
     }
     private let releases:[(String,[Highlight])]=[
+        ("0.10.186",[
+            .init(title:"安卓字体字重",detail:"修正流水时间和图表提示的常规字重选择。",chart:false)]),
+        ("0.10.185",[
+            .init(title:"流水列表字体",detail:"流水标题、金额及时间使用更接近安卓的字形。",chart:false)]),
         ("0.10.184",[
             .init(title:"组合图表标题",detail:"对齐安卓标题栏，回填来源保留在图表底部。",chart:true)]),
         ("0.10.183",[
