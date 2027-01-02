@@ -109,15 +109,37 @@ enum BoatsBatchQuotes {
                 guard stamp>=window.start, stamp<window.end, stamp<=observedAt,
                       ExchangeCalendar.phase(stamp) == .night,
                       observedAt>=window.start, observedAt<window.end else { continue }
+                let tick=NightQuotePolicy.Tick(ticker:ticker,price:Decimal(price),time:stamp,volume:Decimal(volume))
+                // Tencent may stamp the official close one second after the
+                // bell. Anchor a verified close to the policy's session key.
                 let cal=ExchangeCalendar.calendar(.usd)
-                let validClose=q.price>0 && q.sourceTime<=window.close &&
-                    q.sourceTime>=ExchangeCalendar.at(window.close,minute:570,currency:.usd) &&
-                    cal.isDate(q.sourceTime,inSameDayAs:window.close)
-                let quote=Quote(symbol:symbol,name:q.name,price:Decimal(price),
-                    previousClose:validClose ? q.price : nil,sourceTime:stamp,fetchedAt:observedAt,
+                let closeVerified=q.sourceTime>=window.close && q.sourceTime<=window.close.addingTimeInterval(60) &&
+                    q.sourceTime<=observedAt && cal.isDate(q.sourceTime,inSameDayAs:window.close)
+                let scanner=closeVerified ? NightQuotePolicy.Regular(ticker:nil,price:q.price,time:window.close) : nil
+                guard let selected=NightQuotePolicy.select(symbol:symbol,boat:tick,primary:[],scanner:scanner,now:observedAt)
+                else { continue }
+                let quote=Quote(symbol:symbol,name:q.name,price:selected.price,
+                    previousClose:selected.baseline,sourceTime:selected.time,fetchedAt:observedAt,
                     capitalization:q.capitalization,fiveDay:q.fiveDay,tenDay:q.tenDay,year:q.year,
                     vendor:"BOATS",turnover:q.turnover,fiveMinute:q.fiveMinute)
-                result[symbol]=ExtendedMark(quote:quote,phase:.night,start:window.close,source:"BOATS")
+                result[symbol]=ExtendedMark(quote:quote,phase:selected.phase,start:selected.start,source:"BOATS")
+            }
+            return result
+        }
+        func evidence(window:Window,observedAt:Date,marks:[String:ExtendedMark],successful:Bool) -> [String:NightEvidenceState] {
+            var result:[String:NightEvidenceState]=[:]
+            for ticker in requested {
+                let symbol=String(ticker.dropFirst(6))
+                guard successful else {
+                    result[symbol] = .unavailable
+                    continue
+                }
+                if let fields=fields[ticker] {
+                    let state=NightEvidencePolicy.boatsState(ticker:ticker,fields:fields,window:window,now:observedAt)
+                    result[symbol]=state == .trade && marks[symbol]==nil ? .unavailable : state
+                } else {
+                    result[symbol]=successful && complete && finished.contains(ticker) ? .noNight : .unavailable
+                }
             }
             return result
         }
@@ -130,14 +152,25 @@ enum BoatsBatchQuotes {
         return Double(String(describing:value))
     }
 
+    struct EvidenceBatch {
+        var marks:[String:ExtendedMark]=[:]
+        var evidence:[String:NightEvidenceState]=[:]
+        mutating func merge(_ other:Self) {
+            marks.merge(other.marks) { old,new in new.quote.sourceTime>=old.quote.sourceTime ? new : old }
+            evidence.merge(other.evidence) { _,new in new }
+        }
+    }
     /// Runs up to three 20-symbol requests at once, returning completed batches by the deadline.
     static func fetch(_ regular:[String:Quote],now:Date,deadline:Date?=nil) async -> [String:ExtendedMark] {
-        guard let window=window(at:now) else { return [:] }
+        await fetchEvidence(regular,now:now,deadline:deadline).marks
+    }
+    static func fetchEvidence(_ regular:[String:Quote],now:Date,deadline:Date?=nil) async -> EvidenceBatch {
+        guard let window=window(at:now) else { return EvidenceBatch() }
         let limit=min(deadline ?? now.addingTimeInterval(26),now.addingTimeInterval(26))
         let chunks=batches(Array(regular.keys))
-        guard !chunks.isEmpty, Date()<limit, !Task.isCancelled else { return [:] }
-        return await withTaskGroup(of:[String:ExtendedMark].self,returning:[String:ExtendedMark].self) { group in
-            var next=0, result:[String:ExtendedMark]=[:]
+        guard !chunks.isEmpty, Date()<limit, !Task.isCancelled else { return EvidenceBatch() }
+        return await withTaskGroup(of:EvidenceBatch.self,returning:EvidenceBatch.self) { group in
+            var next=0, result=EvidenceBatch()
             func start(_ i:Int) {
                 let chunk=chunks[i]
                 group.addTask { await request(chunk,regular:regular,window:window,deadline:limit) }
@@ -147,14 +180,14 @@ enum BoatsBatchQuotes {
             }
             for await part in group {
                 if Task.isCancelled { group.cancelAll(); break }
-                result.merge(part) { old,new in new.quote.sourceTime>=old.quote.sourceTime ? new : old }
+                result.merge(part)
                 if next<chunks.count && Date()<limit { start(next); next+=1 }
             }
             return result
         }
     }
-    private static func request(_ symbols:[String],regular:[String:Quote],window:Window,deadline:Date) async -> [String:ExtendedMark] {
-        guard !symbols.isEmpty, !Task.isCancelled, Date()<deadline else { return [:] }
+    private static func request(_ symbols:[String],regular:[String:Quote],window:Window,deadline:Date) async -> EvidenceBatch {
+        guard !symbols.isEmpty, !Task.isCancelled, Date()<deadline else { return EvidenceBatch() }
         var req=URLRequest(url:URL(string:"wss://data.tradingview.com/socket.io/websocket")!)
         req.setValue("https://www.tradingview.com",forHTTPHeaderField:"Origin")
         req.setValue("Mozilla/5.0",forHTTPHeaderField:"User-Agent")
@@ -174,7 +207,7 @@ enum BoatsBatchQuotes {
             try await sendFrame(JSONSerialization.data(withJSONObject:["m":method,"p":args]))
         }
         return await withTaskCancellationHandler(operation:{
-            var decoder=Decoder(), snapshot=Snapshot(session:session,symbols:symbols)
+            var decoder=Decoder(), snapshot=Snapshot(session:session,symbols:symbols), successful=false
             do {
                 try await send("set_auth_token",["unauthorized_user_token"])
                 try await send("quote_create_session",[session])
@@ -194,9 +227,13 @@ enum BoatsBatchQuotes {
                         else { snapshot.consume(frame) }
                     }
                 }
-            } catch {}
-            guard !Task.isCancelled else { return [:] }
-            return snapshot.marks(regular:regular,window:window,observedAt:Date())
+                successful=snapshot.complete
+            } catch { successful=false }
+            guard !Task.isCancelled else { return EvidenceBatch() }
+            let observed=Date()
+            let marks=snapshot.marks(regular:regular,window:window,observedAt:observed)
+            return EvidenceBatch(marks:marks,evidence:snapshot.evidence(window:window,observedAt:observed,
+                                                                        marks:marks,successful:successful))
         },onCancel:{ socket.cancel(with:.goingAway,reason:nil) })
     }
 }

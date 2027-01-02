@@ -604,6 +604,9 @@ struct HoldingRow: View {
                                 .background(Ink.pill,in:RoundedRectangle(cornerRadius:9))
                         }
                     }.padding(.top,7)
+                    if let label=store.nightRowLabel(position.symbol,regularOnly:store.isRowRegular(position.symbol)) {
+                        Text(label).font(.system(size:11)).foregroundStyle(Ink.muted)
+                    }
                     HoldingChart(symbol:position.symbol,currency:position.currency,
                                  average:position.cost>0 ? position.average : nil)
                     HoldingMetricPair("持仓市值",market.map {money($0,store.currency)} ?? "—",

@@ -539,6 +539,9 @@ struct WatchlistCard: View {
                                 .background((d.map(Ink.movement) ?? Ink.muted).opacity(0.12),in:RoundedRectangle(cornerRadius:8))
                         }
                     },s)
+                    if let label=store.nightRowLabel(s,regularOnly:store.isRowRegular(s)) {
+                        Text(label).font(.system(size:11)).foregroundStyle(Ink.muted)
+                    }
                     HoldingChart(symbol:s,currency:currencyForSymbol(s),
                                  average:held.contains(s) ? store.watchReference(s) : nil)
                     interactive(HStack {

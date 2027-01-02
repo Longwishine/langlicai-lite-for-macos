@@ -64,9 +64,11 @@ struct StatusPage:View {
                         row("代币池速览","腾讯",idle:"按需")
                     }
                     group("美股盘前盘后与夜盘") {
-                        extendedRow("盘前",phase:.pre)
-                        extendedRow("盘后",phase:.post)
-                        extendedRow("夜盘",phase:.night)
+                        TimelineView(.periodic(from:.now,by:15)) { context in
+                            extendedRows("盘前",phase:.pre,now:context.date)
+                            extendedRows("盘后",phase:.post,now:context.date)
+                            extendedRows("夜盘",phase:.night,now:context.date)
+                        }
                     }
                     group("休市与周末") {
                         row("周末行情","PERP / 现货参考",key:"weekend",idle:"非休市")
@@ -122,13 +124,26 @@ struct StatusPage:View {
             completed=Date(); checking=false
         }
     }
-    private func extendedRow(_ title:String,phase:ExchangeCalendar.Phase) -> some View {
-        let active=ExchangeCalendar.phase(Date())==phase
-        let marks=store.extendedQuotes.values.filter {$0.phase==phase}
-        let report=active ? store.feedReports["extended"] : nil
-        let state = !store.advanced ? "仅盘中" : !active ? "非时段" : report == nil ? "待请求" : marks.isEmpty ? "无数据" : "正常"
-        return line(title+" · 美股时段","百度 / 东方财富"+(phase == .night ? " / BOATS" : ""),
-                    status:state,detail:active && !marks.isEmpty ? "采用 "+String(marks.count)+" 只" : nil)
+    @ViewBuilder private func extendedRows(_ title:String,phase:ExchangeCalendar.Phase,now:Date) -> some View {
+        let active=ExchangeCalendar.phase(now)==phase
+        let symbols=QuoteUniverse.symbols(entries:store.data.entries,holdings:store.state.holdings,
+            watchlist:store.data.watchlist,now:now).filter { currencyForSymbol($0) == .usd }
+        let clock=ExtendedMark.Clock(now:now)
+        let marks=store.extendedQuotes.filter { symbols.contains($0.key) && $0.value.isCurrent(clock:clock) }.map(\.value)
+        let requested=store.feedReports["extended"].map { report in
+            guard let start=clock.began else { return false }
+            return report.checked>=start && report.checked<=now
+        } ?? false
+        ForEach(ExtendedFeedProvider.forPhase(phase),id:\.self) { provider in
+            let evidence:[ExtendedFeedEvidence] = phase == .night ? symbols.compactMap { symbol in
+                guard let report=store.nightReports[symbol], report.isCurrent(at:now),
+                      let state=report.sources.first(where:{$0.key.rawValue==provider.rawValue})?.value else { return nil }
+                return ExtendedFeedEvidence(rawValue:state.rawValue)
+            } : []
+            let row=ExtendedFeedPresentation.make(provider:provider,phase:phase,active:active,
+                advanced:store.advanced,expected:symbols.count,marks:marks,evidence:evidence,requested:requested)
+            line(title+" · "+provider.title,row.detail,status:row.status,detail:nil,positive:row.positive)
+        }
     }
     private func group<Content:View>(_ title:String,@ViewBuilder content:()->Content) -> some View {
         VStack(alignment:.leading,spacing:6) {
@@ -146,14 +161,14 @@ struct StatusPage:View {
         }
         return line(title,provider,status:status,detail:detail)
     }
-    private func line(_ title:String,_ provider:String,status:String,detail:String?) -> some View {
+    private func line(_ title:String,_ provider:String,status:String,detail:String?,positive:Bool=false) -> some View {
         VStack(spacing:0) {
             VStack(alignment:.leading,spacing:3) {
                 HStack {
                     Text(title).font(.system(size:13.5,weight:.bold))
                     Spacer(minLength:4)
                     Text(status).font(.system(size:12))
-                        .foregroundStyle(status=="正常" ? Ink.up : status=="失败" ? Ink.down : Ink.muted)
+                        .foregroundStyle(status=="正常" || positive ? Ink.up : status=="失败" ? Ink.down : Ink.muted)
                 }
                 Text([provider,detail].compactMap {$0}.joined(separator:" · "))
                     .font(.system(size:11)).foregroundStyle(Ink.muted)

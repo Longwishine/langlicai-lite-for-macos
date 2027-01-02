@@ -46,4 +46,13 @@ final class ExtendedSnapshotTests:XCTestCase {
         XCTAssertFalse(mark.isCurrent(at:now.addingTimeInterval(-1)))
         XCTAssertFalse(mark.isCurrent(at:ny("2026-12-31 21:00")))
     }
+    func testInheritedValuationDoesNotClaimAnActiveNightSession() {
+        let now=ny("2026-12-30 21:00")
+        let q=Quote(symbol:"QQQ",name:"QQQ",price:120,previousClose:119,sourceTime:now,fetchedAt:now)
+        let live=ExtendedMark(quote:q,phase:.night,start:ny("2026-12-30 16:00"),source:"BOATS")
+        XCTAssertEqual(SessionBadgeKind.selectedMark(live),.night)
+        var inherited=live
+        inherited.source += " · 继承估值"
+        XCTAssertNil(SessionBadgeKind.selectedMark(inherited))
+    }
 }

@@ -93,7 +93,8 @@ extension MarketService {
                         fetchedAt:now,capitalization:regular.capitalization)
         return ExtendedMark(quote:quote,phase:phase,start:close,source:"东方财富",snapshot:true)
     }
-    static func extended(_ symbol: String, regular: Quote, now: Date, deadline:Date?=nil) async -> ExtendedMark? {
+    static func extended(_ symbol: String, regular: Quote, now: Date, deadline:Date?=nil,
+                         evidence:NightEvidenceCollector?=nil) async -> ExtendedMark? {
         let limit=deadline ?? now.addingTimeInterval(24)
         let phase=ExchangeCalendar.phase(now)
         func get(_ address:String) async -> Data? {
@@ -116,10 +117,12 @@ extension MarketService {
         }
         let fmt=DateFormatter(); fmt.locale=Locale(identifier:"en_US_POSIX"); fmt.timeZone=cal.timeZone
         fmt.dateFormat="yyyy-MM-dd HH:mm:ss"
+        var cachedBaidu:ExtendedMark?
         if phase == .night {
             let preferred=regular.name.localizedCaseInsensitiveContains("ETF") ? "etf" : "stock"
             let alternate=preferred=="etf" ? "stock" : "etf"
             var best:ExtendedMark?
+            var noTrade=0
             for source in ["merge","blueocean"] {
                 for kind in [preferred,alternate] {
                     guard let bytes=await get("https://finance.pae.baidu.com/sapi/v1/quotation?financeType=\(kind)&market=us&code=\(symbol)&period=overnight&nightSource=\(source)&quoteMode=realtime") else { break }
@@ -129,6 +132,7 @@ extension MarketService {
                           data["currentSection"] as? String=="NIGHT",
                           let info=data["basicinfos"] as? [String:Any], (info["code"] as? String)?.uppercased()==symbol,
                           info["exchange"] as? String=="US" else { continue }
+                    if NightEvidencePolicy.baiduNoTrade(data:data) { noTrade+=1 }
                     for row in data["detailInfos"] as? [[String:Any]] ?? [] {
                         guard let seconds=Double(String(describing:row["time"] ?? "")),
                               let volume=Double(String(describing:row["volume"] ?? "")), volume>0,
@@ -139,6 +143,8 @@ extension MarketService {
                     if let best, Date().timeIntervalSince(best.quote.sourceTime)<=900 { return best }
                 }
             }
+            cachedBaidu=best
+            await evidence?.record(.baidu,best != nil ? .trade : noTrade==4 ? .noTrade : .unavailable)
         }
         if phase != .night,
            let bytes=await get("https://finance.pae.baidu.com/selfselect/getstockquotation?group=quotation_minute_us&market_type=us&code=\(symbol)&newFormat=1&all=1"),
@@ -164,10 +170,18 @@ extension MarketService {
             var markets:[Int]=[]
             for market in [preferred,105,106,107].compactMap({$0}) where !markets.contains(market) { markets.append(market) }
             for market in markets {
-                let url="https://push2highdec.eastmoney.com/api/qt/stock/get?secid=\(market).\(em)&forcect=1&fields=f43,f57,f86,f107,f59,f833,f482,f483,f484,f486,f487,f488,f826&ut=f057cbcbce2a86e2866ab8877db1d059&fltt=1&invt=2&dect=1"
-                if let bytes=await get(url), let snapshot=eastmoneySnapshot(data:bytes,symbol:symbol,market:market,regular:regular,now:Date()),
-                   snapshot.phase==phase { return snapshot }
+                let url="https://push2highdec.eastmoney.com/api/qt/stock/get?secid=\(market).\(em)&forcect=1&fields=f43,f57,f86,f107,f59,f833,f482,f483,f484,f486,f487,f488,f826,f827,f828&ut=f057cbcbce2a86e2866ab8877db1d059&fltt=1&invt=2&dect=1"
+                if let bytes=await get(url) {
+                    let received=Date()
+                    if let snapshot=eastmoneySnapshot(data:bytes,symbol:symbol,market:market,regular:regular,now:received),
+                       snapshot.phase==phase { return snapshot }
+                    if phase == .night, NightEvidencePolicy.eastmoneyState(data:bytes,symbol:symbol,market:market,now:received) == .noTrade {
+                        await evidence?.record(.eastmoney,.noTrade)
+                        return nil
+                    }
+                }
             }
+            if phase == .night { await evidence?.record(.eastmoney,.unavailable) }
             return nil
         }
         if phase != .night, let snapshot=await eastmoney() { return snapshot }
@@ -184,6 +198,7 @@ extension MarketService {
         }
         if phase == .night {
             if let tencent, Date().timeIntervalSince(tencent.quote.sourceTime)<=900 { return tencent }
+            if let cachedBaidu { _=await eastmoney(); return cachedBaidu }
             if let tencent { return tencent }
             if let snapshot=await eastmoney() { return snapshot }
         }

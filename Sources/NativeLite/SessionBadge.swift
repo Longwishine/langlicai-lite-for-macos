@@ -43,6 +43,15 @@ enum SessionBadgeKind:String {
         default: return nil
         }
     }
+    static func selectedMark(_ mark:ExtendedMark?) -> Self? {
+        guard let mark, !mark.source.contains("继承估值") else { return nil }
+        switch mark.phase {
+        case .pre: return .pre
+        case .post: return .post
+        case .night: return .night
+        default: return nil
+        }
+    }
 }
 struct SessionBadge:View {
     let kind:SessionBadgeKind
@@ -123,8 +132,7 @@ extension PortfolioStore {
            quote.vendor?.hasSuffix("标记价")==true || weekendValuationQuote(symbol,now:now) != nil {
             return SessionBadgeKind.weekendQuote(quote,now:now)
         }
-        return SessionBadgeKind.compact(advanced:advanced,regularOnly:regularOnly,currency:currencyForSymbol(symbol),
-            phase:valuationMark(symbol,now:now)?.phase)
+        return SessionBadgeKind.selectedMark(valuationMark(symbol,now:now))
     }
     func isRowRegular(_ symbol:String) -> Bool {
         rowRegularOverrides[symbol] ?? (data.regularOnlyWatchlist ?? []).contains(symbol)

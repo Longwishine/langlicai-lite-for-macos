@@ -18,6 +18,7 @@ struct SavedPortfolio: Codable {
     var likedNews: Set<String>? = nil
     var samples: [AssetSample] = []
     var extendedArchive: [String:[String:ExtendedMark]]? = nil
+    var nightReports:[String:NightEvidenceReport]? = nil
 }
 struct AssetSample: Codable, Identifiable, Equatable {
     var date: Date
@@ -50,6 +51,7 @@ struct FeedReport {
                 quoteModeVersion += 1
                 extendedQuotes=[:]
                 weekendQuotes=[:]
+                nightReports=[:]
             }
             UserDefaults.standard.set(advanced, forKey:"advanced")
             if !advanced { rowRegularOverrides.removeAll() }
@@ -63,6 +65,7 @@ struct FeedReport {
     @Published var status = "尚未获取行情"
     @Published var extendedQuotes: [String:ExtendedMark] = [:] { didSet { invalidateValuation() } }
     @Published var weekendQuotes: [String:WeekendQuote] = [:] { didSet { invalidateValuation() } }
+    @Published private(set) var nightReports:[String:NightEvidenceReport]=[:]
     @Published var indices: [MarketIndex] = []
     @Published var indicesFetched:Date?
     private var fetchingIndices=false
@@ -208,6 +211,7 @@ struct FeedReport {
         advanced = d.object(forKey:"advanced") as? Bool ?? true
         autoRefresh = d.object(forKey:"autoRefresh") as? Bool ?? true
         poolMarket = d.string(forKey:"poolMarket") ?? "美股"
+        if advanced { nightReports=(data.nightReports ?? [:]).filter {$0.value.isCurrent(at:Date())} }
         liveTrendSamples=data.samples
     }
     private func commit(_ next: SavedPortfolio) throws {
@@ -394,6 +398,7 @@ struct FeedReport {
     }
     func setPreview(_ enabled: Bool) {
         guard enabled != preview else { return }
+        nightReports=[:]
         if enabled {
             flushLiveTrend()
             lastRegularBatch=[:]
@@ -479,8 +484,9 @@ struct FeedReport {
         extendedQuotes=extendedQuotes.filter { symbol,mark in
             eligible[symbol] != nil && mark.isCurrent(clock:markClock)
         }
+        var evidence:[String:[NightEvidenceSource:NightEvidenceState]]=[:]
         let pending=Array(eligible)
-        await withTaskGroup(of:(String,ExtendedMark?).self) { group in
+        await withTaskGroup(of:(String,ExtendedMark?,[NightEvidenceSource:NightEvidenceState]).self) { group in
             var next=0, buffered:[String:ExtendedMark]=[:], published=Date()
             @MainActor func flush() {
                 guard !buffered.isEmpty else { return }
@@ -498,11 +504,19 @@ struct FeedReport {
             func start(_ index:Int) {
                 let (symbol,quote)=pending[index]
                 group.addTask {
-                    (symbol,await MarketService.extended(symbol,regular:quote,now:now,deadline:primaryDeadline))
+                    let collector=NightEvidenceCollector()
+                    let mark=await MarketService.extended(symbol,regular:quote,now:now,deadline:primaryDeadline,evidence:collector)
+                    var sources=await collector.snapshot()
+                    if let mark {
+                        if mark.snapshot { sources[.eastmoney] = .snapshot }
+                        else if mark.source.contains("百度") { sources[.baidu] = .trade }
+                        else if mark.source.contains("腾讯") { sources[.tencent] = .trade }
+                    }
+                    return (symbol,mark,sources)
                 }
             }
             while next<min(12,pending.count) { start(next); next+=1 }
-            for await (symbol,mark) in group {
+            for await (symbol,mark,sources) in group {
                 let current=Date()
                 guard !Task.isCancelled, advanced, !preview, quoteModeVersion==version,
                       current<primaryDeadline, ExchangeCalendar.phase(current)==phase else {
@@ -512,6 +526,7 @@ struct FeedReport {
                 if let mark, mark.phase==phase, mark.quote.symbol==symbol, mark.quote.sourceTime<=current {
                     buffered[symbol]=mark
                 }
+                evidence[symbol]=sources
                 if current.timeIntervalSince(published)>=0.15 { flush() }
                 if next<pending.count { start(next); next+=1 }
             }
@@ -524,18 +539,28 @@ struct FeedReport {
                 guard let mark=extendedQuotes[symbol], !mark.snapshot else { return true }
                 return Date().timeIntervalSince(mark.quote.sourceTime)>900
             }
-            let boats=await BoatsBatchQuotes.fetch(missing,now:Date(),deadline:deadline)
+            let boats=await BoatsBatchQuotes.fetchEvidence(missing,now:Date(),deadline:deadline)
             if !Task.isCancelled, advanced, !preview, quoteModeVersion==version,
                ExchangeCalendar.phase(Date())==phase {
                 var merged=extendedQuotes
-                for (symbol,mark) in boats where missing[symbol] != nil {
+                for (symbol,state) in boats.evidence where missing[symbol] != nil {
+                    evidence[symbol,default:[:]][.boats]=state
+                }
+                for (symbol,mark) in boats.marks where missing[symbol] != nil {
                     let old=merged[symbol]
                     if old == nil || old?.snapshot==true || mark.quote.sourceTime >= (old?.quote.sourceTime ?? .distantPast) {
                         merged[symbol]=mark
                     }
                 }
-                if !boats.isEmpty { extendedQuotes=merged }
+                if !boats.marks.isEmpty { extendedQuotes=merged }
             }
+        }
+        if phase == .night, !Task.isCancelled, advanced, !preview, quoteModeVersion==version,
+           let report=NightEvidenceReport.make(sources:[:],now:Date()) {
+            nightReports=Dictionary(uniqueKeysWithValues:evidence.map { symbol,sources in
+                (symbol,NightEvidenceReport(windowStart:report.windowStart,windowEnd:report.windowEnd,
+                                           observedAt:report.observedAt,sources:sources))
+            })
         }
         if advanced, !preview, quoteModeVersion==version {
             report("extended",count:extendedQuotes.count,expected:eligible.count)
@@ -593,6 +618,7 @@ struct FeedReport {
         } else { weekendQuotes=[:] }
         guard !preview else { return }
         var next = data
+        next.nightReports=advanced ? nightReports.filter {$0.value.isCurrent(at:Date())} : nil
         var records = next.watchRecords ?? [:]
         let selectedQuotes=valuationQuotes
         let holdings=Dictionary(uniqueKeysWithValues:state.holdings.map {($0.symbol,$0)})

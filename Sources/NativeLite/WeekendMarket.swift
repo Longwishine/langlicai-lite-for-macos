@@ -176,7 +176,7 @@ enum WeekendMarket {
     }
     static func valuationQuote(regular:Quote,live:WeekendQuote?,archive:[String:ExtendedMark],now:Date,
                                context:ValuationContext) -> Quote? {
-        let start=context.start, end=context.end, last=context.last
+        let last=context.last
         guard regular.price>0, regular.sourceTime<=now,
               ExchangeCalendar.calendar(.usd).isDate(regular.sourceTime,inSameDayAs:last) else { return nil }
         if let live, let price=live.spotPrice, price>0, let time=live.spotTime,
