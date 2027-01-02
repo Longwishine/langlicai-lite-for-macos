@@ -33,6 +33,11 @@ final class EntryInputTests:XCTestCase {
         XCTAssertEqual(EntryInput.displayTotal(Decimal(string:"308.625")!),"308.625")
         XCTAssertEqual(EntryInput.displayTotal(Decimal(string:"0.123456789")!),"0.12345679")
     }
+    func testOptionalFieldsPreserveEmptyNamesAndTrimWhitespace() {
+        XCTAssertEqual(EntryInput.optionalText("  \n "),"")
+        XCTAssertEqual(EntryInput.optionalText("  Apple  "),"Apple")
+        XCTAssertEqual(EntryInput.optionalText("  note\n"),"note")
+    }
     func testPositiveDecimal() {
         XCTAssertEqual(EntryInput.positiveDecimal(" 12.50 "),Decimal(string:"12.50"))
         XCTAssertEqual(EntryInput.positiveDecimal("100"),100)

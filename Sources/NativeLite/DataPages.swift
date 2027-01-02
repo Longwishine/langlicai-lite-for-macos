@@ -544,6 +544,9 @@ private final class EntryTotalFormatter: @unchecked Sendable {
 }
 
 enum EntryInput {
+    static func optionalText(_ value:String) -> String {
+        value.trimmingCharacters(in:.whitespacesAndNewlines)
+    }
     static func currencyHint(symbol:String,currency:Currency) -> String? {
         let s=normalizeSymbol(symbol)
         guard validSymbol(s) else { return nil }
@@ -828,10 +831,10 @@ struct EntryEditor: View {
                 error="成交金额位数过多，请减少数量或价格的位数"; return
             }
         }
-        var entry=Entry(kind:kind,currency:currency,symbol:kind.isTrade ? s : "",name:kind.isTrade ? (name.isEmpty ? s : name) : "",
+        var entry=Entry(kind:kind,currency:currency,symbol:kind.isTrade ? s : "",name:kind.isTrade ? EntryInput.optionalText(name) : "",
                         date:raw==f.string(from:initialDate) ? initialDate : parsed,
                         amount:kind.isTrade ? (tradeAmount ?? 0) : EntryInput.positiveDecimal(amount) ?? 0,
-                        shares:kind.isTrade ? EntryInput.positiveDecimal(shares) ?? 0 : 0,price:kind.isTrade ? EntryInput.positiveDecimal(price) ?? 0 : 0,note:note)
+                        shares:kind.isTrade ? EntryInput.positiveDecimal(shares) ?? 0 : 0,price:kind.isTrade ? EntryInput.positiveDecimal(price) ?? 0 : 0,note:EntryInput.optionalText(note))
         if let existing {
             entry.id=existing.id; entry.voided=existing.voided
             if existing.kind==kind && existing.currency==currency && existing.symbol==entry.symbol {

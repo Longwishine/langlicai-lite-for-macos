@@ -21,6 +21,8 @@ struct WelcomePanel:View {
         let chart:Bool
     }
     private let releases:[(String,[Highlight])]=[
+        ("0.10.196",[
+            .init(title:"流水编辑字段",detail:"保留未填写的证券名称，并统一清理备注和名称两端空白。",chart:false)]),
         ("0.10.195",[
             .init(title:"流水管理弹层",detail:"修复短弹层顶部留白，使卡片随内容收缩。",chart:false)]),
         ("0.10.194",[
