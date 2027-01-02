@@ -396,21 +396,20 @@ actor MinuteCache {
 
 /// Shared column allocation for compact quote lists and their headers.
 struct CompactTrendColumns: Layout {
-    var trailing:CGFloat=76
     static let nameLimit:CGFloat=200
-    static let minimumTrend:CGFloat=52
-    static func widths(_ width:CGFloat,trailing:CGFloat=76) -> (name:CGFloat,trend:CGFloat,quote:CGFloat) {
+    static func widths(_ width:CGFloat) -> (name:CGFloat,trend:CGFloat,quote:CGFloat) {
         let width=max(0,width), gap=min(8,width/4)
-        let quote=min(trailing,max(0,width*0.32))
-        let available=max(0,width-2*gap-quote)
-        let minimum=min(minimumTrend,available*0.45)
-        let name=min(nameLimit,max(0,available-minimum))
-        return (name,max(0,available-name),quote)
+        let available=max(0,width-2*gap)
+        // Android uses weights 1.38, 0.92 and 0.95. Cap the name
+        // column so long names truncate and the trend can use the remainder.
+        let quote=available*0.95/3.25
+        let name=min(nameLimit,available*1.38/3.25)
+        return (name,max(0,available-name-quote),quote)
     }
     private func gap(_ width:CGFloat) -> CGFloat { min(8,max(0,width)/4) }
     func sizeThatFits(proposal:ProposedViewSize,subviews:Subviews,cache:inout ()) -> CGSize {
         let width=proposal.width.flatMap {$0.isFinite ? max(0,$0) : nil} ?? 320
-        let w=Self.widths(width,trailing:trailing)
+        let w=Self.widths(width)
         let widths=[w.name,w.trend,w.quote]
         let height=subviews.enumerated().map { index,view in
             view.sizeThatFits(ProposedViewSize(width:widths[min(index,2)],height:nil)).height
@@ -418,7 +417,7 @@ struct CompactTrendColumns: Layout {
         return CGSize(width:width,height:height)
     }
     func placeSubviews(in bounds:CGRect,proposal:ProposedViewSize,subviews:Subviews,cache:inout ()) {
-        let w=Self.widths(bounds.width,trailing:trailing), widths=[w.name,w.trend,w.quote]
+        let w=Self.widths(bounds.width), widths=[w.name,w.trend,w.quote]
         var x=bounds.minX
         for (index,view) in subviews.enumerated() where index<3 {
             view.place(at:CGPoint(x:x,y:bounds.midY),anchor:.leading,

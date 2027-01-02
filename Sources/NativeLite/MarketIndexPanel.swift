@@ -436,7 +436,7 @@ struct MarketIndexPanel:View, Equatable {
     }
     private var header:some View {
         HStack(spacing:4) {
-            CompactTrendColumns(trailing:64) {
+            CompactTrendColumns {
                 Text("指数名称").frame(maxWidth:.infinity,alignment:.leading)
                 Text("分时走势").frame(maxWidth:.infinity)
                 Text("点位 / 涨跌").frame(maxWidth:.infinity,alignment:.trailing)
@@ -477,7 +477,7 @@ struct MarketIndexPanel:View, Equatable {
     }
     private func row(_ i:MarketIndex,saved:Set<String>) -> some View {
         HStack(spacing:4) {
-            CompactTrendColumns(trailing:64) {
+            CompactTrendColumns {
                 identity(i)
                 IndexSparkline(index:i,revision:fetched).equatable().frame(height:36)
                 VStack(alignment:.trailing,spacing:3) {
