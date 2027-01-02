@@ -122,6 +122,12 @@ enum HeatmapPageViewport {
         return CGSize(width:min(0,max(-size.width*(scale-1),pan.width)),
                       height:min(0,max(-size.height*(scale-1),pan.height)))
     }
+    /// AppKit reports magnification as an incremental change, in contrast to
+    /// SwiftUI's cumulative gesture scale.
+    static func pinchZoom(_ zoom:CGFloat,delta:CGFloat) -> CGFloat {
+        guard zoom.isFinite, zoom>=1, delta.isFinite, delta > -1 else { return zoom.isFinite && zoom>=1 ? min(10,zoom) : 1 }
+        return min(10,max(1,zoom*(1+delta)))
+    }
     static func zoomPan(_ pan:CGSize,from:CGFloat,to:CGFloat,at point:CGPoint,size:CGSize) -> CGSize {
         guard from.isFinite, to.isFinite, from>=1, to>=1 else { return .zero }
         let ratio=to/from
@@ -899,19 +905,6 @@ struct HeatmapPage: View {
                     LiveResizeObserver { liveResizing=$0 }
                         .allowsHitTesting(false)
                 }
-                .simultaneousGesture(MagnifyGesture().onChanged { value in
-                    guard panel==nil, !explainSmart, !periodMenu, !interactionsBlocked else { return }
-                    if !magnifying {
-                        magnifying=true; zoomStart=zoom; zoomPanStart=pan
-                    }
-                    let next=min(10,max(1,zoomStart*value.magnification))
-                    let anchor=value.startAnchor
-                    pan=HeatmapPageViewport.zoomPan(zoomPanStart,from:zoomStart,to:next,
-                        at:CGPoint(x:geo.size.width*anchor.x,y:geo.size.height*anchor.y),size:geo.size)
-                    zoom=next
-                }.onEnded { _ in
-                    magnifying=false; zoomStart=zoom; zoomPanStart=pan; panStart=pan
-                })
                 .simultaneousGesture(DragGesture(minimumDistance:8).onChanged { value in
                     guard zoom>1, !magnifying, panel==nil, !explainSmart, !periodMenu, !interactionsBlocked else { return }
                     pan=bounded(CGSize(width:panStart.width+value.translation.width,height:panStart.height+value.translation.height),
@@ -944,6 +937,20 @@ struct HeatmapPage: View {
                         if zoom>1 { resetZoom(); return true }
                         if !route.isEmpty { route.removeLast(); return true }
                         return false
+                    },magnify:{ delta,point,phase in
+                        guard panel==nil, !explainSmart, !periodMenu, !interactionsBlocked else {
+                            magnifying=false; return false
+                        }
+                        if phase.contains(.ended) || phase.contains(.cancelled) {
+                            magnifying=false; zoomStart=zoom; zoomPanStart=pan; panStart=pan
+                            return true
+                        }
+                        magnifying=true
+                        let next=HeatmapPageViewport.pinchZoom(zoom,delta:delta)
+                        pan=HeatmapPageViewport.zoomPan(pan,from:zoom,to:next,at:point,size:geo.size)
+                        zoom=next; zoomStart=next; zoomPanStart=pan; panStart=pan
+                        if phase.isEmpty { magnifying=false }
+                        return true
                     })
                 }
                 .onChange(of:geo.size) { old,size in

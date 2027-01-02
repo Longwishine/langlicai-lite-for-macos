@@ -25,6 +25,20 @@ final class HeatmapTests:XCTestCase {
         XCTAssertEqual(HeatmapPageViewport.stageHeight(available:720,full:false,hasRoute:false),529.5)
         XCTAssertEqual(HeatmapPageViewport.stageHeight(available:720,full:false,hasRoute:true),506.5)
     }
+    func testIncrementalTrackpadPinchAndAnchor() {
+        let size=CGSize(width:800,height:500)
+        let first=CGPoint(x:200,y:100), second=CGPoint(x:400,y:250)
+        let z1=HeatmapPageViewport.pinchZoom(1,delta:0.5)
+        let p1=HeatmapPageViewport.zoomPan(.zero,from:1,to:z1,at:first,size:size)
+        let z2=HeatmapPageViewport.pinchZoom(z1,delta:0.2)
+        let p2=HeatmapPageViewport.zoomPan(p1,from:z1,to:z2,at:second,size:size)
+        XCTAssertEqual(z2,1.8,accuracy:0.0001)
+        XCTAssertEqual((second.x-p2.width)/z2,(second.x-p1.width)/z1,accuracy:0.0001)
+        XCTAssertEqual((second.y-p2.height)/z2,(second.y-p1.height)/z1,accuracy:0.0001)
+        XCTAssertEqual(HeatmapPageViewport.pinchZoom(1,delta:-0.5),1)
+        XCTAssertEqual(HeatmapPageViewport.pinchZoom(9,delta:1),10)
+        XCTAssertEqual(HeatmapPageViewport.pinchZoom(2,delta:.nan),2)
+    }
     func testZoomPreservesPointerAndResizePreservesViewportFraction() {
         let size=CGSize(width:1000,height:600), point=CGPoint(x:400,y:250)
         let pan=HeatmapPageViewport.zoomPan(.zero,from:1,to:2,at:point,size:size)

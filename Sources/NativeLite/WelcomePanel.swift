@@ -21,6 +21,8 @@ struct WelcomePanel:View {
         let chart:Bool
     }
     private let releases:[(String,[Highlight])]=[
+        ("0.10.187",[
+            .init(title:"热力图双指缩放",detail:"使用 macOS 原生缩放事件，连续缩放围绕当前指针位置。",chart:false)]),
         ("0.10.186",[
             .init(title:"安卓字体字重",detail:"修正流水时间和图表提示的常规字重选择。",chart:false)]),
         ("0.10.185",[

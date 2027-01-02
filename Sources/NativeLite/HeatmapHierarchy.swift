@@ -39,18 +39,24 @@ enum HeatmapHierarchy {
 struct HeatmapScrollEvents:NSViewRepresentable {
     let handle:(CGSize,CGPoint,Bool)->Bool
     let key:(UInt16,NSEvent.ModifierFlags)->Bool
-    func makeNSView(context:Context) -> EventView { EventView(handle:handle,key:key) }
-    func updateNSView(_ view:EventView,context:Context) { view.handle=handle; view.key=key }
+    var magnify:((CGFloat,CGPoint,NSEvent.Phase)->Bool)? = nil
+    func makeNSView(context:Context) -> EventView { EventView(handle:handle,key:key,magnify:magnify) }
+    func updateNSView(_ view:EventView,context:Context) { view.handle=handle; view.key=key; view.magnify=magnify }
     static func dismantleNSView(_ view:EventView,coordinator:()) { view.stop() }
 
     final class EventView:NSView {
         var handle:(CGSize,CGPoint,Bool)->Bool
         var key:(UInt16,NSEvent.ModifierFlags)->Bool
+        var magnify:((CGFloat,CGPoint,NSEvent.Phase)->Bool)?
         private var monitor:Any?
+        private var magnifyMonitor:Any?
+        private var trackingMagnify=false
         private var keyMonitor:Any?
-        init(handle:@escaping (CGSize,CGPoint,Bool)->Bool,key:@escaping (UInt16,NSEvent.ModifierFlags)->Bool) {
+        init(handle:@escaping (CGSize,CGPoint,Bool)->Bool,key:@escaping (UInt16,NSEvent.ModifierFlags)->Bool,
+             magnify:((CGFloat,CGPoint,NSEvent.Phase)->Bool)?) {
             self.handle=handle
             self.key=key
+            self.magnify=magnify
             super.init(frame:.zero)
         }
         required init?(coder:NSCoder) { fatalError() }
@@ -64,6 +70,15 @@ struct HeatmapScrollEvents:NSViewRepresentable {
                 guard let self, let window=self.window, event.window===window, window.isKeyWindow else { return event }
                 return self.key(event.keyCode,event.modifierFlags) ? nil : event
             }
+            magnifyMonitor=NSEvent.addLocalMonitorForEvents(matching:.magnify) { [weak self] event in
+                guard let self, let window=self.window, event.window===window, let magnify=self.magnify else { return event }
+                let point=self.convert(event.locationInWindow,from:nil)
+                guard self.trackingMagnify || self.bounds.contains(point) else { return event }
+                let handled=magnify(event.magnification,point,event.phase)
+                let finished=event.phase.contains(.ended) || event.phase.contains(.cancelled)
+                self.trackingMagnify=handled && !finished && !event.phase.isEmpty
+                return handled ? nil : event
+            }
             monitor=NSEvent.addLocalMonitorForEvents(matching:.scrollWheel) { [weak self] event in
                 guard let self, let window=self.window, event.window===window else { return event }
                 let p=self.convert(event.locationInWindow,from:nil)
@@ -75,10 +90,13 @@ struct HeatmapScrollEvents:NSViewRepresentable {
         }
         func stop() {
             if let monitor { NSEvent.removeMonitor(monitor); self.monitor=nil }
+            if let magnifyMonitor { NSEvent.removeMonitor(magnifyMonitor); self.magnifyMonitor=nil }
+            trackingMagnify=false
             if let keyMonitor { NSEvent.removeMonitor(keyMonitor); self.keyMonitor=nil }
         }
         deinit {
             if let monitor { NSEvent.removeMonitor(monitor) }
+            if let magnifyMonitor { NSEvent.removeMonitor(magnifyMonitor) }
             if let keyMonitor { NSEvent.removeMonitor(keyMonitor) }
         }
     }
